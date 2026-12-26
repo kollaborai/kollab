@@ -14,7 +14,12 @@ import logging
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from ..goal_image_scope import safe_goal_error_cause
-from ..message_content import content_to_text, redact_error_media, serialize_anthropic_content
+from ..message_content import (
+    content_to_text,
+    redact_error_media,
+    serialize_anthropic_content,
+    serialize_tool_image_content,
+)
 from .anthropic_reasoning import (
     PrefixHasher,
     ThinkingStreamCollector,
@@ -422,7 +427,10 @@ class AnthropicProvider(LLMProvider):
                             {
                                 "type": "tool_result",
                                 "tool_use_id": msg.get("tool_call_id", ""),
-                                "content": content_to_text(msg.get("content", "")),
+                                "content": serialize_tool_image_content(
+                                    msg.get("content", ""), serialize_anthropic_content,
+                                    self.resolve_media, self.supports_vision,
+                                ),
                             }
                         ],
                     }

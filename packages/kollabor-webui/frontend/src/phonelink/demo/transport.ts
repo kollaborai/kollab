@@ -345,6 +345,8 @@ export class DemoTransport {
       return jsonResponse({ session_id: demoFixture.session.session_id, artifacts: [] });
     if (path === `/sessions/${demoFixture.session.session_id}/mcp`)
       return jsonResponse(demoFixture.boot.sessionMcp);
+    if (path === `/sessions/${demoFixture.session.session_id}/mcp/interactions`)
+      return jsonResponse({ requests: [] });
     if (path === `/sessions/${demoFixture.session.session_id}/state`)
       return jsonResponse(demoFixture.boot.sessionState);
     if (path === `/sessions/${demoFixture.session.session_id}/context`)

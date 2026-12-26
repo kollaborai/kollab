@@ -230,8 +230,6 @@ class MCPStatusPlugin:
         server_name = data.get("server_name", "unknown")
         logger.debug(f"MCP Status: Server connecting - {server_name}")
 
-        # Update tracking
-        self.connecting_count += 1
         self.last_status = "Connecting"
 
         # Add to server tracking if not exists
@@ -241,6 +239,11 @@ class MCPStatusPlugin:
                 "tools": [],
                 "error": None,
             }
+        else:
+            self.mcp_servers[server_name]["status"] = "connecting"
+            self.mcp_servers[server_name]["error"] = None
+        self._recalculate_server_counts()
+        self._recalculate_tool_count()
 
         return {"status": "monitored"}
 
@@ -256,17 +259,13 @@ class MCPStatusPlugin:
             f"MCP Status: Server connected - {server_name} with {len(tools)} tools"
         )
 
-        # Update tracking
-        if self.connecting_count > 0:
-            self.connecting_count -= 1
-
-        self.connected_servers += 1
         self.last_status = "Connected"
 
         # Update server info
         if server_name in self.mcp_servers:
             self.mcp_servers[server_name]["status"] = "connected"
             self.mcp_servers[server_name]["tools"] = tools
+            self.mcp_servers[server_name]["error"] = None
         else:
             self.mcp_servers[server_name] = {
                 "status": "connected",
@@ -274,7 +273,7 @@ class MCPStatusPlugin:
                 "error": None,
             }
 
-        # Update tool count
+        self._recalculate_server_counts()
         self._recalculate_tool_count()
 
         return {"status": "monitored"}
@@ -287,14 +286,12 @@ class MCPStatusPlugin:
         server_name = data.get("server_name", "unknown")
         logger.debug(f"MCP Status: Server disconnected - {server_name}")
 
-        # Update tracking
-        if self.connected_servers > 0:
-            self.connected_servers -= 1
-
         if server_name in self.mcp_servers:
             self.mcp_servers[server_name]["status"] = "disconnected"
+            self.mcp_servers[server_name]["error"] = None
 
         self.last_status = "Disconnected"
+        self._recalculate_server_counts()
         self._recalculate_tool_count()
 
         return {"status": "monitored"}
@@ -309,11 +306,6 @@ class MCPStatusPlugin:
 
         logger.warning(f"MCP Status: Server error - {server_name}: {error}")
 
-        # Update tracking
-        if self.connecting_count > 0:
-            self.connecting_count -= 1
-
-        self.error_count += 1
         self.last_status = "Error"
 
         # Update server info
@@ -327,6 +319,8 @@ class MCPStatusPlugin:
                 "error": error,
             }
 
+        self._recalculate_server_counts()
+        self._recalculate_tool_count()
         return {"status": "monitored"}
 
     async def _on_server_discovered(
@@ -389,6 +383,11 @@ class MCPStatusPlugin:
     # ========================================================================
     # UTILITY METHODS
     # ========================================================================
+
+    def _recalculate_server_counts(self) -> None:
+        self.connected_servers = sum(info.get("status") == "connected" for info in self.mcp_servers.values())
+        self.connecting_count = sum(info.get("status") == "connecting" for info in self.mcp_servers.values())
+        self.error_count = sum(info.get("status") == "error" for info in self.mcp_servers.values())
 
     def _recalculate_tool_count(self) -> None:
         """Recalculate total tool count from all connected servers."""

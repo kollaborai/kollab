@@ -11,7 +11,7 @@ author: maintainers
 ## objective
 
 Allow a user to add, edit, enable, disable, test, reload, and remove an
-arbitrary stdio MCP server from the Kollab CLI manager and the current WebUI.
+arbitrary local or remote MCP server from the Kollab CLI manager and the current WebUI.
 The saved server must become an honest runtime capability: it is visible in
 configuration state, applied to the selected session, exposed to the model,
 and reported consistently in CLI output, assistant-ui tool calls, session
@@ -120,7 +120,7 @@ string or from the current config after the fact.
 
 ### excluded from v1
 
-- HTTP, SSE, or remote MCP transports. The supported type remains `stdio`.
+- The legacy HTTP+SSE transport; remote servers use Streamable HTTP.
 - A marketplace, package search, or automatic package installation flow.
 - Editing project-local `.kollab/mcp/mcp_settings.json` from the global WebUI
   form. Local config remains file-managed and higher priority than global
@@ -128,6 +128,100 @@ string or from the current config after the fact.
 - Storing secrets in a new vault. V1 may continue using the existing `env`
   object, but must redact values in responses, logs, status, history, and UI.
 - Changing the MCP protocol or server tool schema format.
+
+## Remote Streamable HTTP extension (#3467)
+
+The comprehensive current-standard and cross-surface contract is
+[docs/specs/mcp-standard-client.md](mcp-standard-client.md).
+
+Status: design in progress. The existing management, permission, and session
+identity invariants apply to both transports. The actual protected endpoint that
+motivated this work advertises OAuth protected-resource discovery and an
+authorization-code flow; a browser GET returning 405 does not establish whether
+MCP works. A user must be able to complete setup without installing a bridge.
+
+### Goal and boundaries
+
+Support MCP Streamable HTTP with anonymous access and OAuth authorization,
+including registration, discovery, sign-in, token refresh and reconnect. Preserve
+stdio, existing tool permissions, per-session isolation and explicit connection
+status. Legacy HTTP+SSE is outside this issue. Remote servers can expose tools
+that modify data; the existing permission policy remains applicable.
+
+### User journey and surfaces
+
+In MCP Servers, the proposed form selects Local process or Remote HTTP. Remote
+HTTP takes a server URL; a protected server offers Sign in. Save, connect,
+disconnect and error states must reflect the selected session. Terminal and
+attached sessions must be able to configure and authorize remote servers too;
+web, desktop and phone must not require a terminal. Labels and responsive layout
+need human design approval before UI implementation, plus independent visual
+review. OAuth sign-in opens a browser on the user's device, not on a remote
+engine's host. Each pending sign-in needs a bounded lifetime, cancellation and
+an actionable error.
+
+### Contract and ownership
+
+`kollabor-agent` owns transport, OAuth integration, connection lifecycle and
+MCP tool execution. The engine and shared config owner validate and persist a
+server's transport and URL, without changing stdio definitions. Engine, RPC,
+TUI and WebUI must carry transport and sign-in state consistently. A saved
+configuration is not proof of a live connection: initialization and tool
+listing establish connection state. Follow the SDK protocol implementation,
+including session lifecycle, server notifications and pagination. Cleanup on
+failure, cancellation, disconnect and shutdown must not affect other sessions.
+
+### Security and privacy
+
+Use the existing credential store for OAuth tokens and client credentials;
+never include tokens, authorization codes or sensitive URLs in responses,
+logs, events, tool results or configuration exports. Do not forward credentials
+to another origin or follow insecure redirects. Require HTTPS except explicit
+loopback development endpoints. OAuth state, PKCE and callback binding must be
+verified by the SDK and callback handler. Discovery, token exchange and browser
+handoff are trust boundaries. Protect engine control routes with their existing
+authentication and avoid unintended access to private network resources.
+Scopes should be limited to what the server requires and the user authorizes.
+
+### Failure modes
+
+- Invalid endpoint or an inaccessible server: reject or report the connection
+  failure without declaring connected.
+- Authentication denied, expired, cancelled or timed out: show sign-in needed;
+  no secret appears in output.
+- Server or authorization endpoint redirects across origins or downgrades TLS:
+  reject unsafe credential forwarding.
+- Connection fails during a tool call: report failure without replaying a
+  potentially mutating tool call automatically.
+- Client disconnects, session closes, or application shuts down: close owned
+  streams and auth waits; preserve other sessions.
+- A server returns no tools, malformed schemas or paginated results: show the
+  actual connection and tool state; never invent or silently drop valid tools.
+- Two servers use the same tool name: preserve the existing identity and
+  permission semantics and verify that neither is silently invoked as the other.
+
+### Build and validation
+
+1. Record the complete contract in this spec and establish the UI design.
+2. Implement configuration and transport on an isolated writer branch; reuse
+   the MCP SDK rather than hand-writing transport or OAuth protocol handling.
+3. Integrate sign-in, management controls, session state and existing tool path.
+4. Test anonymous and OAuth-protected mock servers, state/cancellation,
+   pagination, redirects, credential redaction, per-session isolation and stdio
+   regression; repeat changed Python test files per repository policy.
+5. Verify a real MCP initialization, tool listing and read call; separately
+   verify browser authorization, responsive UI and independent review.
+
+### Documentation and release
+
+Update MCP feature documentation and add `changes/3467.added.md`. This PR does
+not authorize a release or installation. The issue is P2, with an existing
+stdio bridge as a workaround; actual reach and adoption are not yet measured.
+
+### Open decisions
+
+The browser handoff and credential persistence mechanism must be verified on
+local, remote and phone clients before implementation is considered complete.
 
 ## canonical configuration contract
 
@@ -155,7 +249,7 @@ Rules:
 - `name` is the map key and must match
   `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. It cannot contain `/`, `:`, whitespace,
   or shell syntax because it participates in tool identity and URL paths.
-- `type` is `stdio` only in v1.
+- `type` is `stdio` or `http`; the latter uses a URL instead of a command.
 - `command` is a non-empty executable or absolute executable path. It is not
   a shell script. Shell metacharacters and shell interpolation are rejected.
 - `args` is an optional array of strings. New UI writes use `command + args`;
@@ -503,8 +597,16 @@ the same raw tool name must not overwrite one another.
 Recommended wire strategy: keep `mcp:<server>:<tool>` as the canonical display,
 permission, history, and report identity; derive a provider-safe alias such as
 `mcp__<server>__<tool>__<hash>` for providers that reject `:` or impose a
-length limit. The registry owns both mappings and accepts the canonical name,
-wire alias, and legacy raw name only when the raw name resolves uniquely.
+length limit. Percent-encode each canonical-name component before joining it
+so names containing `:` or `%` cannot collide. The registry owns both mappings;
+any raw name, qualified name, or wire alias that identifies more than one
+registered tool is ambiguous and must not grant scope or execute.
+The comparison includes built-in names and their native and XML spellings,
+plus registered plugin handler names and their hyphen/underscore forms. When a
+raw MCP name conflicts, use its server-qualified name. Kollab reserves provider
+aliases while connection hooks run; it rejects a server's entire tool
+registration if an alias would conflict with another active or pending identity,
+and reports the failure in settings.
 
 ### execution path
 
@@ -571,6 +673,8 @@ The existing trajectory refresh boundary remains `turn_complete`/`error`.
 - Do not mark a server connected because config write succeeded.
 - Do not leave stale tools in the provider schema after disable, edit, delete,
   failed reload, or cancellation.
+- If a server cannot be stopped, retire its tools, surface the failure, and
+  reconcile its existing connection before permitting another start.
 - Do not reload in the middle of an active turn without an explicit safe
   cancellation/defer decision.
 - If a local project definition shadows the global one, show the effective

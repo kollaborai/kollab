@@ -47,6 +47,7 @@ function ViewLoading() {
 }
 import { AppsDialog } from "@/components/apps/AppsDialog";
 import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
+import { McpInteraction } from "@/components/panels/McpInteraction";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { knockNotice } from "@/knock-notice";
 import { KnockCard } from "@/components/shell/KnockCard";
@@ -498,7 +499,7 @@ function RuntimeShell({
   return (
     <MediaSessionProvider api={api} sessionId={session.session_id}>
     <>
-      <ComposerKeeper sessionId={session.session_id} />
+      <ComposerKeeper sessionId={session.session_id} device={session.device ?? ""} />
       {/* Below the shared sidebar breakpoint the sidebar and the session panel are sheets. */}
       <ShellHeader className="bg-background flex min-h-12 shrink-0 items-center gap-2 px-3 py-1.5 lg:hidden">
         <SidebarTrigger className="-ml-1 shrink-0" />
@@ -523,6 +524,7 @@ function RuntimeShell({
             </details>
           )}
           <SupervisorAlertBanner events={supervisorEvents} />
+          <McpInteraction api={api} sessionId={session.session_id} />
           {composerNotice && shown !== "chat" ? <div className="px-3 pt-2">{composerNotice}</div> : null}
           <div className="flex min-h-0 flex-1 flex-col">
             {shown === "chat" ? (
@@ -1626,7 +1628,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setBusyMessage("Stopping session…");
     try {
       await api.deleteSession(sessionId);
-      forgetComposerText(sessionId);
+      forgetComposerText(sessionId, sessions.find((session) => session.session_id === sessionId)?.device ?? "");
       const result = await loadSessions();
       await refreshAgentPool();
       if (operation !== operationRef.current) return;
@@ -2225,7 +2227,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           ) : activeSession ? (
             // The voice room sits outside the chat: a chat's store changing does not stop it.
             <VoiceRoomProvider api={api} sessionId={activeSession.session_id}>
-              <ChatSession key={activeSession.session_id} api={api} sessionId={activeSession.session_id} onOutdated={markChatOutdated}>
+              <ChatSession key={JSON.stringify([activeSession.device ?? "", activeSession.session_id])} api={api} sessionId={activeSession.session_id} onOutdated={markChatOutdated}>
                 <RuntimeShell
                   session={activeSession}
                   profiles={profiles}

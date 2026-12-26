@@ -126,21 +126,18 @@ async def test_mcp_stdio_builder_passes_ambient_environment_exactly(monkeypatch,
     monkeypatch.setattr(os, "environ", env)
     captured = {}
 
-    class Pipe:
-        async def read(self, *_args):
-            return b""
+    class CapturedEnvironment(Exception):
+        pass
 
-    class Proc:
-        stdout = Pipe()
-        stderr = Pipe()
+    class CaptureTransport:
+        def __init__(self, *_args, **kwargs):
+            captured.update(kwargs["env"])
+            raise CapturedEnvironment
 
-    async def spawn(*_args, **kwargs):
-        captured.update(kwargs["env"])
-        return Proc()
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr('kollabor_agent.mcp_stdio_client.MCPStdioTransport', CaptureTransport)
     conn = MCPServerConnection("inventory", "server", extra_env={"EXTRA": "yes"})
-    assert await conn.connect()
+    with pytest.raises(CapturedEnvironment):
+        await conn.connect()
     assert set(captured) == set(env) | {"EXTRA"}
     assert {key: captured[key] for key in env} == env
     assert captured["EXTRA"] == "yes"

@@ -1,8 +1,10 @@
 """FastAPI application and session registry."""
 
 import asyncio
+import json
 import logging
 import os
+import re
 import time
 import traceback
 from contextlib import asynccontextmanager
@@ -294,6 +296,33 @@ async def _engine_lifespan(app: FastAPI):
                         # Keep the durable record. A busy/unavailable daemon can
                         # be retried on the next engine start; never stop it here.
                         logger.exception("could not reown WebUI session %s", session_id)
+        pending_mcp = getattr(app.state, "mcp_remote_authorization_pending", None)
+        if pending_mcp is not None:
+            journal = None
+            claimed = False
+            try:
+                if store is None:
+                    raise ValueError("Remote MCP recovery requires an engine owner")
+                from .mcp_recovery_journal import MCPRecoveryJournal
+
+                # An agent can be attached from engines on different ports;
+                # a shared claim prevents either from skipping the other's records.
+                journal = MCPRecoveryJournal(store.path.parent / "mcp-authorization")
+                journal.__enter__()
+                claimed = True
+                pending_mcp.attach_journal(journal)
+                pending_mcp.start_recovery()
+                app.state.mcp_recovery_journal = journal
+                app.state.mcp_remote_authorization = pending_mcp
+            except BaseException as exc:
+                if claimed and journal is not None:
+                    journal.__exit__(None, None, None)
+                if not isinstance(exc, Exception):
+                    raise
+                await pending_mcp.close()
+                logger.warning("Remote MCP authorization recovery is unavailable")
+            finally:
+                app.state.mcp_remote_authorization_pending = None
         logger.info("Engine started")
         import sys
 
@@ -364,6 +393,27 @@ async def _engine_lifespan(app: FastAPI):
                 await phone_link.close()
             except Exception:
                 logger.exception("PhoneLink close failed")
+        remote_mcp = (getattr(app.state, "mcp_remote_authorization", None)
+                      or getattr(app.state, "mcp_remote_authorization_pending", None))
+        journal_safe_to_close = remote_mcp is None
+        if remote_mcp is not None:
+            try:
+                await remote_mcp.close()
+                journal_safe_to_close = True
+            except Exception:
+                logger.warning("Remote MCP authorization cleanup failed")
+        recovery_journal = getattr(app.state, "mcp_recovery_journal", None)
+        if recovery_journal is not None and journal_safe_to_close:
+            try:
+                recovery_journal.__exit__(None, None, None)
+            except Exception:
+                logger.warning("Remote MCP recovery storage close failed")
+        callback_mailbox = getattr(app.state, "mcp_callback_mailbox", None)
+        if callback_mailbox is not None:
+            try:
+                await callback_mailbox.aclose()
+            except Exception:
+                logger.warning("Remote MCP callback service close failed")
         voice = getattr(app.state, "voice", None)
         if voice is not None:
             try:
@@ -419,6 +469,41 @@ def create_app(port: Optional[int] = None) -> FastAPI:
         version="0.1.0",
         lifespan=_engine_lifespan,
     )
+    app.state.mcp_remote_authorization = None
+    app.state.mcp_remote_authorization_pending = None
+    app.state.mcp_recovery_journal = None
+    app.state.mcp_callback_mailbox = None
+    callback_uri = os.environ.get("KOLLAB_MCP_REMOTE_CALLBACK_URI", "")
+    if callback_uri and os.environ.get("KOLLAB_MCP_REMOTE_AUTH_EXPERIMENTAL") == "1":
+        from .mcp_remote_authorization import RemoteMCPAuthorizationBroker
+
+        try:
+            mailbox = None
+            reference = os.environ.get("KOLLAB_MCP_REMOTE_MAILBOX_SECRET_REF", "")
+            if reference:
+                if not re.fullmatch(r"mcp-callback-service-[0-9a-f]{32}", reference):
+                    raise ValueError
+                from kollabor_agent.mcp_oauth import validate_remote_callback_uri
+                from kollabor_ai import profile_manager
+
+                from .mcp_callback_mailbox import _unique_pairs
+                from .mcp_callback_mailbox_client import CallbackMailboxClient
+
+                raw = profile_manager._keyring_get(reference)
+                if not isinstance(raw, str) or len(raw) > 4096:
+                    raise ValueError
+                record = json.loads(raw, object_pairs_hook=_unique_pairs)
+                if (not isinstance(record, dict) or set(record) != {"callback_uri", "secret"}
+                        or record["callback_uri"] != validate_remote_callback_uri(callback_uri)
+                        or not isinstance(record["secret"], str)):
+                    raise ValueError
+                mailbox = CallbackMailboxClient(callback_uri, record["secret"])
+            app.state.mcp_remote_authorization_pending = RemoteMCPAuthorizationBroker(
+                callback_uri, lambda session_id: get_session_registry().get(session_id), mailbox=mailbox
+            )
+            app.state.mcp_callback_mailbox = mailbox
+        except Exception:
+            logger.warning("Remote MCP callback configuration is invalid")
     from .routes.plugins import PluginDispatcher, PluginEventHub, PluginServiceControls, PluginTokenStore
 
     app.state.plugin_events = PluginEventHub()

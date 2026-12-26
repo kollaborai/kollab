@@ -46,7 +46,7 @@ class MCPStatusView:
 
         # Count statistics
         total_servers = len(mcp_servers)
-        connected_servers = len(connections)
+        connected_servers = sum(1 for connection in connections.values() if getattr(connection, "initialized", False))
         total_tools = len(tool_registry)
 
         # Header
@@ -56,23 +56,24 @@ class MCPStatusView:
         )
 
         # Server details
-        if connections:
+        if connected_servers:
             # Group tools by server
-            server_tools: Dict[str, List[str]] = {}
+            server_tools: Dict[str, List[tuple[str, str]]] = {}
             for tool_name, tool_info in tool_registry.items():
                 server_name = tool_info.get("server", "unknown")
                 if server_name not in server_tools:
                     server_tools[server_name] = []
-                server_tools[server_name].append(tool_name)
+                label = tool_info.get("display_name") or tool_name
+                server_tools[server_name].append((tool_name, label))
 
-            for server_name, tools in sorted(server_tools.items()):
-                connection = connections.get(server_name)
-                if connection and connection.initialized:
+            for server_name, connection in sorted(connections.items()):
+                if getattr(connection, "initialized", False):
+                    tools = server_tools.get(server_name, [])
                     tool_count = len(tools)
                     lines.append(f"+ {server_name}: {tool_count} tools")
 
-                    for tool in sorted(tools):
-                        lines.append(f"  - {tool}")
+                    for _, label in sorted(tools):
+                        lines.append(f"  - {label}")
 
         elif total_servers == 0:
             lines.append("No MCP servers configured")

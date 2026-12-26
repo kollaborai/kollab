@@ -597,6 +597,21 @@ wheels = [
 ]
 
 [[package]]
+name = "corvus-regex-ecma262"
+version = "0.2.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0f/e0/2225f817350dcb535349e0b0ccc9711e34c63d8ac1b5894b2c89be99f18b/corvus_regex_ecma262-0.2.5.tar.gz", hash = "sha256:1e656343fb589c95839018d1b8851f3da2b439f9e8ac8c64ea915903e82a6881", size = 80178, upload-time = "2026-10-29T18:44:27.423Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/00/d6/339639e36b33d4148060142069c694df280ad8cd8aa834968d592e8b1a50/corvus_regex_ecma262-0.2.5-cp310-abi3-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:26890e27e406db0194080952f7691ca28077959b4ae2578052da4dcac1fd5d4f", size = 1524587, upload-time = "2026-10-29T18:44:16.942Z" },
+    { url = "https://files.pythonhosted.org/packages/69/47/4d5f31fbb5fd4971a894cb0cb12a19c17cf29697e94cc386e8144fbd891e/corvus_regex_ecma262-0.2.5-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:7723c6415302ba03fdaee04678dc8a87f6599bfd1b47c71ccf839060fd72793c", size = 792726, upload-time = "2026-10-29T18:44:18.649Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/f6/64bdf7e51a5420cf595280ca90d454a3375fbb1105ae90b76ee927df171c/corvus_regex_ecma262-0.2.5-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:de9d23b00f8d00cdb328beca6b3d7062f4799f0829bd9bad4938b41744aa5d47", size = 844623, upload-time = "2026-10-29T18:44:20.222Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/40/af3b5f210bdb0046f48c535edfc5e8dd5cd73f44f62f68b8e90da69a2b1d/corvus_regex_ecma262-0.2.5-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:3518fb423a96702a8614832d1b3c7d9f06a9c154178d039701d709d8ee0d841c", size = 969676, upload-time = "2026-10-29T18:44:21.897Z" },
+    { url = "https://files.pythonhosted.org/packages/80/14/5dbf73c11125d59284f820d1b52c5726a467ed263bc706b98fcd2859c05b/corvus_regex_ecma262-0.2.5-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:967ee68f98a272ecb4ea51b1c6c2b17421ec7dfba9bd16bfbb002c291e855741", size = 1061286, upload-time = "2026-10-29T18:44:23.343Z" },
+    { url = "https://files.pythonhosted.org/packages/64/4b/2a9349e128deba829f5ce3037f421ae70d2fec45d5bb5a508fa61867453a/corvus_regex_ecma262-0.2.5-cp310-abi3-win_amd64.whl", hash = "sha256:b3a482bf2e2c318cf424d7250922cc19140c09595c6155fdf971963045f1190b", size = 727672, upload-time = "2026-10-29T18:44:24.809Z" },
+    { url = "https://files.pythonhosted.org/packages/29/6e/4b5bc0e4f3ccdaa9c629a2c34ef81568dfd2429780a2ce27a66b8d09d110/corvus_regex_ecma262-0.2.5-cp310-abi3-win_arm64.whl", hash = "sha256:1aa1409acaf284b2b7280e1ae86ba3d4400b2e8c84fc25447084aef774972c60", size = 656425, upload-time = "2026-10-29T18:44:26.094Z" },
+]
+
+[[package]]
 name = "cryptography"
 version = "51.0.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1371,18 +1386,26 @@ version = "0.35.0"
 source = { editable = "packages/kollabor-agent" }
 dependencies = [
     { name = "beautifulsoup4" },
+    { name = "corvus-regex-ecma262" },
+    { name = "httpx2" },
+    { name = "jsonschema" },
     { name = "kollabor-ai" },
     { name = "kollabor-config" },
     { name = "kollabor-events" },
+    { name = "mcp" },
     { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12" },
+    { name = "corvus-regex-ecma262", specifier = "==0.2.5" },
+    { name = "httpx2", specifier = ">=2.17.0,<3" },
+    { name = "jsonschema", specifier = ">=4.20,<5" },
     { name = "kollabor-ai", editable = "packages/kollabor-ai" },
     { name = "kollabor-config", editable = "packages/kollabor-config" },
     { name = "kollabor-events", editable = "packages/kollabor-events" },
+    { name = "mcp", specifier = "==2.3.0" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
 

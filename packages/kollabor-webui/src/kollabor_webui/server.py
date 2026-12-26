@@ -329,6 +329,36 @@ def create_app(
         if base != "/" and (routed == base or routed.startswith(base + "/")):
             routed = routed[len(base) :] or "/"
         first = routed.lstrip("/").split("/", 1)[0]
+        if (
+            request.method == "POST"
+            and re.fullmatch(r"/sessions/[^/]+/mcp/[^/]+/authorization", routed)
+            and not _is_local(request)
+        ):
+            return JSONResponse(
+                {"detail": "Start MCP sign-in on the computer running Kollab."},
+                status_code=403,
+                headers=NO_STORE_HEADERS,
+            )
+        if (
+            request.method == "PUT"
+            and re.fullmatch(r"/mcp/servers/[^/]+/client-registration", routed)
+            and not _is_local(request)
+        ):
+            return JSONResponse(
+                {"detail": "Set up the client registration on the computer running Kollab."},
+                status_code=403,
+                headers=NO_STORE_HEADERS,
+            )
+        if (
+            request.method == "POST"
+            and re.fullmatch(r"/mcp/servers/[^/]+/forget-authorization", routed)
+            and not _is_local(request)
+        ):
+            return JSONResponse(
+                {"detail": "Remove sign-in on the computer running Kollab."},
+                status_code=403,
+                headers=NO_STORE_HEADERS,
+            )
         if first == "plugins" and not _is_local(request):
             from kollabor_engine.routes.plugins import remote_plugin_route_allowed
 

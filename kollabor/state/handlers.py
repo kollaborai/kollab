@@ -21,6 +21,10 @@ import secrets
 import time
 from typing import Any
 
+from kollabor_agent.mcp_connection_lease import MCPConnectionOwnershipChanged
+from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback, validate_remote_callback_uri
+from kollabor_rpc import current_rpc_caller_context
+
 from .chat_stream import register_chat_stream_handlers
 from .interface import ProfileActivationError, enrollment_result, offer_failure
 from .local import LocalStateService
@@ -51,7 +55,9 @@ def _error_result(exc: Exception) -> dict[str, Any]:
     return result
 
 
-def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -> None:
+def register_state_handlers(
+    rpc_server: Any, state_service: LocalStateService, *, daemon_image: str | None = None,
+) -> None:
     """Register all StateService RPC handlers on an RpcServer instance.
 
     Handlers are idempotent with respect to double-registration: if a
@@ -76,6 +82,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.list_model_choices      (#2296: the picker of an engine on another computer)
         state.get_permission_state
         state.get_mcp_state
+        state.get_mcp_server_details
         state.get_hub_state
         state.set_hub_participation   (hub on/off without a restart)
         state.get_processing_state
@@ -240,6 +247,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
     async def _get_mcp_state(params: dict[str, Any]) -> dict[str, Any]:
         snapshot = await state_service.get_mcp_state()
         return snapshot.to_dict()
+
+    async def _get_mcp_server_details(params: dict[str, Any]) -> dict[str, Any]:
+        return {"servers": await state_service.get_mcp_server_details()}
 
     async def _get_hub_state(params: dict[str, Any]) -> dict[str, Any]:
         snapshot = await state_service.get_hub_state()
@@ -510,6 +520,49 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             return {"error": str(e)}
         return snapshot.to_dict()
 
+    async def _mcp_stop_capabilities(_params: dict[str, Any]) -> dict[str, Any]:
+        return {"verified_stop": True}
+
+    async def _mcp_fenced_authorization_capabilities(_params: dict[str, Any]) -> dict[str, Any]:
+        supported = (isinstance(daemon_image, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", daemon_image)
+                     is not None and all(callable(getattr(state_service, name, None)) for name in (
+                         "begin_fenced_remote_mcp_authorization", "abandon_fenced_remote_mcp_authorization",
+                         "fenced_mcp_server_identity", "fenced_mcp_recovery_scope",
+                         "complete_fenced_remote_mcp_authorization",
+                     )))
+        return {"fenced_authorization": supported, "daemon_image_confirmed": daemon_image if supported else None}
+
+    def _matches_fenced_image(params: dict[str, Any]) -> bool:
+        return (isinstance(daemon_image, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", daemon_image) is not None
+                and params.get("daemon_image") == daemon_image)
+
+    async def _fenced_mcp_recovery_scope(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if (caller is None or not caller.is_local_operator or not caller.principal_id
+                or not _matches_fenced_image(params)):
+            return {"error": "MCP recovery storage is unavailable"}
+        try:
+            scope = await state_service.fenced_mcp_recovery_scope()
+            if not isinstance(scope, str) or re.fullmatch(r"[0-9]{1,32}:[0-9]{1,32}", scope) is None:
+                raise ValueError
+            return {"recovery_scope": scope, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP recovery storage is unavailable"}
+
+    async def _fenced_mcp_server_identity(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        name = params.get("name")
+        if (caller is None or not caller.is_local_operator or not caller.principal_id
+                or not _matches_fenced_image(params) or not isinstance(name, str) or not name or len(name) > 64):
+            return {"error": "MCP server identity is unavailable"}
+        try:
+            identity = await state_service.fenced_mcp_server_identity(name)
+            if not isinstance(identity, str) or re.fullmatch(r"[a-f0-9]{64}", identity) is None:
+                raise ValueError
+            return {"endpoint_identity": identity, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP server identity is unavailable"}
+
     async def _disconnect_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name", "")
         if not isinstance(name, str) or not name.strip():
@@ -518,7 +571,364 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             snapshot = await state_service.disconnect_mcp_server(name.strip())
         except ValueError as e:
             return {"error": str(e)}
+        result = snapshot.to_dict()
+        if params.get("verify_stop") is True:
+            result["stop_confirmed"] = True
+        return result
+
+    async def _disconnect_mcp_identity(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if (caller is None or not caller.is_local_operator or not caller.principal_id
+                or not _matches_fenced_image(params)):
+            return {"error": "MCP connection stop is unavailable"}
+        name, identity, scope, operation = (params.get(key) for key in ("name", "identity", "scope", "operation_id"))
+        if (not isinstance(name, str) or not name or len(name) > 64
+                or not isinstance(identity, str) or re.fullmatch(r"mcp-oauth-[0-9a-f]{64}", identity) is None
+                or not isinstance(scope, str) or re.fullmatch(r"[0-9]{1,32}:[0-9]{1,32}", scope) is None
+                or not isinstance(operation, str) or re.fullmatch(r"[0-9a-f]{64}", operation) is None):
+            return {"error": "MCP connection stop is unavailable"}
+        try:
+            status = await state_service.disconnect_mcp_identity(name, identity, scope, operation)
+            if status not in ("stopped", "unrelated"):
+                raise ValueError
+            return {"status": status, "operation_id_confirmed": operation, "identity_confirmed": identity,
+                    "scope_confirmed": scope, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP connection stop is unavailable"}
+
+    async def _connect_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        try:
+            snapshot = await state_service.connect_mcp_server(name.strip())
+        except ValueError as exc:
+            return {"error": str(exc)}
         return snapshot.to_dict()
+
+    def _owned_attach_allowed(params: dict[str, Any]) -> bool:
+        caller = current_rpc_caller_context()
+        return bool(caller is not None and caller.is_local_operator and caller.principal_id
+                    and _matches_fenced_image(params))
+
+    def _owned_attach_names(value: Any) -> bool:
+        return (isinstance(value, list) and bool(value) and len(value) <= 128
+                and all(isinstance(name, str) and name and len(name) <= 64 for name in value)
+                and len(set(value)) == len(value))
+
+    def _owned_attach_id(value: Any) -> bool:
+        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    async def _mcp_attach_capabilities(params: dict[str, Any]) -> dict[str, Any]:
+        supported = _owned_attach_allowed(params) and all(
+            callable(getattr(state_service, name, None)) for name in (
+                "reserve_mcp_attach", "begin_reserved_mcp_attach", "attach_mcp_server",
+                "finish_mcp_attach", "rollback_mcp_attach", "get_mcp_attach_status", "mcp_attach_capabilities",
+            )
+        )
+        if supported:
+            try:
+                supported = await state_service.mcp_attach_capabilities() is True
+            except Exception:
+                supported = False
+        return {"owned_attach": supported, "daemon_image_confirmed": daemon_image if supported else None}
+
+    async def _reserve_mcp_attach(params: dict[str, Any]) -> dict[str, Any]:
+        names = params.get("names")
+        if not _owned_attach_allowed(params) or not _owned_attach_names(names):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            operation = await state_service.reserve_mcp_attach(names)
+            if not _owned_attach_id(operation):
+                raise ValueError
+            return {"operation_id": operation, "names_confirmed": names, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP attach reservation is unavailable; retry after earlier attempts expire"}
+
+    async def _begin_reserved_mcp_attach(params: dict[str, Any]) -> dict[str, Any]:
+        operation, names = params.get("operation_id"), params.get("names")
+        if not _owned_attach_allowed(params) or not _owned_attach_id(operation) or not _owned_attach_names(names):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            if await state_service.begin_reserved_mcp_attach(operation, names) != operation:
+                raise ValueError
+            return {"operation_id_confirmed": operation, "names_confirmed": names,
+                    "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP attach could not begin"}
+
+    async def _attach_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
+        operation, name = params.get("operation_id"), params.get("name")
+        if (not _owned_attach_allowed(params) or not _owned_attach_id(operation)
+                or not isinstance(name, str) or not name or len(name) > 64):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            await state_service.attach_mcp_server(operation, name)
+            return {"status": "connected", "operation_id_confirmed": operation, "name_confirmed": name,
+                    "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP server could not attach"}
+
+    async def _finish_mcp_attach(params: dict[str, Any]) -> dict[str, Any]:
+        operation = params.get("operation_id")
+        if not _owned_attach_allowed(params) or not _owned_attach_id(operation):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            await state_service.finish_mcp_attach(operation)
+            return {"status": "confirmed", "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP attach could not be confirmed"}
+
+    async def _rollback_mcp_attach(params: dict[str, Any]) -> dict[str, Any]:
+        operation = params.get("operation_id")
+        if not _owned_attach_allowed(params) or not _owned_attach_id(operation):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            result = await state_service.rollback_mcp_attach(operation)
+            conflicts = result.get("conflicts") if isinstance(result, dict) else None
+            if (not isinstance(conflicts, list) or len(conflicts) > 128
+                    or any(not isinstance(name, str) or not name or len(name) > 64 for name in conflicts)
+                    or len(set(conflicts)) != len(conflicts)):
+                raise ValueError
+            return {"conflicts": conflicts, "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP attach rollback could not be confirmed"}
+
+    async def _get_mcp_attach_status(params: dict[str, Any]) -> dict[str, Any]:
+        operation = params.get("operation_id")
+        if not _owned_attach_allowed(params) or not _owned_attach_id(operation):
+            return {"error": "MCP attach is unavailable"}
+        try:
+            result = await state_service.get_mcp_attach_status(operation)
+            if not isinstance(result, dict) or result.get("status") not in {
+                "reserved", "pending", "cleanup_pending", "confirmed", "rolled_back", "expired", "unknown",
+            }:
+                raise ValueError
+            status = result["status"]
+            payload: dict[str, Any] = {"status": status}
+            if status in {"rolled_back", "expired"}:
+                conflicts = result.get("conflicts")
+                if (not isinstance(conflicts, list) or len(conflicts) > 128
+                        or any(not isinstance(name, str) or not name or len(name) > 64 for name in conflicts)
+                        or len(set(conflicts)) != len(conflicts)):
+                    raise ValueError
+                payload["conflicts"] = conflicts
+            return {**payload, "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image}
+        except Exception:
+            return {"error": "MCP attach status is unavailable"}
+
+    async def _capture_mcp_overrides(params: dict[str, Any]) -> dict[str, Any]:
+        names = params.get("names")
+        if not isinstance(names, list) or len(names) > 128 or any(
+            not isinstance(name, str) or not name or len(name) > 64 for name in names
+        ):
+            return {"error": "Invalid MCP server names"}
+        try:
+            return {"overrides": await state_service.capture_mcp_overrides(names)}
+        except Exception:
+            return {"error": "MCP session settings are unavailable"}
+
+    async def _restore_mcp_overrides(params: dict[str, Any]) -> dict[str, Any]:
+        overrides = params.get("overrides")
+        if not isinstance(overrides, dict) or len(overrides) > 128 or any(
+            not isinstance(name, str) or not name or len(name) > 64
+            or not isinstance(value, dict) or set(value) != {"override", "connected"}
+            or (value["override"] is not None and not isinstance(value["override"], bool))
+            or not isinstance(value["connected"], bool)
+            for name, value in overrides.items()
+        ):
+            return {"error": "Invalid MCP session settings"}
+        try:
+            await state_service.restore_mcp_overrides(overrides)
+        except Exception:
+            return {"error": "MCP session settings could not be restored"}
+        return {"ok": True}
+
+    async def _access_mcp_primitive(params: dict[str, Any]) -> dict[str, Any]:
+        name, action, inputs = params.get("name"), params.get("action"), params.get("inputs")
+        if (
+            not isinstance(name, str) or not name or len(name) > 64
+            or not isinstance(action, str) or not isinstance(inputs, dict)
+        ):
+            return {"error": "Invalid MCP request"}
+        try:
+            return await state_service.access_mcp_primitive(name, action, inputs)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        except Exception:
+            return {"error": "MCP request could not be completed"}
+
+    async def _get_mcp_elicitations(_params: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return {"requests": await state_service.get_mcp_elicitations()}
+        except Exception:
+            return {"error": "MCP interaction requests are unavailable"}
+
+    async def _respond_mcp_elicitation(params: dict[str, Any]) -> dict[str, Any]:
+        name, request_id, action, content = (
+            params.get("name"), params.get("request_id"), params.get("action"), params.get("content")
+        )
+        if (not isinstance(name, str) or not name or len(name) > 64
+                or not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", request_id)
+                or action not in ("accept", "decline", "cancel")
+                or (content is not None and not isinstance(content, dict))):
+            return {"error": "Invalid MCP interaction response"}
+        try:
+            return {"accepted": await state_service.respond_mcp_elicitation(name, request_id, action, content)}
+        except Exception:
+            return {"error": "MCP interaction response could not be accepted"}
+
+    async def _begin_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name")
+        if not isinstance(name, str) or not name or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        try:
+            return await state_service.begin_mcp_authorization(name)
+        except MCPConnectionOwnershipChanged:
+            return {"error": "MCP authorization could not start", "error_code": "mcp_ownership_changed"}
+        except Exception:
+            return {"error": "MCP authorization could not start"}
+
+    async def _begin_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if caller is None or not caller.is_local_operator or not caller.principal_id:
+            return {"error": "Remote MCP authorization is unavailable"}
+        name = params.get("name")
+        if not isinstance(name, str) or not name or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        try:
+            callback_uri = validate_remote_callback_uri(params.get("callback_uri"))
+            return await state_service.begin_remote_mcp_authorization(name, callback_uri)
+        except Exception:
+            return {"error": "Remote MCP authorization could not start"}
+
+    async def _begin_fenced_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if caller is None or not caller.is_local_operator or not caller.principal_id:
+            return {"error": "Remote MCP authorization is unavailable"}
+        if not _matches_fenced_image(params):
+            return {"error": "Remote MCP authorization is unavailable"}
+        name, operation, endpoint, scope = (params.get("name"), params.get("operation_id"),
+                                           params.get("endpoint_identity"), params.get("recovery_scope"))
+        if (not isinstance(name, str) or not name or len(name) > 64
+                or not isinstance(operation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation)
+                or not isinstance(endpoint, str) or not re.fullmatch(r"[a-f0-9]{64}", endpoint)
+                or not isinstance(scope, str) or not re.fullmatch(r"[0-9]{1,32}:[0-9]{1,32}", scope)):
+            return {"error": "Invalid remote MCP authorization operation"}
+        try:
+            callback = validate_remote_callback_uri(params.get("callback_uri"))
+            result = await state_service.begin_fenced_remote_mcp_authorization(
+                name, callback, operation, endpoint, scope
+            )
+            if (not isinstance(result, dict) or result.get("status") not in ("connected", "authorization_required")
+                    or result.get("attempt_id") != operation):
+                raise ValueError
+            return {**result, "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image,
+                    "endpoint_identity_confirmed": endpoint, "recovery_scope_confirmed": scope}
+        except Exception:
+            return {"error": "Remote MCP authorization could not start"}
+
+    async def _abandon_fenced_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if caller is None or not caller.is_local_operator or not caller.principal_id:
+            return {"error": "Remote MCP authorization is unavailable"}
+        if not _matches_fenced_image(params):
+            return {"error": "Remote MCP authorization is unavailable"}
+        name, operation = params.get("name"), params.get("operation_id")
+        if ((name is not None and (not isinstance(name, str) or not name or len(name) > 64))
+                or not isinstance(operation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation)):
+            return {"error": "Invalid remote MCP authorization operation"}
+        try:
+            await state_service.abandon_fenced_remote_mcp_authorization(name, operation)
+        except Exception:
+            return {"error": "Remote MCP authorization cleanup failed"}
+        return {"status": "abandoned", "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image}
+
+    async def _complete_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        if caller is None or not caller.is_local_operator or not caller.principal_id:
+            return {"error": "Remote MCP authorization is unavailable"}
+        name, attempt, state = params.get("name"), params.get("attempt_id"), params.get("state")
+        issuer, code, error = params.get("issuer"), params.get("code"), params.get("error")
+        if (not isinstance(name, str) or not name or len(name) > 64
+                or not isinstance(attempt, str) or not attempt or len(attempt) > 128
+                or not isinstance(state, str) or not state or len(state) > 8192
+                or any(value is not None and not isinstance(value, str) for value in (issuer, code, error))
+                or any(value is not None and len(value) > limit
+                       for value, limit in ((issuer, 8192), (code, 8192), (error, 256)))):
+            return {"error": "Invalid remote MCP authorization response"}
+        try:
+            return await state_service.complete_remote_mcp_authorization(name, attempt, state, issuer, code, error)
+        except InvalidRemoteMCPCallback:
+            return {"error": "Invalid remote MCP authorization response", "error_code": "invalid_mcp_callback"}
+        except Exception:
+            return {"error": "Remote MCP authorization could not be completed"}
+
+    async def _complete_fenced_remote_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        caller = current_rpc_caller_context()
+        name, operation, endpoint, state = (
+            params.get("name"), params.get("operation_id"), params.get("endpoint_identity"), params.get("state")
+        )
+        issuer, code, error = params.get("issuer"), params.get("code"), params.get("error")
+        if (caller is None or not caller.is_local_operator or not caller.principal_id
+                or not _matches_fenced_image(params) or not isinstance(name, str) or not name or len(name) > 64
+                or not isinstance(operation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", operation)
+                or not isinstance(endpoint, str) or not re.fullmatch(r"[a-f0-9]{64}", endpoint)
+                or not isinstance(state, str) or not state or len(state) > 8192
+                or any(value is not None and not isinstance(value, str) for value in (issuer, code, error))
+                or any(value is not None and len(value) > limit
+                       for value, limit in ((issuer, 8192), (code, 8192), (error, 256)))):
+            return {"error": "Invalid remote MCP authorization response"}
+        try:
+            result = await state_service.complete_fenced_remote_mcp_authorization(
+                name, operation, endpoint, state, issuer, code, error
+            )
+            if not isinstance(result, dict) or result.get("status") not in ("connected", "denied"):
+                raise ValueError
+            return {**result, "operation_id_confirmed": operation, "daemon_image_confirmed": daemon_image,
+                    "endpoint_identity_confirmed": endpoint}
+        except InvalidRemoteMCPCallback:
+            return {"error": "Invalid remote MCP authorization response", "error_code": "invalid_mcp_callback"}
+        except Exception:
+            return {"error": "Remote MCP authorization could not be completed"}
+
+    async def _mcp_authorization_status(params: dict[str, Any]) -> dict[str, Any]:
+        attempt, name = params.get("attempt_id"), params.get("name")
+        if not isinstance(name, str) or not name or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        if not isinstance(attempt, str) or not attempt or len(attempt) > 128:
+            return {"error": "Invalid MCP authorization attempt"}
+        try:
+            return {"status": await state_service.mcp_authorization_status(name, attempt)}
+        except Exception:
+            return {"error": "MCP authorization status is unavailable"}
+
+    async def _cancel_mcp_authorization(params: dict[str, Any]) -> dict[str, Any]:
+        attempt, name = params.get("attempt_id"), params.get("name")
+        if not isinstance(name, str) or not name or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        if not isinstance(attempt, str) or not attempt or len(attempt) > 128:
+            return {"error": "Invalid MCP authorization attempt"}
+        try:
+            await state_service.cancel_mcp_authorization(name, attempt)
+        except Exception:
+            return {"error": "MCP authorization could not be cancelled"}
+        return {"status": "cancelled"}
+
+    async def _abandon_mcp_authorization_start(params: dict[str, Any]) -> dict[str, Any]:
+        attempt, name = params.get("attempt_id"), params.get("name")
+        if not isinstance(name, str) or not name or len(name) > 64:
+            return {"error": "Invalid MCP server name"}
+        if not isinstance(attempt, str) or not attempt or len(attempt) > 128:
+            return {"error": "Invalid MCP authorization attempt"}
+        try:
+            await state_service.abandon_mcp_authorization_start(name, attempt)
+        except Exception:
+            return {"error": "MCP authorization cleanup failed"}
+        result: dict[str, Any] = {"status": "abandoned"}
+        if params.get("verify_stop") is True:
+            result["stop_confirmed"] = True
+        return result
 
     async def _test_mcp_server(params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name", "")
@@ -967,6 +1377,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.list_model_choices": _list_model_choices,
         "state.get_permission_state": _get_permission_state,
         "state.get_mcp_state": _get_mcp_state,
+        "state.get_mcp_server_details": _get_mcp_server_details,
         "state.get_hub_state": _get_hub_state,
         "state.set_hub_participation": _set_hub_participation,
         "state.get_processing_state": _get_processing_state,
@@ -1006,7 +1417,34 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         # Phase 4.5 step 7: MCP writes (file-only, no hot-reload)
         "state.enable_mcp_server": _enable_mcp_server,
         "state.disable_mcp_server": _disable_mcp_server,
+        "state.mcp_stop_capabilities": _mcp_stop_capabilities,
+        "state.mcp_fenced_authorization_capabilities": _mcp_fenced_authorization_capabilities,
+        "state.fenced_mcp_server_identity": _fenced_mcp_server_identity,
         "state.disconnect_mcp_server": _disconnect_mcp_server,
+        "state.disconnect_mcp_identity": _disconnect_mcp_identity,
+        "state.connect_mcp_server": _connect_mcp_server,
+        "state.mcp_attach_capabilities": _mcp_attach_capabilities,
+        "state.reserve_mcp_attach": _reserve_mcp_attach,
+        "state.begin_reserved_mcp_attach": _begin_reserved_mcp_attach,
+        "state.attach_mcp_server": _attach_mcp_server,
+        "state.finish_mcp_attach": _finish_mcp_attach,
+        "state.rollback_mcp_attach": _rollback_mcp_attach,
+        "state.get_mcp_attach_status": _get_mcp_attach_status,
+        "state.capture_mcp_overrides": _capture_mcp_overrides,
+        "state.restore_mcp_overrides": _restore_mcp_overrides,
+        "state.begin_mcp_authorization": _begin_mcp_authorization,
+        "state.begin_remote_mcp_authorization": _begin_remote_mcp_authorization,
+        "state.begin_fenced_remote_mcp_authorization": _begin_fenced_remote_mcp_authorization,
+        "state.fenced_mcp_recovery_scope": _fenced_mcp_recovery_scope,
+        "state.abandon_fenced_remote_mcp_authorization": _abandon_fenced_remote_mcp_authorization,
+        "state.complete_remote_mcp_authorization": _complete_remote_mcp_authorization,
+        "state.complete_fenced_remote_mcp_authorization": _complete_fenced_remote_mcp_authorization,
+        "state.access_mcp_primitive": _access_mcp_primitive,
+        "state.get_mcp_elicitations": _get_mcp_elicitations,
+        "state.respond_mcp_elicitation": _respond_mcp_elicitation,
+        "state.mcp_authorization_status": _mcp_authorization_status,
+        "state.cancel_mcp_authorization": _cancel_mcp_authorization,
+        "state.abandon_mcp_authorization_start": _abandon_mcp_authorization_start,
         "state.test_mcp_server": _test_mcp_server,
         "state.get_mcp_tools": _get_mcp_tools,
         "state.reload_mcp_servers": _reload_mcp_servers,

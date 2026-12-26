@@ -7,6 +7,7 @@ file operations with proper error handling, logging, and result processing.
 import asyncio
 import contextlib
 import errno
+import hashlib
 import logging
 import math
 import os
@@ -17,17 +18,22 @@ import stat
 import subprocess
 import tempfile
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Iterator, List, Optional
+from urllib.parse import unquote
 
+from kollabor_ai.message_content import EphemeralAudioStore, EphemeralImageStore, MessageContentError
 from kollabor_events.models import EventType
 
 from .file_operations_executor import FileOperationsExecutor
+from .mcp_identity import canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name, scope_allows_mcp_tool
 from .mcp_integration import MCPIntegration
-from .runtime import room_reply_allowed_by_run
+from .runtime import AgentToolScope, get_agent_tool_scope, room_reply_allowed_by_run
 from .sandbox_gate import SandboxGate
 from .shell_executor import ShellExecutor
+from .tool_call_contract import native_mcp_media
 from .tool_output_budget import ToolOutputArtifactStore
 from .voice_admission import is_voice_origin
 from .voice_tool_policy import (
@@ -1438,6 +1444,8 @@ class ToolExecutor:
         renderer=None,
         tmux_plugin=None,
         workspace=None,
+        image_store: Optional[EphemeralImageStore] = None,
+        audio_store: Optional[EphemeralAudioStore] = None,
     ):
         """Initialize tool executor.
 
@@ -1459,6 +1467,8 @@ class ToolExecutor:
         self.tmux_plugin = tmux_plugin  # Store tmux plugin reference
         self._config = config
         self.workspace = Path(workspace).expanduser().resolve() if workspace else None
+        self._image_store = image_store
+        self._audio_store = audio_store
 
         # Create own shell executor instance (fallback if tmux_plugin not available)
         # Check config for interactive shell mode (sources .zshrc/.bashrc for aliases)
@@ -1515,10 +1525,14 @@ class ToolExecutor:
         # Bundle scope enforcement
         self._bundle_tools: Optional[List[str]] = None
         """If set, only these tool names are allowed. None = all tools allowed."""
+        self._mcp_bundle_tools: Optional[List[str]] = None
         self._run_tools: Optional[List[str]] = None
         """Optional per-run scope, intersected with the bundle scope."""
         self._enforce_bundle_scope: bool = True
         """Whether to enforce bundle scope. Can be toggled via config."""
+        sync_scope_checker = getattr(self.mcp_integration, "set_executor_scope_checker", None)
+        if callable(sync_scope_checker):
+            sync_scope_checker(lambda name: self._check_bundle_scope("mcp_tool", tool_name=name) is None)
 
         # Execution statistics
         self.stats = {
@@ -1654,19 +1668,43 @@ class ToolExecutor:
         if allowed_tools is not None and "*" in allowed_tools:
             allowed_tools = None
         self._bundle_tools = allowed_tools
+        self._mcp_bundle_tools = (
+            list(allowed_tools.mcp_bundle) if isinstance(allowed_tools, AgentToolScope)
+            else list(allowed_tools) if allowed_tools is not None else None
+        )
+        sync = getattr(self.mcp_integration, "set_executor_bundle_scope", None)
+        if callable(sync):
+            sync(allowed_tools)
+        sync_mcp = getattr(self.mcp_integration, "set_executor_mcp_bundle_scope", None)
+        if callable(sync_mcp):
+            sync_mcp(self._mcp_bundle_tools)
         logger.debug(
             f"Bundle scope set: {len(allowed_tools) if allowed_tools is not None else 'all'} tools"
         )
 
+    def update_bundle_scope(self, allowed_tools: List[str]) -> None:
+        """Update session grants without flattening the MCP declaration."""
+        current = self._bundle_tools
+        if isinstance(current, AgentToolScope):
+            old, new = set(current), set(allowed_tools)
+            mcp = [name for name in current.mcp_bundle if name not in old - new]
+            mcp.extend(name for name in allowed_tools if name in new - old and name not in mcp)
+            self.set_bundle_scope(AgentToolScope(allowed_tools, mcp))
+        else:
+            self.set_bundle_scope(allowed_tools)
+
     def clear_bundle_scope(self) -> None:
         """Clear bundle scope, allowing all tools."""
-        self._bundle_tools = None
+        self.set_bundle_scope(None)
 
     def set_run_tool_scope(self, allowed_tools: Optional[List[str]]) -> None:
         """Set a per-run tool scope that can only further restrict the bundle."""
         if allowed_tools is not None and "*" in allowed_tools:
             allowed_tools = None
         self._run_tools = list(allowed_tools) if allowed_tools is not None else None
+        sync = getattr(self.mcp_integration, "set_run_tool_scope", None)
+        if callable(sync):
+            sync(self._run_tools)
 
     # Internal dispatch types that bypass scope checks. ``mcp_tool`` is
     # deliberately absent: external MCP calls are agent-facing and must be
@@ -1742,8 +1780,15 @@ class ToolExecutor:
         ):
             return "This run does not allow the room-reply tool."
 
-        if not self._enforce_bundle_scope and self._run_tools is None:
-            return None
+        # A plugin run's environment is a hard ceiling even if a later
+        # connection dynamically grants a tool to the agent bundle.
+        if tool_type == "mcp_tool":
+            plugin_limit = get_agent_tool_scope(None)
+            registry = getattr(self.mcp_integration, "tool_registry", {})
+            if plugin_limit is not None and not scope_allows_mcp_tool(
+                plugin_limit, tool_name or "", registry, self._plugin_handlers
+            ):
+                return "This plugin run does not allow this MCP tool."
 
         # Internal dispatch types and runtime control channels bypass scope
         if tool_type in self._INTERNAL_TYPES or tool_type in self._scope_exempt_types:
@@ -1755,6 +1800,16 @@ class ToolExecutor:
         if registry_name is None:
             return None
 
+        if tool_type != "mcp_tool":
+            plugin_limit = get_agent_tool_scope(None)
+            if plugin_limit is not None and not self._scope_allows_tool(
+                plugin_limit, registry_name, tool_type, tool_name
+            ):
+                return f"This plugin run does not allow the {registry_name} tool."
+
+        if not self._enforce_bundle_scope and self._run_tools is None:
+            return None
+
         if self._run_tools is not None and not self._scope_allows_tool(
             self._run_tools, registry_name, tool_type, tool_name
         ):
@@ -1763,17 +1818,18 @@ class ToolExecutor:
                 f"tool. allowed tools: {', '.join(sorted(set(self._run_tools)))}"
             )
 
-        if self._bundle_tools is None:
+        bundle_scope = self._mcp_bundle_tools if tool_type == "mcp_tool" else self._bundle_tools
+        if bundle_scope is None:
             return None  # Legacy: all bundle tools allowed
 
         # Direct match against bundle tools
         if self._scope_allows_tool(
-            self._bundle_tools, registry_name, tool_type, tool_name
+            bundle_scope, registry_name, tool_type, tool_name
         ):
             return None
 
         # Tool not in scope
-        sorted_tools = sorted(set(self._bundle_tools))
+        sorted_tools = sorted(set(bundle_scope))
         return (
             f"[{tool_type}] this agent does not have access to the "
             f"{registry_name} tool. available tools: "
@@ -1790,16 +1846,8 @@ class ToolExecutor:
         if registry_name in scope or tool_type in scope:
             return True
         if tool_type == "mcp_tool" and isinstance(tool_name, str):
-            if tool_name in scope:
-                return True
-            mcp_tool = (
-                self.mcp_integration.tool_registry.get(tool_name)
-                if self.mcp_integration is not None
-                else None
-            )
-            server = mcp_tool.get("server", "") if mcp_tool else ""
-            if server and f"mcp:{server}:{tool_name}" in scope:
-                return True
+            registry = getattr(self.mcp_integration, "tool_registry", {})
+            return scope_allows_mcp_tool(scope, tool_name, registry, self._plugin_handlers)
         return False
 
     def register_plugin_handler(
@@ -1821,6 +1869,9 @@ class ToolExecutor:
                 and run tool scopes never block it
         """
         self._plugin_handlers[tool_type] = handler
+        sync = getattr(self.mcp_integration, "set_executor_reserved_tool_names", None)
+        if callable(sync):
+            sync(self._plugin_handlers)
         if bypass_scope:
             self._scope_exempt_types.add(tool_type)
         else:
@@ -1896,6 +1947,27 @@ class ToolExecutor:
         place remote clients need instrumented.
         """
         from kollabor_tui.display_tap import publish_semantic
+
+        if tool_data.get("type") == "mcp_tool":
+            # Names supplied by the model are not trusted display metadata.
+            # Resolve server and raw name from the registered wire identity.
+            tool_data = dict(tool_data)
+            for field in ("server_name", "mcp_tool_name", "mcp_canonical_name", "mcp_wire_name", "_mcp_identity_error"):
+                tool_data.pop(field, None)
+            registry = getattr(self.mcp_integration, "tool_registry", {})
+            name = tool_data.get("name")
+            if isinstance(name, str):
+                alias, ambiguous = resolve_mcp_name(registry, name, self._plugin_handlers)
+                if alias is not None and not ambiguous:
+                    item = registry[alias]
+                    tool_data.update({
+                        "server_name": item.get("server", ""),
+                        "mcp_tool_name": item.get("remote_name") or alias,
+                        "mcp_canonical_name": canonical_mcp_name(alias, item),
+                        "mcp_wire_name": alias,
+                    })
+                elif ambiguous:
+                    tool_data["_mcp_identity_error"] = "MCP tool name is ambiguous; use mcp:server:tool"
 
         tool_id = tool_data.get("id", "unknown")
         tool_name = self._get_display_name(tool_data)
@@ -2035,7 +2107,10 @@ class ToolExecutor:
                 output=result.output,
                 error=result.error,
                 execution_time=result.execution_time,
-                metadata=result.metadata or {},
+                metadata={
+                    key: value for key, value in (result.metadata or {}).items()
+                    if key not in {"mcp_model_content", "mcp_model_text_digest"}
+                },
             )
             return result
         finally:
@@ -2067,6 +2142,11 @@ class ToolExecutor:
         """
         tool_type = tool_data.get("type", "unknown")
         tool_id = tool_data.get("id", "unknown")
+        if tool_type == "mcp_tool" and tool_data.get("_mcp_identity_error"):
+            return ToolExecutionResult(
+                tool_id=tool_id, tool_type=tool_type, success=False,
+                error=tool_data["_mcp_identity_error"],
+            )
         voice_terminal_plan: VoiceTerminalPlan | None = None
         voice_terminal_timeout = self.terminal_timeout
         if is_voice_origin(execution_context) and not self.trust_all:
@@ -2244,7 +2324,9 @@ class ToolExecutor:
                     elif tool_type == "mcp_tool":
                         logger.debug(f"About to call _execute_mcp_tool for {tool_id}")
                         mark_tool_execution()
-                        result = await self._execute_mcp_tool(tool_data)
+                        result = await self._execute_mcp_tool(
+                            tool_data, capture_media=native_mcp_media.get()
+                        )
                         logger.debug(f"_execute_mcp_tool completed for {tool_id}")
                     elif tool_type in ("web_fetch", "web-fetch"):
                         logger.debug(f"About to call _execute_web_fetch for {tool_id}")
@@ -3275,7 +3357,9 @@ class ToolExecutor:
                 error=str(e),
             )
 
-    async def _execute_mcp_tool(self, tool_data: Dict[str, Any]) -> ToolExecutionResult:
+    async def _execute_mcp_tool(
+        self, tool_data: Dict[str, Any], *, capture_media: bool = True
+    ) -> ToolExecutionResult:
         """Execute an MCP tool call.
 
         Args:
@@ -3296,7 +3380,7 @@ class ToolExecutor:
                 error="Missing tool name",
             )
 
-        logger.debug(f"Executing MCP tool: {tool_name} with args {tool_arguments}")
+        logger.debug("Executing MCP tool: %s", tool_name)
 
         try:
             # MCPIntegration owns call timeout cleanup so it can close and
@@ -3328,8 +3412,28 @@ class ToolExecutor:
                         error=output or "MCP tool reported an error",
                     )
 
+                model_parts = self._mcp_media_content(mcp_result) if capture_media else None
+                if model_parts:
+                    output = re.sub(
+                        r"(\[MCP image \([^\]]+\)); binary content is not available to the model\.\]",
+                        r"\1; model availability depends on support.]",
+                        output,
+                    )
+                    output = re.sub(
+                        r"(\[MCP audio \([^\]]+\)); binary content is not available to the model\.\]",
+                        r"\1; model availability depends on support.]",
+                        output,
+                    )
+                    output = output.replace(
+                        "[MCP resource contains binary content unavailable to the model.]",
+                        "[MCP resource binary content: availability depends on format and model.]",
+                    )
                 return ToolExecutionResult(
-                    tool_id=tool_id, tool_type="mcp_tool", success=True, output=output
+                    tool_id=tool_id, tool_type="mcp_tool", success=True, output=output,
+                    metadata={
+                        "mcp_model_content": model_parts,
+                        "mcp_model_text_digest": hashlib.sha256(output.encode("utf-8")).hexdigest(),
+                    } if model_parts else None,
                 )
 
         except Exception as e:
@@ -3340,6 +3444,89 @@ class ToolExecutor:
                 error=f"MCP execution error: {str(e)}",
             )
 
+    def _mcp_media_content(self, result: Dict[str, Any]) -> Optional[list[dict[str, Any]]]:
+        """Keep supported media bytes in bounded session stores, never history."""
+        store = self._image_store
+        audio_store = self._audio_store
+        blocks = result.get("content")
+        if (store is None and audio_store is None) or not isinstance(blocks, list):
+            return None
+        parts: list[dict[str, Any]] = []
+        stored = False
+        stored_count = 0
+        audio_count = 0
+        for block in blocks:
+            image = block if isinstance(block, dict) and block.get("type") == "image" else None
+            audio = block if isinstance(block, dict) and block.get("type") == "audio" else None
+            if isinstance(block, dict) and block.get("type") == "resource":
+                resource = block.get("resource")
+                if (isinstance(resource, dict) and "blob" in resource
+                    and str(resource.get("mimeType") or "").lower().startswith("image/")):
+                    image = {"mimeType": resource.get("mimeType"), "data": resource.get("blob")}
+                elif (isinstance(resource, dict) and "blob" in resource
+                      and str(resource.get("mimeType") or "").lower().startswith("audio/")):
+                    audio = {"mimeType": resource.get("mimeType"), "data": resource.get("blob")}
+            if audio is not None:
+                media_type, encoded = audio.get("mimeType"), audio.get("data")
+                if audio_store is not None and audio_count < 16:
+                    try:
+                        media_id = audio_store.add_base64(encoded, media_type)
+                    except MessageContentError:
+                        pass
+                    else:
+                        parts.append({"type": "audio", "source": {
+                            "kind": "managed_upload", "media_id": media_id, "media_type": "audio/wav",
+                        }})
+                        stored = True
+                        audio_count += 1
+                        continue
+                parts.append({
+                    "type": "text",
+                    "text": "[MCP audio unavailable: invalid, unsupported, or over the session limit.]",
+                })
+                continue
+            if image is not None:
+                media_type, encoded = image.get("mimeType"), image.get("data")
+                if (
+                    store is not None
+                    and isinstance(media_type, str)
+                    and media_type.lower() in {"image/png", "image/jpeg", "image/gif", "image/webp"}
+                    and isinstance(encoded, str)
+                    and len(encoded) <= 4 * ((store.max_image_bytes + 2) // 3)
+                    and stored_count < 16
+                    and store.count < 64
+                ):
+                    try:
+                        media_id = store.add_data_url(f"data:{media_type.lower()};base64,{encoded}")
+                    except MessageContentError:
+                        pass
+                    else:
+                        parts.append({"type": "image", "source": {
+                            "kind": "managed_upload", "media_id": media_id,
+                            "media_type": media_type.lower(),
+                        }})
+                        stored = True
+                        stored_count += 1
+                        continue
+                parts.append({
+                    "type": "text",
+                    "text": "[MCP image unavailable: invalid, unsupported, or over the session limit.]",
+                })
+            else:
+                text = self._format_mcp_output({"content": [block]})
+                if text:
+                    parts.append({"type": "text", "text": text})
+        if not stored:
+            return None
+        if result.get("structuredContent") is not None:
+            import json
+
+            parts.append({
+                "type": "text",
+                "text": "Structured content: " + json.dumps(result["structuredContent"], ensure_ascii=False),
+            })
+        return parts
+
     def _format_mcp_output(self, mcp_result: Dict[str, Any]) -> str:
         """Format MCP tool result for display.
 
@@ -3349,6 +3536,19 @@ class ToolExecutor:
         Returns:
             Formatted output string
         """
+        if mcp_result.get("structuredContent") is not None:
+            import json
+
+            structured = json.dumps(mcp_result["structuredContent"], ensure_ascii=False)
+            content_only = {
+                key: value for key, value in mcp_result.items()
+                if key != "structuredContent" and not (key == "content" and value == [])
+            }
+            if any(key in content_only for key in ("content", "output", "result")):
+                text = self._format_mcp_output(content_only)
+                return f"{text}\nStructured content: {structured}"
+            return structured
+
         # Handle different MCP result formats
         if "content" in mcp_result:
             # Standard MCP content format
@@ -3358,12 +3558,33 @@ class ToolExecutor:
                 parts = []
                 for block in content:
                     if isinstance(block, dict):
-                        if block.get("type") == "text":
-                            parts.append(block.get("text", ""))
+                        kind = block.get("type")
+                        if kind == "text":
+                            value = block.get("text", "")
+                            parts.append(value if isinstance(value, str) else "")
+                        elif kind in ("image", "audio"):
+                            media_type = block.get("mimeType", "")
+                            if not isinstance(media_type, str) or not re.fullmatch(
+                                r"[A-Za-z0-9.+-]{1,64}/[A-Za-z0-9.+-]{1,64}", media_type
+                            ):
+                                media_type = "unknown format"
+                            parts.append(f"[MCP {kind} ({media_type}); binary content is not available to the model.]")
+                        elif kind == "resource" and isinstance(block.get("resource"), dict):
+                            resource = block["resource"]
+                            text = resource.get("text")
+                            if isinstance(text, str):
+                                parts.append(text)
+                            else:
+                                parts.append("[MCP resource contains binary content unavailable to the model.]")
+                        elif kind == "resource_link":
+                            name, uri = block.get("name"), block.get("uri")
+                            parts.append("MCP resource: " + " ".join(
+                                item for item in (name, uri) if isinstance(item, str)
+                            ))
                         else:
-                            parts.append(str(block))
+                            parts.append("[Unsupported MCP content block.]")
                     else:
-                        parts.append(str(block))
+                        parts.append(str(block) if isinstance(block, (str, int, float, bool)) else "")
                 return "\n".join(parts)
             else:
                 return str(content)
@@ -3773,13 +3994,14 @@ class ToolExecutor:
                     continue
 
                 server = tool_info.get("server", "unknown")
+                canonical = canonical_mcp_name(tool_name, tool_info)
                 definition = tool_info.get("definition", {})
                 description = definition.get("description", "")
 
-                searchable = f"{tool_name} {server} {description}".lower()
+                searchable = f"{tool_name} {canonical} {server} {description}".lower()
                 if query in searchable:
                     results.append({
-                        "name": f"mcp:{server}:{tool_name}",
+                        "name": canonical,
                         "category": "mcp",
                         "source": f"MCP ({server})",
                         "description": description.split(".")[0] + "." if description else "",
@@ -3859,17 +4081,11 @@ class ToolExecutor:
         if (
             tool_name.startswith("mcp:")
             and self._enforce_bundle_scope
-            and self._bundle_tools is not None
+            and self._mcp_bundle_tools is not None
         ):
-            parts = tool_name.split(":", 2)
-            mcp_tool_name = parts[2] if len(parts) == 3 else ""
-            if not (
-                "mcp" in self._bundle_tools
-                or "mcp-tool" in self._bundle_tools
-                or mcp_tool_name in self._bundle_tools
-                or tool_name in self._bundle_tools
-            ):
-                allowed_tools = ", ".join(sorted(set(self._bundle_tools)))
+            registry = getattr(self.mcp_integration, "tool_registry", {})
+            if not scope_allows_mcp_tool(self._mcp_bundle_tools, tool_name, registry, self._plugin_handlers):
+                allowed_tools = ", ".join(sorted(set(self._mcp_bundle_tools)))
                 return ToolExecutionResult(
                     tool_id=tool_id,
                     tool_type="tool_load",
@@ -3981,7 +4197,15 @@ class ToolExecutor:
                 ),
             )
 
-        _prefix, server, tool_name = parts
+        _prefix, encoded_server, encoded_tool_name = parts
+        server, tool_name = unquote(encoded_server), unquote(encoded_tool_name)
+        if make_canonical_mcp_name(server, tool_name) != full_name:
+            return ToolExecutionResult(
+                tool_id=tool_id,
+                tool_type="tool_load",
+                success=False,
+                error="Invalid MCP tool name encoding; use the name shown by tool-search.",
+            )
 
         if self.mcp_integration is None:
             return ToolExecutionResult(
@@ -3991,9 +4215,42 @@ class ToolExecutor:
                 error="MCP integration is not available in this session.",
             )
 
-        # Look up in MCP tool registry
-        mcp_tool = self.mcp_integration.tool_registry.get(tool_name)
-        if mcp_tool is None:
+        denied = self._check_bundle_scope("mcp_tool", tool_name=full_name)
+        if denied:
+            return ToolExecutionResult(
+                tool_id=tool_id,
+                tool_type="tool_load",
+                success=False,
+                error=denied,
+            )
+
+        # Resolve canonical display names to their provider-safe wire aliases.
+        registry = self.mcp_integration.tool_registry
+        _, ambiguous = resolve_mcp_name(registry, full_name, self._plugin_handlers)
+        if ambiguous:
+            return ToolExecutionResult(
+                tool_id=tool_id,
+                tool_type="tool_load",
+                success=False,
+                error=f"MCP tool name is ambiguous: {full_name}",
+            )
+        matching = [
+            (alias, item) for alias, item in registry.items()
+            if item.get("server") == server and (alias == tool_name or item.get("remote_name", alias) == tool_name)
+        ]
+        if not matching:
+            other = [
+                (alias, item) for alias, item in registry.items()
+                if alias == tool_name or item.get("remote_name", alias) == tool_name
+            ]
+            if len(other) == 1:
+                actual_server = other[0][1].get("server", "")
+                return ToolExecutionResult(
+                    tool_id=tool_id,
+                    tool_type="tool_load",
+                    success=False,
+                    error=f"Tool '{tool_name}' belongs to server '{actual_server}', not '{server}'.",
+                )
             return ToolExecutionResult(
                 tool_id=tool_id,
                 tool_type="tool_load",
@@ -4001,18 +4258,14 @@ class ToolExecutor:
                 error=f"MCP tool not found: {tool_name}. Use tool-search to find available tools.",
             )
 
-        # Verify the server matches
-        actual_server = mcp_tool.get("server", "")
-        if actual_server and server != actual_server:
+        if len(matching) != 1:
             return ToolExecutionResult(
                 tool_id=tool_id,
                 tool_type="tool_load",
                 success=False,
-                error=(
-                    f"Tool '{tool_name}' belongs to server '{actual_server}', "
-                    f"not '{server}'. Correct name: mcp:{actual_server}:{tool_name}"
-                ),
+                error=f"MCP tool name is ambiguous: {full_name}",
             )
+        alias, mcp_tool = matching[0]
 
         # Check if server is connected
         if server not in self.mcp_integration.server_connections:
@@ -4046,7 +4299,7 @@ class ToolExecutor:
             f"  Description: {description}\n"
             f"  Schema: {schema_str}\n\n"
             f"This tool is now active. Use it as an MCP tool call with "
-            f"the name '{tool_name}'."
+            f"the name '{alias}'."
         )
 
         return ToolExecutionResult(
@@ -4057,7 +4310,8 @@ class ToolExecutor:
             metadata={
                 "loaded_tool": full_name,
                 "mcp_server": server,
-                "mcp_tool_name": tool_name,
+                "mcp_tool_name": mcp_tool.get("remote_name") or alias,
+                "mcp_wire_name": alias,
                 "category": "mcp",
             },
         )
@@ -5436,7 +5690,11 @@ class ToolExecutor:
             return f"terminal: {command}"
 
         elif tool_type == "mcp_tool":
-            name = tool_data.get("name", "mcp_tool")
+            canonical = tool_data.get("mcp_canonical_name")
+            if isinstance(canonical, str) and canonical:
+                return canonical
+            name = str(tool_data.get("name", "mcp_tool"))
+            name = "".join("�" if unicodedata.category(char) in {"Cc", "Cf", "Cs"} else char for char in name)
             # Clean up malformed tool names
             if "<" in name or ">" in name:
                 import re

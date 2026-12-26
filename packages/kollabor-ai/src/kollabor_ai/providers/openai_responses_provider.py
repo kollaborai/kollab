@@ -23,7 +23,12 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 
 from ..generated_image_artifacts import redact_generated_image_data
 from ..goal_image_scope import safe_goal_error_cause
-from ..message_content import content_to_text, redact_error_media, serialize_openai_responses_content
+from ..message_content import (
+    content_to_text,
+    redact_error_media,
+    serialize_openai_responses_content,
+    serialize_tool_image_content,
+)
 from .base import LLMProvider
 from .errors import ProviderError, map_http_status_error, map_openai_error
 from .message_sanitizer import strip_local_message_metadata_from_message
@@ -77,6 +82,8 @@ def _cap_function_call_output(output: str) -> str:
         return output
 
     suffix = f"\n[output truncated for Responses API: {len(output)} chars total]"
+    if len(suffix) >= RESPONSES_TOOL_OUTPUT_MAX_CHARS:
+        suffix = "\n[truncated]"[:RESPONSES_TOOL_OUTPUT_MAX_CHARS]
     prefix_len = max(RESPONSES_TOOL_OUTPUT_MAX_CHARS - len(suffix), 0)
     return output[:prefix_len] + suffix
 
@@ -814,13 +821,33 @@ class OpenAIResponsesProvider(LLMProvider):
                 instructions = f"{instructions}\n\n{text}" if instructions else text
             elif role == "tool":
                 # Convert Chat Completions tool result to Responses API format
+                tool_content = msg.get("content", "")
+                if not isinstance(tool_content, (str, list)):
+                    tool_content = str(tool_content or "")
+                if isinstance(tool_content, list):
+                    tool_content = serialize_tool_image_content(
+                        tool_content, serialize_openai_responses_content,
+                        self.resolve_media, self.supports_vision,
+                        supports_audio=self.model == "gpt-6.3-astra" and not self._requires_streaming,
+                    )
+                if isinstance(tool_content, str):
+                    tool_content = _cap_function_call_output(tool_content)
+                else:
+                    remaining = RESPONSES_TOOL_OUTPUT_MAX_CHARS
+                    for part in tool_content:
+                        if part.get("type") == "input_text":
+                            value = part.get("text", "")
+                            if len(value) > remaining:
+                                suffix = "[tool output truncated]"[:remaining]
+                                part["text"] = value[:max(0, remaining - len(suffix))] + suffix
+                            else:
+                                part["text"] = value
+                            remaining = max(0, remaining - len(part["text"]))
                 input_messages.append(
                     {
                         "type": "function_call_output",
                         "call_id": msg.get("tool_call_id", ""),
-                        "output": _cap_function_call_output(
-                            str(msg.get("content", ""))
-                        ),
+                        "output": tool_content,
                     }
                 )
             elif role == "assistant" and "tool_calls" in msg:

@@ -20,6 +20,7 @@ def _stops(code):
 def agent(tmp_path, monkeypatch):
     """An agent that started before any server was configured."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("KOLLAB_CONFIG_DIR", str(tmp_path / "config"))
     project = tmp_path / "project"
     project.mkdir()
     integration = MCPIntegration(workspace=project)

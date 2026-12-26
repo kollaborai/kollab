@@ -13,11 +13,14 @@ const require = createRequire(import.meta.url);
 const { chromium } = require("playwright-core");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(here, "..");
-const screenshotDir = path.join(os.tmpdir(), "kollab-session-mcp");
+const screenshotDir = process.env.KOLLAB_BROWSER_ARTIFACT_DIR || path.join(os.tmpdir(), "kollab-session-mcp");
 await mkdir(screenshotDir, { recursive: true });
 const sessionServer = (name) => ({
   session_id: name,
-  servers: { "session-only": { status: "connected", tools: ["search"] } },
+  servers: {
+    "session-only": { status: "connected", tools: ["search"] },
+    "global-server": { status: "disconnected", error: "Previous connection error" },
+  },
 });
 const sessionStates = {
   "session-a": sessionServer("session-a"),
@@ -27,6 +30,8 @@ let failSession = false;
 let failDefinitions = true;
 let definitions = { "global-server": { type: "stdio", command: "global-command", description: "Global fixture" } };
 let denyDisconnect = false;
+let failStop = false;
+let callbackMismatch = false;
 let heldSessionA = null;
 let releaseSessionA = null;
 let initialHold = null;
@@ -81,6 +86,24 @@ try {
     if (pathname === "/sessions/session-a/mcp/session-only/disconnect" && denyDisconnect) {
       return route.fulfill({ status: 403, json: { detail: "permission denied by fixture" } });
     }
+    if (pathname === "/sessions/session-a/mcp/session-only/disconnect" && failStop) {
+      if (sessionStates["session-a"].servers["session-only"].status === "connected") {
+        sessionStates["session-a"].servers["session-only"] = { status: "disconnected", error_code: "server_stop_failed" };
+        return route.fulfill({ status: 409, json: { detail: "The server did not stop. Try disconnecting again." } });
+      }
+      sessionStates["session-a"].servers["session-only"] = { status: "disconnected" };
+      return route.fulfill({ status: 200, json: { ok: true, status: "disconnected" } });
+    }
+    if (pathname === "/sessions/session-a/mcp/global-server/connect") {
+      return route.fulfill({ status: 200, json: { status: "auth_required" } });
+    }
+    if (pathname === "/sessions/session-a/mcp/global-server/authorization") {
+      if (callbackMismatch) return route.fulfill({ status: 409, json: { detail: { code: "mcp_callback_mismatch" } } });
+      return route.fulfill({ status: 200, json: { status: "authorization_required", transport: "remote", attempt_id: "attempt", authorization_url: "https://auth.example/authorize?scope=read%20write%20offline_access" } });
+    }
+    if (pathname === "/sessions/session-a/mcp/global-server/authorization/remote/attempt/poll" || pathname === "/sessions/session-a/mcp/global-server/authorization/remote/attempt") {
+      return route.fulfill({ status: 200, json: { status: route.request().method() === "DELETE" ? "cancelled" : "pending" } });
+    }
     return route.fulfill({ status: 200, json: {} });
   });
 
@@ -128,6 +151,45 @@ try {
   assert.equal(await dialog.getByRole("button", { name: "Delete global-server" }).isEnabled(), true);
   assert.equal(await dialog.getByRole("button", { name: "Disconnect" }).isEnabled(), true);
 
+  // The session control uses the same authorization flow as agent settings.
+  await page.evaluate(() => { window.open = () => null; });
+  await dialog.getByText("Previous connection error", { exact: false }).waitFor();
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await dialog.getByText("Waiting for sign-in to global-server.").waitFor();
+  await dialog.getByText("Signing in…", { exact: true }).waitFor();
+  await dialog.getByText("Requested access: read, write, offline_access.").waitFor();
+  assert.equal(await dialog.getByText("Previous connection error", { exact: false }).count(), 0);
+  assert.equal(await dialog.getByRole("link", { name: "Open Sign-In Page" }).getAttribute("href"), "https://auth.example/authorize?scope=read%20write%20offline_access");
+  assert.equal(await dialog.getByRole("button", { name: "Connect", exact: true }).isDisabled(), true);
+  for (const theme of ["dark", "light"]) for (const width of [390, 820, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+    await page.evaluate(async () => { await document.fonts.ready; await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+    const dimensions = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: innerWidth }));
+    assert.ok(dimensions.page <= dimensions.viewport + 1, `sign-in overflows at ${theme} ${width}`);
+    await page.screenshot({ path: path.join(screenshotDir, `session-mcp-sign-in-${theme}-${width}.png`), fullPage: true, animations: "disabled" });
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByText("Waiting for sign-in to global-server.").waitFor({ state: "hidden" });
+  assert.ok(requests.includes("/sessions/session-a/mcp/global-server/authorization/remote/attempt/poll"));
+  assert.ok(requests.includes("/sessions/session-a/mcp/global-server/authorization/remote/attempt"));
+
+  // The shared authorization hook gives the session surface the same recovery guidance as agent settings.
+  callbackMismatch = true;
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await dialog.getByText("The agent could not confirm its sign-in address. Restart the agent and try again.").waitFor();
+  callbackMismatch = false;
+  for (const theme of ["dark", "light"]) for (const width of [390, 820, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+    await page.evaluate(async () => { await document.fonts.ready; await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+    const dimensions = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: innerWidth }));
+    assert.ok(dimensions.page <= dimensions.viewport + 1, `callback guidance overflows at ${theme} ${width}`);
+    await page.screenshot({ path: path.join(screenshotDir, `session-mcp-callback-${theme}-${width}.png`), fullPage: true, animations: "disabled" });
+  }
+
   // A screenshot taken right after a resize and a theme change must show the
   // settled page, not a frame halfway between two colors or two widths.
   const look = () => dialog.evaluate((node) => [node, ...node.querySelectorAll("*")].map((el) => {
@@ -167,6 +229,26 @@ try {
   await dialog.getByRole("button", { name: "Disconnect" }).click();
   assert.ok(requests.includes("/sessions/session-a/mcp/session-only/disconnect"));
   assert.equal(await dialog.getByRole("button", { name: "Disconnect" }).isEnabled(), true);
+  denyDisconnect = false;
+  failStop = true;
+  await dialog.getByRole("button", { name: "Disconnect" }).click();
+  await dialog.getByText("Stop Failed", { exact: true }).waitFor();
+  await dialog.getByText("The server did not stop. Try disconnecting again.", { exact: true }).waitFor();
+  for (const theme of ["dark", "light"]) for (const width of [390, 820, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+    await page.evaluate(async () => { await document.fonts.ready; await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+    const dimensions = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: innerWidth }));
+    assert.ok(dimensions.page <= dimensions.viewport + 1, `stop failure overflows at ${theme} ${width}`);
+    await page.screenshot({ path: path.join(screenshotDir, `session-mcp-stop-failed-${theme}-${width}.png`), fullPage: true, animations: "disabled" });
+  }
+  await dialog.getByRole("button", { name: "Retry Disconnect" }).click();
+  await dialog.getByText("Stop Failed", { exact: true }).waitFor({ state: "hidden" });
+  failStop = false;
+  sessionStates["session-a"] = sessionServer("session-a");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await dialog.getByRole("button", { name: "Refresh" }).click();
+  await dialog.getByRole("button", { name: "Disconnect" }).waitFor();
 
   // Session-status failure leaves known global definitions visible and blocks
   // connection actions while keeping known global edit authority usable.
@@ -204,7 +286,7 @@ try {
   await page.keyboard.press("Escape");
   await page.getByTestId("switch-session").click();
   const sessionBRow = page.getByRole("button", { name: "MCP Servers" });
-  await sessionBRow.getByText("0 connected", { exact: true }).waitFor({ timeout: 5000 });
+  await sessionBRow.getByText("0/1", { exact: true }).waitFor({ timeout: 5000 });
   assert.ok(requests.includes("/sessions/session-b/mcp"), "session MCP state must reload after a session switch without opening the dialog");
   await page.getByRole("button", { name: "MCP Servers" }).click();
   const sessionBDialog = page.getByRole("dialog", { name: "MCP Servers" });

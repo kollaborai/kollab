@@ -20,6 +20,10 @@ import logging
 import re
 from typing import Any
 
+from kollabor_agent.mcp_connection_lease import MCPConnectionOwnershipChanged
+from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback
+from kollabor_rpc.errors import RpcMethodNotFound
+
 from .context import ContextListSnapshot, ConversationContext
 from .interface import (
     ProfileActivationError,
@@ -124,7 +128,7 @@ class RemoteStateService(StateService):
     # and small; writes go through the same path with the same budget.
     DEFAULT_TIMEOUT: float = 10.0
 
-    def __init__(self, rpc_client: Any, *, timeout: float | None = None) -> None:
+    def __init__(self, rpc_client: Any, *, timeout: float | None = None, daemon_image: str | None = None) -> None:
         """Initialize with an RpcClient instance.
 
         Args:
@@ -134,6 +138,7 @@ class RemoteStateService(StateService):
         """
         self._rpc = rpc_client
         self._timeout = timeout if timeout is not None else self.DEFAULT_TIMEOUT
+        self._daemon_image = daemon_image
 
     # === Conversation ===
 
@@ -356,6 +361,15 @@ class RemoteStateService(StateService):
                 f"state.get_mcp_state expected dict, got {type(result).__name__}"
             )
         return McpSnapshot.from_dict(result)
+
+    async def get_mcp_server_details(self) -> dict[str, Any]:
+        try:
+            result = await self._rpc.call("state.get_mcp_server_details", {}, timeout=self._timeout)
+        except RpcMethodNotFound:
+            return {}
+        if not isinstance(result, dict) or not isinstance(result.get("servers"), dict):
+            raise TypeError("state.get_mcp_server_details returned an invalid response")
+        return result["servers"]
 
     # === Hub ===
 
@@ -848,11 +862,20 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return McpSnapshot.from_dict(result)
 
+    async def _require_mcp_stop_confirmation(self, message: str) -> None:
+        try:
+            result = await self._rpc.call("state.mcp_stop_capabilities", {}, timeout=self._timeout)
+        except RpcMethodNotFound:
+            raise ValueError(message) from None
+        if not isinstance(result, dict) or result.get("verified_stop") is not True:
+            raise ValueError(message)
+
     async def disconnect_mcp_server(self, name: str) -> McpSnapshot:
         """Ask the daemon to disconnect an MCP server for this session."""
         logger.debug("state rpc: disconnect_mcp_server name=%r", name)
+        await self._require_mcp_stop_confirmation("Agent could not confirm MCP disconnect")
         result = await self._rpc.call(
-            "state.disconnect_mcp_server", {"name": name}, timeout=self._timeout
+            "state.disconnect_mcp_server", {"name": name, "verify_stop": True}, timeout=self._timeout
         )
         if not isinstance(result, dict):
             raise TypeError(
@@ -860,7 +883,354 @@ class RemoteStateService(StateService):
             )
         if "error" in result and result.get("error"):
             _raise_for_error(result)
+        if result.get("stop_confirmed") is not True:
+            raise ValueError("Agent could not confirm MCP disconnect")
         return McpSnapshot.from_dict(result)
+
+    async def disconnect_mcp_identity(self, name: str, identity: str, scope: str, operation_id: str) -> str:
+        if (not isinstance(self._daemon_image, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self._daemon_image) is None):
+            raise ValueError("Agent cannot confirm MCP connection stop")
+        result = await self._rpc.call(
+            "state.disconnect_mcp_identity",
+            {"name": name, "identity": identity, "scope": scope, "operation_id": operation_id,
+             "daemon_image": self._daemon_image}, timeout=self._timeout,
+        )
+        if (not isinstance(result, dict) or result.get("error") or result.get("status") not in ("stopped", "unrelated")
+                or result.get("operation_id_confirmed") != operation_id or result.get("identity_confirmed") != identity
+                or result.get("scope_confirmed") != scope
+                or result.get("daemon_image_confirmed") != self._daemon_image):
+            raise ValueError("Agent cannot confirm MCP connection stop")
+        return result["status"]
+
+    async def connect_mcp_server(self, name: str) -> McpSnapshot:
+        result = await self._rpc.call("state.connect_mcp_server", {"name": name}, timeout=45)
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP connection response")
+        if result.get("error"):
+            _raise_for_error(result)
+        return McpSnapshot.from_dict(result)
+
+    def _owned_attach_image(self) -> str:
+        if (not isinstance(self._daemon_image, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self._daemon_image) is None):
+            raise ValueError("Agent cannot confirm MCP attach")
+        return self._daemon_image
+
+    @staticmethod
+    def _owned_attach_names(names: Any) -> bool:
+        return (isinstance(names, list) and bool(names) and len(names) <= 128
+                and all(isinstance(name, str) and name and len(name) <= 64 for name in names)
+                and len(set(names)) == len(names))
+
+    async def _owned_attach_call(
+        self, method: str, params: dict[str, Any], *, operation: str | None = None, timeout: float | None = None,
+    ) -> dict[str, Any]:
+        image = self._owned_attach_image()
+        if method != "reserve_mcp_attach" and (
+            not isinstance(operation, str) or re.fullmatch(r"[0-9a-f]{64}", operation) is None
+        ):
+            raise ValueError("Agent cannot confirm MCP attach")
+        result = await self._rpc.call(
+            f"state.{method}", {**params, "daemon_image": image}, timeout=self._timeout if timeout is None else timeout,
+        )
+        if (not isinstance(result, dict) or result.get("error") or result.get("daemon_image_confirmed") != image
+                or (operation is not None and result.get("operation_id_confirmed") != operation)):
+            raise ValueError("Agent cannot confirm MCP attach")
+        return result
+
+    async def mcp_attach_capabilities(self) -> bool:
+        image = self._owned_attach_image()
+        try:
+            result = await self._rpc.call(
+                "state.mcp_attach_capabilities", {"daemon_image": image}, timeout=self._timeout,
+            )
+        except RpcMethodNotFound:
+            return False
+        if not isinstance(result, dict) or not isinstance(result.get("owned_attach"), bool):
+            raise ValueError("Agent cannot confirm MCP attach")
+        if result["owned_attach"] and result.get("daemon_image_confirmed") != image:
+            raise ValueError("Agent cannot confirm MCP attach")
+        return result["owned_attach"]
+
+    async def reserve_mcp_attach(self, names: list[str]) -> str:
+        if not self._owned_attach_names(names):
+            raise ValueError("Invalid MCP server names")
+        result = await self._owned_attach_call("reserve_mcp_attach", {"names": names})
+        operation = result.get("operation_id")
+        if (not isinstance(operation, str) or re.fullmatch(r"[0-9a-f]{64}", operation) is None
+                or result.get("names_confirmed") != names):
+            raise ValueError("Agent cannot confirm MCP attach")
+        return operation
+
+    async def begin_reserved_mcp_attach(self, operation: str, names: list[str]) -> str:
+        if not self._owned_attach_names(names):
+            raise ValueError("Invalid MCP server names")
+        result = await self._owned_attach_call(
+            "begin_reserved_mcp_attach", {"operation_id": operation, "names": names}, operation=operation,
+        )
+        if result.get("names_confirmed") != names:
+            raise ValueError("Agent cannot confirm MCP attach")
+        return operation
+
+    async def attach_mcp_server(self, operation: str, name: str) -> None:
+        if not isinstance(name, str) or not name or len(name) > 64:
+            raise ValueError("Invalid MCP server name")
+        result = await self._owned_attach_call(
+            "attach_mcp_server", {"operation_id": operation, "name": name}, operation=operation, timeout=45,
+        )
+        if result.get("status") != "connected" or result.get("name_confirmed") != name:
+            raise ValueError("Agent cannot confirm MCP attach")
+
+    async def finish_mcp_attach(self, operation: str) -> None:
+        result = await self._owned_attach_call(
+            "finish_mcp_attach", {"operation_id": operation}, operation=operation,
+        )
+        if result.get("status") != "confirmed":
+            raise ValueError("Agent cannot confirm MCP attach")
+
+    @staticmethod
+    def _owned_attach_conflicts(value: Any) -> bool:
+        return (isinstance(value, list) and len(value) <= 128
+                and all(isinstance(name, str) and name and len(name) <= 64 for name in value)
+                and len(set(value)) == len(value))
+
+    async def rollback_mcp_attach(self, operation: str) -> dict[str, list[str]]:
+        result = await self._owned_attach_call(
+            "rollback_mcp_attach", {"operation_id": operation}, operation=operation, timeout=45,
+        )
+        if not self._owned_attach_conflicts(result.get("conflicts")):
+            raise ValueError("Agent cannot confirm MCP attach rollback")
+        return {"conflicts": result["conflicts"]}
+
+    async def get_mcp_attach_status(self, operation: str) -> dict[str, Any]:
+        result = await self._owned_attach_call(
+            "get_mcp_attach_status", {"operation_id": operation}, operation=operation,
+        )
+        status = result.get("status")
+        if not isinstance(status, str) or status not in {
+            "reserved", "pending", "cleanup_pending", "confirmed", "rolled_back", "expired", "unknown",
+        }:
+            raise ValueError("Agent cannot confirm MCP attach status")
+        if status in {"rolled_back", "expired"}:
+            if not self._owned_attach_conflicts(result.get("conflicts")):
+                raise ValueError("Agent cannot confirm MCP attach status")
+            return {"status": status, "conflicts": result["conflicts"]}
+        return {"status": status}
+
+    async def capture_mcp_overrides(self, names: list[str]) -> dict[str, dict[str, bool | None]]:
+        result = await self._rpc.call("state.capture_mcp_overrides", {"names": names}, timeout=self._timeout)
+        if isinstance(result, dict) and result.get("error"):
+            _raise_for_error(result)
+        if not isinstance(result, dict) or not isinstance(result.get("overrides"), dict):
+            raise TypeError("Invalid MCP session settings response")
+        overrides = result["overrides"]
+        if set(overrides) != set(names) or any(
+            not isinstance(value, dict) or set(value) != {"override", "connected"}
+            or (value["override"] is not None and not isinstance(value["override"], bool))
+            or not isinstance(value["connected"], bool)
+            for value in overrides.values()
+        ):
+            raise TypeError("Invalid MCP session settings response")
+        return overrides
+
+    async def restore_mcp_overrides(self, overrides: dict[str, dict[str, bool | None]]) -> None:
+        result = await self._rpc.call("state.restore_mcp_overrides", {"overrides": overrides}, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP session settings response")
+        if result.get("error"):
+            _raise_for_error(result)
+
+    async def access_mcp_primitive(self, name: str, action: str, inputs: dict[str, Any]) -> dict[str, Any]:
+        result = await self._rpc.call(
+            "state.access_mcp_primitive", {"name": name, "action": action, "inputs": inputs}, timeout=165,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP response")
+        if result.get("error"):
+            _raise_for_error(result)
+        return result
+
+    async def get_mcp_elicitations(self) -> list[dict[str, Any]]:
+        result = await self._rpc.call("state.get_mcp_elicitations", {}, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP interaction response")
+        if result.get("error"):
+            _raise_for_error(result)
+        requests = result.get("requests")
+        if not isinstance(requests, list) or len(requests) > 16 or any(not isinstance(item, dict) for item in requests):
+            raise TypeError("Invalid MCP interaction response")
+        return requests
+
+    async def respond_mcp_elicitation(self, name: str, request_id: str, action: str, content: Any) -> bool:
+        result = await self._rpc.call(
+            "state.respond_mcp_elicitation",
+            {"name": name, "request_id": request_id, "action": action, "content": content},
+            timeout=self._timeout,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP interaction response")
+        if result.get("error"):
+            _raise_for_error(result)
+        if not isinstance(result.get("accepted"), bool):
+            raise TypeError("Invalid MCP interaction response")
+        return result["accepted"]
+
+    async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:
+        result = await self._rpc.call(
+            "state.begin_mcp_authorization", {"name": name}, timeout=45,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP authorization response")
+        if result.get("error") and result.get("error_code") == "mcp_ownership_changed":
+            raise MCPConnectionOwnershipChanged("MCP credential ownership changed")
+        if result.get("error"):
+            _raise_for_error(result)
+        return result
+
+    async def begin_remote_mcp_authorization(self, name: str, callback_uri: str) -> dict[str, Any]:
+        result = await self._rpc.call(
+            "state.begin_remote_mcp_authorization", {"name": name, "callback_uri": callback_uri}, timeout=45
+        )
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP authorization response")
+        if result.get("error"):
+            _raise_for_error(result)
+        return result
+
+    async def _require_mcp_fenced_authorization(self) -> None:
+        if (not isinstance(self._daemon_image, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self._daemon_image) is None):
+            raise ValueError("Agent cannot confirm remote MCP recovery; restart the agent")
+        try:
+            result = await self._rpc.call("state.mcp_fenced_authorization_capabilities", {}, timeout=self._timeout)
+        except RpcMethodNotFound:
+            raise ValueError("Agent cannot confirm remote MCP recovery; restart the agent") from None
+        if (not isinstance(result, dict) or result.get("fenced_authorization") is not True
+                or result.get("daemon_image_confirmed") != self._daemon_image):
+            raise ValueError("Agent cannot confirm remote MCP recovery; restart the agent")
+
+    async def begin_fenced_remote_mcp_authorization(
+        self, name: str, callback_uri: str, operation_id: str, endpoint_identity: str, recovery_scope: str,
+    ) -> dict[str, Any]:
+        await self._require_mcp_fenced_authorization()
+        result = await self._rpc.call(
+            "state.begin_fenced_remote_mcp_authorization",
+            {"name": name, "callback_uri": callback_uri, "operation_id": operation_id,
+             "daemon_image": self._daemon_image, "endpoint_identity": endpoint_identity,
+             "recovery_scope": recovery_scope}, timeout=45,
+        )
+        if (not isinstance(result, dict) or result.get("error") or result.get("attempt_id") != operation_id
+                or result.get("operation_id_confirmed") != operation_id
+                or result.get("daemon_image_confirmed") != self._daemon_image
+                or result.get("endpoint_identity_confirmed") != endpoint_identity
+                or result.get("recovery_scope_confirmed") != recovery_scope):
+            raise ValueError("Agent could not confirm remote MCP authorization")
+        return result
+
+    async def fenced_mcp_recovery_scope(self) -> str:
+        await self._require_mcp_fenced_authorization()
+        result = await self._rpc.call(
+            "state.fenced_mcp_recovery_scope", {"daemon_image": self._daemon_image}, timeout=self._timeout,
+        )
+        if (not isinstance(result, dict) or result.get("error")
+                or result.get("daemon_image_confirmed") != self._daemon_image
+                or not isinstance(result.get("recovery_scope"), str)
+                or re.fullmatch(r"[0-9]{1,32}:[0-9]{1,32}", result["recovery_scope"]) is None):
+            raise ValueError("Agent could not confirm MCP recovery storage")
+        return result["recovery_scope"]
+
+    async def fenced_mcp_server_identity(self, name: str) -> str:
+        await self._require_mcp_fenced_authorization()
+        result = await self._rpc.call(
+            "state.fenced_mcp_server_identity", {"name": name, "daemon_image": self._daemon_image},
+            timeout=self._timeout,
+        )
+        if (not isinstance(result, dict) or result.get("error")
+                or result.get("daemon_image_confirmed") != self._daemon_image
+                or not isinstance(result.get("endpoint_identity"), str)
+                or re.fullmatch(r"[a-f0-9]{64}", result["endpoint_identity"]) is None):
+            raise ValueError("Agent could not confirm MCP server identity")
+        return result["endpoint_identity"]
+
+    async def complete_fenced_remote_mcp_authorization(
+        self, name: str, operation_id: str, endpoint_identity: str, state: str,
+        issuer: str | None, code: str | None, error: str | None,
+    ) -> dict[str, Any]:
+        await self._require_mcp_fenced_authorization()
+        result = await self._rpc.call(
+            "state.complete_fenced_remote_mcp_authorization",
+            {"name": name, "operation_id": operation_id, "endpoint_identity": endpoint_identity,
+             "daemon_image": self._daemon_image, "state": state, "issuer": issuer, "code": code, "error": error},
+            timeout=65,
+        )
+        if isinstance(result, dict) and result.get("error_code") == "invalid_mcp_callback":
+            raise InvalidRemoteMCPCallback("Invalid remote MCP authorization response")
+        if (not isinstance(result, dict) or result.get("error") or result.get("status") not in ("connected", "denied")
+                or result.get("operation_id_confirmed") != operation_id
+                or result.get("daemon_image_confirmed") != self._daemon_image
+                or result.get("endpoint_identity_confirmed") != endpoint_identity):
+            raise ValueError("Agent could not confirm remote MCP authorization completion")
+        return result
+
+    async def abandon_fenced_remote_mcp_authorization(self, name: str | None, operation_id: str) -> None:
+        await self._require_mcp_fenced_authorization()
+        result = await self._rpc.call(
+            "state.abandon_fenced_remote_mcp_authorization",
+            {"name": name, "operation_id": operation_id, "daemon_image": self._daemon_image},
+            timeout=self._timeout,
+        )
+        if (not isinstance(result, dict) or result.get("error") or result.get("status") != "abandoned"
+                or result.get("operation_id_confirmed") != operation_id
+                or result.get("daemon_image_confirmed") != self._daemon_image):
+            raise ValueError("Agent could not confirm remote MCP authorization cleanup")
+
+    async def complete_remote_mcp_authorization(
+        self, name: str, attempt_id: str, state: str, issuer: str | None,
+        code: str | None, error: str | None,
+    ) -> dict[str, Any]:
+        result = await self._rpc.call(
+            "state.complete_remote_mcp_authorization",
+            {"name": name, "attempt_id": attempt_id, "state": state, "issuer": issuer, "code": code, "error": error},
+            timeout=65,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP authorization response")
+        if result.get("error_code") == "invalid_mcp_callback":
+            raise InvalidRemoteMCPCallback("Invalid remote MCP authorization response")
+        if result.get("error"):
+            _raise_for_error(result)
+        return result
+
+    async def mcp_authorization_status(self, name: str, attempt_id: str) -> str:
+        result = await self._rpc.call(
+            "state.mcp_authorization_status", {"name": name, "attempt_id": attempt_id}, timeout=self._timeout,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP authorization response")
+        if result.get("error"):
+            _raise_for_error(result)
+        return str(result.get("status", "expired"))
+
+    async def cancel_mcp_authorization(self, name: str, attempt_id: str) -> None:
+        result = await self._rpc.call(
+            "state.cancel_mcp_authorization", {"name": name, "attempt_id": attempt_id}, timeout=self._timeout,
+        )
+        if isinstance(result, dict) and result.get("error"):
+            _raise_for_error(result)
+
+    async def abandon_mcp_authorization_start(self, name: str, attempt_id: str) -> None:
+        await self._require_mcp_stop_confirmation("Agent could not confirm MCP authorization cleanup")
+        result = await self._rpc.call(
+            "state.abandon_mcp_authorization_start", {"name": name, "attempt_id": attempt_id, "verify_stop": True},
+            timeout=self._timeout,
+        )
+        if not isinstance(result, dict):
+            raise TypeError("Invalid MCP authorization response")
+        if result.get("error"):
+            _raise_for_error(result)
+        if result.get("status") != "abandoned" or result.get("stop_confirmed") is not True:
+            raise ValueError("Agent could not confirm MCP authorization cleanup")
 
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Ask the daemon for an MCP server's status dict.

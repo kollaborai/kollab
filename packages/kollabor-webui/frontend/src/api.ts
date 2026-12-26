@@ -807,12 +807,34 @@ export type McpServer = {
   status: "connected" | "disconnected" | string;
   tool_count?: number;
   tools?: unknown[];
+  tool_details?: { name: string; display_name: string }[];
+  capabilities?: string[];
+  protocol_version?: string | null;
   error?: string;
+  error_code?: string;
+  content_revision?: string;
+  content_notifications_available?: boolean;
+  resource_notifications_available?: boolean;
+};
+
+export type McpElicitationRequest = {
+  id: string;
+  server: string;
+  mode: "form" | "url";
+  message: string;
+  schema?: Record<string, unknown>;
+  url?: string;
 };
 
 export type McpServerConfig = {
   type?: string;
   command?: string;
+  url?: string;
+  client_metadata_url?: string | null;
+  connection_revision?: string;
+  has_client_registration?: boolean;
+  url_requires_reentry?: boolean;
+  args?: string[];
   enabled?: boolean;
   description?: string;
   env?: Record<string, string>;
@@ -2381,16 +2403,79 @@ export class EngineApi {
     );
   }
 
+  setMcpClientRegistration(name: string, registration: {
+    revision: string; issuer: string; client_id: string; client_secret: string | null;
+    token_endpoint_auth_method: "none" | "client_secret_basic" | "client_secret_post";
+  }) {
+    return this.json<{ ok: boolean }>(`/mcp/servers/${encodeURIComponent(name)}/client-registration`, {
+      method: "PUT", body: JSON.stringify(registration),
+    });
+  }
+
   getSessionMcp(sessionId: string) {
     return this.json<SessionMcp>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp`,
     );
   }
 
+  listMcpElicitations(sessionId: string) {
+    return this.json<{ requests: McpElicitationRequest[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/interactions`,
+    );
+  }
+
+  respondMcpElicitation(sessionId: string, server: string, requestId: string, action: "accept" | "decline" | "cancel", content: Record<string, unknown> | null) {
+    return this.json<{ ok: boolean }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(server)}/interactions/${encodeURIComponent(requestId)}`,
+      { method: "POST", body: JSON.stringify({ action, content }) },
+    );
+  }
+
+  accessMcpPrimitive(sessionId: string, serverName: string, action: "list_resources" | "list_resource_templates" | "read_resource" | "list_prompts" | "get_prompt", inputs: Record<string, unknown> = {}) {
+    return this.json<Record<string, unknown>>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/access`,
+      { method: "POST", body: JSON.stringify({ action, inputs }) },
+    );
+  }
+
   connectMcp(sessionId: string, serverName: string) {
-    return this.json<{ ok: boolean; status?: string; error?: string }>(
+    return this.json<{ ok: boolean; status?: string; error?: string; error_code?: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/connect`,
       { method: "POST" },
+    );
+  }
+
+  beginMcpAuthorization(sessionId: string, serverName: string) {
+    return this.json<{ status: string; attempt_id?: string; authorization_url?: string; transport?: "remote" }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization`,
+      { method: "POST" },
+    );
+  }
+
+  mcpAuthorizationStatus(sessionId: string, serverName: string, attemptId: string) {
+    return this.json<{ status: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization/${encodeURIComponent(attemptId)}`,
+    );
+  }
+
+  mcpRemoteAuthorizationStatus(sessionId: string, serverName: string, attemptId: string) {
+    return this.json<{ status: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization/remote/${encodeURIComponent(attemptId)}/poll`,
+      { method: "POST" },
+    );
+  }
+
+  cancelMcpAuthorization(sessionId: string, serverName: string, attemptId: string) {
+    return this.json<{ status: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization/${encodeURIComponent(attemptId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  cancelRemoteMcpAuthorization(sessionId: string, serverName: string, attemptId: string) {
+    return this.json<{ status: string }>(
+      `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/authorization/remote/${encodeURIComponent(attemptId)}`,
+      { method: "DELETE" },
     );
   }
 

@@ -3975,9 +3975,23 @@ class QueueProcessor:
                                 output_text,
                                 is_error=not result.success,
                             )
+                            model_content = result.metadata.get("mcp_model_content")
+                            if model_content and result.metadata.get("mcp_model_text_digest") != hashlib.sha256(
+                                output_text.encode("utf-8")
+                            ).hexdigest():
+                                # A result budget replaced its text with a bounded pointer.
+                                # Do not reintroduce the unbounded original via image parts.
+                                model_content = [{"type": "text", "text": output_text}, *[
+                                    part for part in model_content if part.get("type") in {"image", "audio"}
+                                ]]
                             native_msg = ConversationMessage(
                                 role=msg.get("role", "tool"),
-                                content=str(msg.get("content", result.output)),
+                                content=(
+                                    model_content
+                                    if result.success and result.tool_type == "mcp_tool"
+                                    and model_content
+                                    else str(msg.get("content", result.output))
+                                ),
                                 metadata={
                                     "tool_call_id": tc.id,
                                     # The assistant message is written after

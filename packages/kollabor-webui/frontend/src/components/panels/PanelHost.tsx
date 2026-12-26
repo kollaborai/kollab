@@ -59,6 +59,7 @@ import { SessionSettings } from "./SessionSettings";
 import type { StudioFocus } from "@/components/gems/GemStudio";
 import { AGENT_SETTINGS_TABS, type AgentSettingsTab } from "./AgentSettings";
 import { AgentMcpServers, AgentPlugins } from "./AgentMcpServers";
+import { McpSettings } from "./McpSettings";
 import { AgentSkills } from "./AgentSkills";
 import { AgentTypeAssignment } from "./AgentTypeAssignment";
 import { AgentSystemPrompt } from "./AgentSystemPrompt";
@@ -294,6 +295,8 @@ export function PanelHost({
   const sessionId = session.session_id;
   const api = useMemo(() => mode === "app" && session.device
     ? engineApi.remoteDeviceSettings(sessionId) : engineApi, [engineApi, mode, session.device, sessionId]);
+  const mcpDefinitionsApi = useMemo(() => session.device
+    ? engineApi.remoteDeviceSettings(sessionId) : engineApi, [engineApi, session.device, sessionId]);
   const settingsApi = useMemo(() => session.device ? engineApi.remoteAgentSettings(sessionId) : engineApi, [engineApi, session.device, sessionId]);
   const [deviceAccess, setDeviceAccess] = useState<{ sessionId: string; allowed: boolean | null }>();
   const [deviceProfiles, setDeviceProfiles] = useState<{ sessionId: string; profiles: Profile[] }>();
@@ -1041,7 +1044,7 @@ export function PanelHost({
         </div>
       ) : shownAgentTab === "mcp-servers" ? (
         <div role="tabpanel" aria-label="MCP Servers" className="flex min-h-0 flex-1 flex-col">
-          <AgentMcpServers api={api} sessionId={sessionId} />
+          <AgentMcpServers api={api} definitionApi={mcpDefinitionsApi} sessionId={sessionId} device={session.device ?? ""} readOnly={remoteReadOnly} onManage={() => { onModeChange?.("app"); changeTab("mcp"); }} />
         </div>
       ) : shownAgentTab === "plugins" ? (
         <div role="tabpanel" aria-label="Plugins" className="flex min-h-0 flex-1 flex-col">
@@ -1112,6 +1115,8 @@ export function PanelHost({
     session.device
       ? <p className="text-muted-foreground px-4 py-4 text-sm sm:px-6">Open PhoneLink on {session.device} to manage phone access.</p>
       : open ? <PhoneLinkPanel api={api} onOpenNetwork={() => changeTab("network")} /> : null
+  ) : selectedAppArea === "mcp" ? (
+    open ? <><McpSettings api={api} readOnly={Boolean(session.device)} />{session.device ? <p className="text-muted-foreground px-4 pb-4 text-sm sm:px-6">Manage server definitions on {session.device}.</p> : null}</> : null
   ) : selectedAppArea === "goals" ? (
     open ? <GoalsSettings api={api} sessionId={sessionId} profiles={targetProfiles} /> : null
   ) : selectedAppArea === "cron" ? (

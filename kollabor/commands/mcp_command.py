@@ -11,11 +11,15 @@ This is now a thin command handler that delegates business logic to
 kollabor_agent.MCPManager. The UI/interaction code remains here.
 """
 
+import getpass
 import logging
 import sys
+import warnings
+from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
 from kollabor_agent import MCPManager
+from kollabor_agent.mcp_config_store import run_mcp_mutation
 from kollabor_events.models import (
     CommandCategory,
     CommandDefinition,
@@ -35,6 +39,17 @@ if not IS_WINDOWS:
     import tty
 
 logger = logging.getLogger(__name__)
+
+
+def _read_secret() -> str:
+    if not sys.stdin.isatty():
+        raise ValueError("API key entry requires an interactive terminal")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return getpass.getpass("").strip()
+    except getpass.GetPassWarning:
+        raise ValueError("The terminal cannot hide API key entry") from None
 
 
 class MCPSetupWizard:
@@ -77,10 +92,9 @@ class MCPSetupWizard:
 
             # Step 3: Create initial config if needed
             current_config = self.mcp_manager.load_config()
-
+            original_config = deepcopy(current_config)
             if current_config is None:
                 current_config = {"servers": {}}
-                self.mcp_manager.save_config(current_config)
 
             # Step 4: Run server selection wizard
             selected_servers = await self._server_selection_wizard(
@@ -99,8 +113,13 @@ class MCPSetupWizard:
             )
 
             # Step 6: Save final configuration
-            final_config = {"servers": configured_servers}
-            self.mcp_manager.save_config(final_config)
+            example_names = set(example_config.get("servers", {}))
+            retained = {
+                name: server for name, server in current_config.get("servers", {}).items()
+                if name not in example_names
+            }
+            final_config = {**current_config, "servers": {**retained, **configured_servers}}
+            await run_mcp_mutation(self.mcp_manager.save_config, final_config, expected=original_config)
 
             # Step 7: Display summary
             return await self._display_summary(final_config)
@@ -208,7 +227,9 @@ class MCPSetupWizard:
                     # Collect selected servers
                     for server in server_list:
                         if server["enabled"]:
-                            selected_servers[server["name"]] = server["config"].copy()
+                            selected_servers[server["name"]] = current_servers.get(
+                                server["name"], server["config"]
+                            ).copy()
                             selected_servers[server["name"]]["enabled"] = True
                     break
 
@@ -339,7 +360,7 @@ class MCPSetupWizard:
                     )
 
                     if existing_value and not existing_value.endswith("-here"):
-                        self._print(f"  Current value: {existing_value[:20]}...")
+                        self._print("  A value is already set.")
                         self._print("")
                         self._print(
                             "  Press Enter to keep current value, or type new value:"
@@ -348,7 +369,7 @@ class MCPSetupWizard:
                         sys.stdout.write(f"  {env_key}: ")
                         sys.stdout.flush()
 
-                        new_value = input().strip()
+                        new_value = _read_secret()
 
                         if not new_value:
                             # Keep existing value
@@ -363,11 +384,12 @@ class MCPSetupWizard:
                         sys.stdout.write(f"  {env_key}: ")
                         sys.stdout.flush()
 
-                        new_value = input().strip()
+                        new_value = _read_secret()
                         key_values[server_name][env_key] = new_value
 
-        except Exception as e:
-            logger.error(f"Error configuring servers: {e}")
+        except Exception:
+            logger.error("Unable to configure MCP server credentials")
+            raise
 
         finally:
             if not IS_WINDOWS and old_settings:
@@ -713,7 +735,7 @@ class MCPCommandHandler:
         found / enabled / connected / tool_count / optional error.
         """
         lines: List[str] = []
-        lines.append(f"Testing MCP Server: {server_name}")
+        lines.append(f"MCP Server Status: {server_name}")
         lines.append("=" * 40)
         lines.append("")
 
@@ -725,8 +747,16 @@ class MCPCommandHandler:
         elif status.get("connected"):
             lines.append("Status: CONNECTED")
             lines.append("")
-            lines.append("Connection is active and working.")
+            lines.append("A connection is active; no new request was sent.")
             lines.append(f"Tools available: {status.get('tool_count', 0)}")
+        elif status.get("error_code") == "auth_required":
+            lines.append("Status: SIGN-IN REQUIRED")
+            lines.append("")
+            lines.append("Open Agent Settings → MCP Servers on the computer running this agent to sign in.")
+        elif status.get("transport") == "http":
+            lines.append("Status: NOT CONNECTED")
+            lines.append("")
+            lines.append("Check the server address and network, then reconnect in Agent Settings → MCP Servers.")
         else:
             lines.append("Status: NOT CONNECTED")
             lines.append("")
@@ -856,6 +886,14 @@ class MCPCommandHandler:
 
             # Render from the snapshot. Format matches MCPStatusView.render()
             # so the command output is identical in local and attach mode.
+            details = {}
+            get_details = getattr(state_service, "get_mcp_server_details", None)
+            if callable(get_details):
+                try:
+                    result = await get_details()
+                    details = result if isinstance(result, dict) else {}
+                except Exception:
+                    logger.debug("MCP server details are unavailable")
             lines = []
             lines.append(
                 f"{S.BOLD}MCP SERVERS{S.RESET_BOLD}  "
@@ -867,8 +905,20 @@ class MCPCommandHandler:
             if connected_servers:
                 for server in sorted(connected_servers, key=lambda s: s.name):
                     lines.append(f"+ {server.name}: {server.tool_count} tools")
+                    extra = details.get(server.name)
+                    if (
+                        isinstance(extra, dict)
+                        and extra.get("connected") is True
+                        and extra.get("tool_ids") == server.tools
+                    ):
+                        tool_details = extra.get("tool_details", [])
+                    else:
+                        tool_details = getattr(server, "tool_details", [])
+                    labels = {
+                        tool.get("name"): tool.get("display_name") for tool in tool_details if isinstance(tool, dict)
+                    } if isinstance(tool_details, list) else {}
                     for tool_name in server.tools:
-                        lines.append(f"  - {tool_name}")
+                        lines.append(f"  - {labels.get(tool_name) or tool_name}")
             elif mcp_snapshot.total_servers == 0:
                 lines.append("No MCP servers configured")
                 lines.append("See: docs/mcp/MCP_SETUP.md")
@@ -939,7 +989,7 @@ class MCPCommandHandler:
                 lines.append("-" * 40)
 
                 for tool in tools:
-                    lines.append(f"* {tool['name']}")
+                    lines.append(f"* {tool.get('display_name') or tool['name']}")
                     if tool.get("description"):
                         lines.append(f"  {tool['description']}")
                 lines.append("")

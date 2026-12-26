@@ -14,8 +14,9 @@ from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not-found]
 from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from kollabor_agent.mcp_connection_lease import MCPConnectionOwnershipChanged
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
 from kollabor_config.atomic_write import write_text_atomic
@@ -32,11 +33,13 @@ from ..history_paging import (
     resolve_history_output,
 )
 from ..hub_bridge import HubBridge, network_daemons
+from ..mcp_remote_authorization import RemoteMCPCallbackMismatch
 from ..media_store import attach_media_to_rows, count_image_tokens, slot_count
 from ..network_aggregate import merge_view_and_memberships
 from ..plugin_agent_runs import plugin_names_by_pid
 from ..server import get_session_registry, open_named_session
 from ..session import INLINE_PROFILE, EngineSession
+from ..session_context import SESSION_READ_CONTEXT_SCOPE_KEY, SessionReadContext
 from ..workspace_folder import folder_or_400
 from .media import _conversations_dir
 from .rosters import apply_persona
@@ -46,8 +49,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 
-async def _restore_mcp_settings(session: EngineSession, previous_settings: Dict[str, bool]) -> tuple[List[str], bool]:
-    """Restore MCP settings without letting request cancellation abort rollback.
+async def _restore_mcp_settings(
+    session: EngineSession, previous_settings: Dict[str, Dict[str, bool | None]]
+) -> tuple[List[str], bool]:
+    """Restore session overrides without letting cancellation abort rollback.
 
     Returns failed restore names and whether the request was canceled while the
     rollback was running. Callers propagate that cancellation after cleanup.
@@ -55,42 +60,15 @@ async def _restore_mcp_settings(session: EngineSession, previous_settings: Dict[
 
     async def restore() -> List[str]:
         failures: List[str] = []
-        for name, was_enabled in previous_settings.items():
-            if was_enabled:
-                continue
-            try:
-                await session.state.disable_mcp_server(name)
-            except asyncio.CancelledError:
-                failures.append(name)
-                logger.error(
-                    "session %s: canceled while restoring MCP server %s to disabled",
-                    session.session_id,
-                    name,
-                )
-            except Exception as error:
-                failures.append(name)
-                logger.exception(
-                    "session %s: failed to restore MCP server %s to disabled after attach failure: %s",
-                    session.session_id,
-                    name,
-                    error,
-                )
-
         try:
-            await session.state.reload_mcp_servers()
+            await session.state.restore_mcp_overrides(previous_settings)
         except asyncio.CancelledError:
-            failures.append("reload")
-            logger.error(
-                "session %s: canceled while reloading MCP servers after rollback",
-                session.session_id,
-            )
-        except Exception as error:
-            failures.append("reload")
-            logger.exception(
-                "session %s: failed to reload MCP servers after rollback: %s",
-                session.session_id,
-                error,
-            )
+            failures.append("session settings")
+            logger.error("session %s: canceled while restoring MCP session settings", session.session_id)
+        except Exception:
+            failures.append("session settings")
+            logger.error("session %s: failed to restore MCP session settings", session.session_id)
+
         return failures
 
     rollback_task = asyncio.create_task(restore(), name=f"mcp-rollback-{session.session_id}")
@@ -100,7 +78,7 @@ async def _restore_mcp_settings(session: EngineSession, previous_settings: Dict[
             await asyncio.shield(rollback_task)
         except asyncio.CancelledError:
             # Shield keeps the rollback task alive; defer propagation until all
-            # best-effort state restoration and its reload have finished.
+            # best-effort state restoration has finished.
             cancellation_during_rollback = True
 
     if rollback_task.cancelled():
@@ -118,6 +96,66 @@ async def _restore_mcp_settings(session: EngineSession, previous_settings: Dict[
             error,
         )
         return ["rollback"], cancellation_during_rollback
+
+
+async def _wait_for_owned_mcp_cleanup(awaitable: Any) -> tuple[Any, bool]:
+    """Finish one owned operation even if the HTTP request is cancelled."""
+    task = asyncio.create_task(awaitable)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    if task.cancelled():
+        raise RuntimeError("MCP attach cleanup was canceled")
+    return task.result(), cancelled
+
+
+async def _confirm_owned_mcp_attach(state: Any, operation: str) -> tuple[bool, bool]:
+    """Confirm an attach or recover an acknowledgement lost after commit."""
+    try:
+        await state.finish_mcp_attach(operation)
+        return True, False
+    except Exception:
+        try:
+            status = await state.get_mcp_attach_status(operation)
+        except Exception:
+            return False, False
+        confirmed = isinstance(status, dict) and status.get("status") == "confirmed"
+        return confirmed, confirmed
+
+
+async def _rollback_owned_mcp_attach(state: Any, operation: str) -> tuple[list[str], bool]:
+    """Restore owned work, or recognize a commit that won a delayed race."""
+    try:
+        result = await state.rollback_mcp_attach(operation)
+        conflicts = result.get("conflicts") if isinstance(result, dict) else None
+        if not isinstance(conflicts, list) or any(not isinstance(name, str) for name in conflicts):
+            return ["rollback"], False
+        return conflicts, False
+    except Exception:
+        try:
+            status = await state.get_mcp_attach_status(operation)
+        except Exception:
+            return ["rollback"], False
+        if not isinstance(status, dict):
+            return ["rollback"], False
+        if status.get("status") == "confirmed":
+            return [], True
+        if status.get("status") == "rolled_back" and isinstance(status.get("conflicts"), list):
+            return status["conflicts"], False
+        return ["rollback"], False
+
+
+async def _owned_mcp_servers_connected(state: Any, names: list[str]) -> bool:
+    """A recovered commit receipt is historical; check current connectivity."""
+    try:
+        snapshot = await state.get_mcp_state()
+        connected = {item.name for item in snapshot.servers if item.connected}
+        return all(name in connected for name in names)
+    except Exception:
+        return False
 
 
 # The engine is a singleton process with a module-level session registry; its
@@ -447,15 +485,16 @@ async def create_session(body: CreateSessionRequest, request: Request):
                     dict.fromkeys(name for name in effective_mcp_servers if name not in existing_mcp_servers)
                 )
                 if new_mcp_servers:
-                    previous_mcp_settings: dict[str, bool] = {}
+                    state = attached_session.state
+                    available_mcp_servers = []
                     try:
                         for name in new_mcp_servers:
                             try:
-                                status = await attached_session.state.test_mcp_server(name)
+                                await state.test_mcp_server(name)
                             except ValueError:
-                                # Unconfigured servers are ignored by _apply_mcp_servers.
+                                # Unconfigured servers are ignored during session creation.
                                 continue
-                            previous_mcp_settings[name] = bool(status.get("enabled", False))
+                            available_mcp_servers.append(name)
                     except Exception as snapshot_error:
                         logger.exception(
                             "session %s: could not snapshot MCP settings before attaching %s",
@@ -470,39 +509,77 @@ async def create_session(body: CreateSessionRequest, request: Request):
                             ),
                         ) from snapshot_error
 
-                    attached_session.mcp_server_names = existing_mcp_servers + new_mcp_servers
-                    try:
-                        await attached_session._apply_mcp_servers(new_mcp_servers)
-                    except asyncio.CancelledError:
-                        attached_session.mcp_server_names = existing_mcp_servers
-                        await _restore_mcp_settings(attached_session, previous_mcp_settings)
-                        raise
-                    except Exception as e:
-                        attached_session.mcp_server_names = existing_mcp_servers
-                        rollback_failures, cancellation_during_rollback = await _restore_mcp_settings(
-                            attached_session, previous_mcp_settings
-                        )
-                        if cancellation_during_rollback:
-                            raise asyncio.CancelledError from e
+                    if available_mcp_servers:
+                        try:
+                            supported = await state.mcp_attach_capabilities()
+                        except (AttributeError, NotImplementedError):
+                            supported = False
+                        except Exception as error:
+                            raise HTTPException(
+                                status_code=503, detail="MCP attach capability is unavailable."
+                            ) from error
+                        if supported is not True:
+                            raise HTTPException(
+                                status_code=409, detail="Restart this agent before changing its MCP servers"
+                            )
+                        try:
+                            operation = await state.reserve_mcp_attach(available_mcp_servers)
+                            if not isinstance(operation, str) or re.fullmatch(r"[0-9a-f]{64}", operation) is None:
+                                raise ValueError("Invalid MCP attach operation")
+                        except Exception as error:
+                            raise HTTPException(
+                                status_code=503, detail="MCP attach could not be reserved; retry the attach."
+                            ) from error
 
-                        logger.error(
-                            "session %s: could not apply MCP servers %s: %s",
-                            attached_session.session_id,
-                            new_mcp_servers,
-                            e,
-                        )
-                        if rollback_failures:
-                            detail = (
-                                "Existing session resumed, but requested MCP server attachment "
-                                "failed; MCP rollback was incomplete. Inspect engine logs before you "
-                                "retry the attach."
+                        recovered = False
+                        interrupted = False
+                        try:
+                            if await state.begin_reserved_mcp_attach(operation, available_mcp_servers) != operation:
+                                raise ValueError("MCP attach begin was not confirmed")
+                            for name in available_mcp_servers:
+                                await state.attach_mcp_server(operation, name)
+                            (confirmed, recovered), interrupted = await _wait_for_owned_mcp_cleanup(
+                                _confirm_owned_mcp_attach(state, operation)
                             )
-                        else:
-                            detail = (
-                                "Existing session resumed, but requested MCP server "
-                                "attachment failed; retry the attach."
+                            if not confirmed:
+                                raise RuntimeError("MCP attach confirmation is unavailable")
+                        except asyncio.CancelledError:
+                            (_conflicts, committed), _ = await _wait_for_owned_mcp_cleanup(
+                                _rollback_owned_mcp_attach(state, operation)
                             )
-                        raise HTTPException(status_code=503, detail=detail) from e
+                            if committed:
+                                attached_session.mcp_server_names = existing_mcp_servers + available_mcp_servers
+                            raise
+                        except Exception as error:
+                            (conflicts, committed), cancelled = await _wait_for_owned_mcp_cleanup(
+                                _rollback_owned_mcp_attach(state, operation)
+                            )
+                            if committed:
+                                recovered = True
+                                interrupted = cancelled
+                            else:
+                                if cancelled:
+                                    raise asyncio.CancelledError from error
+                                detail = (
+                                    "Existing session resumed, but requested MCP server attachment failed; "
+                                    "MCP rollback was incomplete. Check the agent before retrying."
+                                    if conflicts else
+                                    "Existing session resumed, but requested MCP server attachment failed; "
+                                    "retry the attach."
+                                )
+                                raise HTTPException(status_code=503, detail=detail) from error
+
+                        attached_session.mcp_server_names = existing_mcp_servers + available_mcp_servers
+                        if interrupted:
+                            raise asyncio.CancelledError
+                        if recovered and not await _owned_mcp_servers_connected(state, available_mcp_servers):
+                            raise HTTPException(
+                                status_code=503,
+                                detail=(
+                                    "MCP attachment was confirmed, but its current connection could not be verified. "
+                                    "Check the agent's MCP settings before retrying."
+                                ),
+                            )
             return await asyncio.to_thread(attached_session.to_dict)
 
     # Load profile from credentials or ProfileManager. Provider connections
@@ -2188,6 +2265,40 @@ def _find_server(snapshot, server_name: str):
     return None
 
 
+async def _mcp_server_details(session) -> dict[str, Any]:
+    get_details = getattr(session.state, "get_mcp_server_details", None)
+    if not callable(get_details):
+        return {}
+    try:
+        result = await get_details()
+        return result if isinstance(result, dict) else {}
+    except Exception:
+        # An attached older daemon may not have this optional RPC.
+        logger.debug("MCP server details are unavailable")
+        return {}
+
+
+def _matching_mcp_details(server, details: dict[str, Any]) -> dict[str, Any]:
+    detail = details.get(getattr(server, "name", ""))
+    if (
+        isinstance(detail, dict)
+        and detail.get("connected") is server.connected
+        and detail.get("tool_ids") == server.tools
+    ):
+        return detail
+    # A local state snapshot carries its own consistent details; the wire form
+    # deliberately omits them for older attached clients.
+    return {
+        "error_code": getattr(server, "error_code", ""),
+        "capabilities": getattr(server, "capabilities", []),
+        "protocol_version": getattr(server, "protocol_version", None),
+        "tool_details": getattr(server, "tool_details", []),
+        "content_revision": getattr(server, "content_revision", ""),
+        "content_notifications_available": getattr(server, "content_notifications_available", None),
+        "resource_notifications_available": getattr(server, "resource_notifications_available", None),
+    }
+
+
 @router.get("/{session_id}/mcp")
 async def get_session_mcp(session_id: str):
     """Get MCP connection status for a specific session."""
@@ -2198,25 +2309,43 @@ async def get_session_mcp(session_id: str):
         raise HTTPException(status_code=404, detail="Session not found")
 
     snapshot = await _mcp_snapshot(session)
+    details = await _mcp_server_details(session)
 
     result: Dict[str, Any] = {"session_id": session_id, "servers": {}}
     for server in snapshot.servers:
+        extra = _matching_mcp_details(server, details)
         if server.connected:
             result["servers"][server.name] = {
                 "status": "connected",
                 "tool_count": server.tool_count,
                 "tools": server.tools,
+                "capabilities": extra.get("capabilities", []),
+                "protocol_version": extra.get("protocol_version"),
+                "tool_details": extra.get("tool_details", []),
             }
+            content_revision = extra.get("content_revision")
+            if isinstance(content_revision, str) and content_revision:
+                result["servers"][server.name]["content_revision"] = content_revision
+            content_monitoring = extra.get("content_notifications_available")
+            if isinstance(content_monitoring, bool):
+                result["servers"][server.name]["content_notifications_available"] = content_monitoring
+            resource_monitoring = extra.get("resource_notifications_available")
+            if isinstance(resource_monitoring, bool):
+                result["servers"][server.name]["resource_notifications_available"] = resource_monitoring
         elif server.enabled:
             result["servers"][server.name] = {
                 "status": "disconnected",
                 "error": "Connection not attempted or failed",
+                "error_code": extra.get("error_code", ""),
             }
         else:
             result["servers"][server.name] = {
                 "status": "disconnected",
                 "error": "Server disabled in configuration",
             }
+        error_code = extra.get("error_code")
+        if isinstance(error_code, str) and error_code:
+            result["servers"][server.name]["error_code"] = error_code
 
     result["total_tools"] = snapshot.total_tools
     return result
@@ -2234,41 +2363,313 @@ async def connect_server(session_id: str, server_name: str):
     async with session._mcp_lock:
         snapshot = await _mcp_snapshot(session)
         server = _find_server(snapshot, server_name)
-        if server is not None and server.connected:
+        if server and server.connected:
             raise HTTPException(
                 status_code=409, detail=f"Server '{server_name}' is already connected"
             )
 
         try:
-            # The snapshot lists this chat's own servers; the agent knows the others.
-            await session.state.enable_mcp_server(server_name, persist=False)
+            from kollabor_rpc.errors import RpcMethodNotFound
+
+            await session.state.connect_mcp_server(server_name)
+        except RpcMethodNotFound:
+            raise HTTPException(
+                status_code=409,
+                detail="Restart this agent to connect an MCP server without interrupting its other connections",
+            ) from None
         except ValueError as exc:
             raise HTTPException(
                 status_code=404,
                 detail=f"MCP server '{server_name}' not found in configuration",
             ) from exc
-        reloaded = await session.state.reload_mcp_servers() or {}
         names = list(session.mcp_server_names or [])
         if server_name not in names:
             names.append(server_name)
         session.mcp_server_names = names
 
-        reason = reloaded.get("failed_reasons", {}).get(server_name, "")
-        if reloaded.get("disabled"):
-            reason = "MCP is switched off for this agent. Its switch is in Settings > Plugins > MCP."
-
         updated = await _mcp_snapshot(session)
         server = _find_server(updated, server_name)
+        details = await _mcp_server_details(session)
+        extra = _matching_mcp_details(server, details) if server else details.get(server_name, {})
 
         return {
             "ok": True,
             "server_name": server_name,
-            "status": "connected" if server and server.connected else "enabled",
-            "error": reason,
+            "status": "connected" if server and server.connected else (
+                "auth_required" if extra.get("error_code") == "auth_required" else "enabled"
+            ),
+            "error": extra.get("start_error", ""),
+            "error_code": extra.get("error_code", "") if isinstance(extra.get("error_code", ""), str) else "",
             "tool_count": server.tool_count if server else 0,
             "tools": server.tools if server else [],
             "session_id": session_id,
         }
+
+
+_mcp_authorization_cleanup_tasks: set[asyncio.Task] = set()
+
+
+def _track_mcp_authorization_cleanup(task: asyncio.Task) -> None:
+    _mcp_authorization_cleanup_tasks.add(task)
+    task.add_done_callback(_mcp_authorization_cleanup_tasks.discard)
+
+
+async def _cancel_started_mcp_authorization(session: EngineSession, server_name: str, result: Any) -> None:
+    attempt_id = result.get("attempt_id") if isinstance(result, dict) else None
+    if isinstance(attempt_id, str) and attempt_id:
+        try:
+            await session.state.abandon_mcp_authorization_start(server_name, attempt_id)
+        except Exception:
+            logger.warning("Could not cancel a stale MCP authorization attempt")
+
+
+async def _cleanup_cancelled_mcp_start(
+    start: asyncio.Task, session: EngineSession, server_name: str,
+) -> None:
+    try:
+        result = await start
+        await _cancel_started_mcp_authorization(session, server_name, result)
+    except Exception:
+        logger.warning("Could not finish cleanup of an MCP authorization attempt")
+
+
+@router.post("/{session_id}/mcp/{server_name}/authorization")
+async def begin_mcp_authorization(session_id: str, server_name: str, request: Request):
+    """Start a loopback browser sign-in for a session on this computer."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    scope_state = request.scope.get("state", {})
+    owner = scope_state.get(SESSION_READ_CONTEXT_SCOPE_KEY) if isinstance(scope_state, dict) else None
+    if isinstance(owner, SessionReadContext):
+        broker = getattr(request.app.state, "mcp_remote_authorization", None)
+        if not owner.revoked and broker is not None and broker.mailbox_enabled:
+            return await begin_remote_mcp_authorization(session_id, server_name, request)
+        raise HTTPException(status_code=403, detail="Start this sign-in on the computer running the agent")
+    if getattr(session, "device", None) or request.headers.get("x-kollab-plugin-remote") == "1":
+        raise HTTPException(status_code=403, detail="Start this sign-in on the computer running the agent")
+    try:
+        async with session._mcp_lock:
+            start = asyncio.create_task(session.state.begin_mcp_authorization(server_name))
+            try:
+                result = await asyncio.shield(start)
+            except asyncio.CancelledError:
+                cleanup = asyncio.create_task(_cleanup_cancelled_mcp_start(start, session, server_name))
+                _track_mcp_authorization_cleanup(cleanup)
+                raise
+    except MCPConnectionOwnershipChanged:
+        raise HTTPException(status_code=409, detail={"code": "mcp_ownership_changed"}) from None
+    except Exception:
+        raise HTTPException(status_code=502, detail="MCP authorization could not start") from None
+    if get_session_registry().get(session_id) is not session:
+        cleanup = asyncio.create_task(_cancel_started_mcp_authorization(session, server_name, result))
+        _track_mcp_authorization_cleanup(cleanup)
+        await asyncio.shield(cleanup)
+        raise HTTPException(status_code=409, detail="Session changed; reopen it and try again")
+    if isinstance(result, dict) and result.get("status") == "connected":
+        result = {key: value for key, value in result.items() if key != "attempt_id"}
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+def _remote_mcp_http_error(status: int, detail: str | dict[str, str]) -> HTTPException:
+    return HTTPException(status_code=status, detail=detail, headers={"Cache-Control": "no-store"})
+
+
+def _remote_mcp_authorization_context(request: Request) -> tuple[Any, SessionReadContext]:
+    scope_state = request.scope.get("state", {})
+    owner = scope_state.get(SESSION_READ_CONTEXT_SCOPE_KEY) if isinstance(scope_state, dict) else None
+    if not isinstance(owner, SessionReadContext) or owner.revoked:
+        raise _remote_mcp_http_error(403, "Remote MCP sign-in requires an approved phone")
+    broker = getattr(request.app.state, "mcp_remote_authorization", None)
+    if broker is None:
+        raise _remote_mcp_http_error(503, "Remote MCP sign-in is unavailable")
+    return broker, owner
+
+
+async def _remote_mcp_callback_body(request: Request) -> dict[str, Any]:
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 32768:
+            raise _remote_mcp_http_error(413, "Remote MCP authorization response is too large")
+        raw.extend(chunk)
+
+    def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError
+            result[key] = value
+        return result
+
+    try:
+        body = json.loads(raw, object_pairs_hook=unique_pairs)
+        if not isinstance(body, dict) or set(body) - {"state", "issuer", "code", "error"}:
+            raise ValueError
+    except (ValueError, UnicodeError, RecursionError):
+        raise _remote_mcp_http_error(400, "Invalid remote MCP authorization response") from None
+    return body
+
+
+@router.post("/{session_id}/mcp/{server_name}/authorization/remote")
+async def begin_remote_mcp_authorization(session_id: str, server_name: str, request: Request):
+    broker, owner = _remote_mcp_authorization_context(request)
+    try:
+        result = await broker.start(session_id, server_name, owner)
+    except RemoteMCPCallbackMismatch:
+        raise _remote_mcp_http_error(409, {
+            "code": "mcp_callback_mismatch",
+            "message": "The agent could not confirm its sign-in address. Restart the agent and try again.",
+        }) from None
+    except ValueError:
+        raise _remote_mcp_http_error(409, "Remote MCP sign-in could not start") from None
+    except Exception:
+        raise _remote_mcp_http_error(502, "Remote MCP sign-in is unavailable") from None
+    if broker.mailbox_enabled and result.get("status") == "authorization_required":
+        result = {**result, "transport": "remote"}
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{session_id}/mcp/{server_name}/authorization/remote/{attempt_id}/poll")
+async def remote_mcp_authorization_status(session_id: str, server_name: str, attempt_id: str, request: Request):
+    broker, owner = _remote_mcp_authorization_context(request)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id):
+        raise _remote_mcp_http_error(400, "Invalid remote MCP authorization attempt")
+    try:
+        result = await broker.status(session_id, server_name, attempt_id, owner)
+    except ValueError:
+        raise _remote_mcp_http_error(409, "Remote MCP sign-in is no longer pending") from None
+    except Exception:
+        raise _remote_mcp_http_error(502, "Remote MCP sign-in is unavailable") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{session_id}/mcp/{server_name}/authorization/remote/{attempt_id}/complete")
+async def complete_remote_mcp_authorization(session_id: str, server_name: str, attempt_id: str, request: Request):
+    broker, owner = _remote_mcp_authorization_context(request)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id):
+        raise _remote_mcp_http_error(400, "Invalid remote MCP authorization attempt")
+    body = await _remote_mcp_callback_body(request)
+    try:
+        result = await broker.complete(
+            session_id, server_name, attempt_id, owner,
+            body.get("state"), body.get("issuer"), body.get("code"), body.get("error"),
+        )
+    except ValueError:
+        raise _remote_mcp_http_error(409, "Remote MCP sign-in was not completed") from None
+    except Exception:
+        raise _remote_mcp_http_error(502, "Remote MCP sign-in is unavailable") from None
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/{session_id}/mcp/{server_name}/authorization/remote/{attempt_id}")
+async def cancel_remote_mcp_authorization(session_id: str, server_name: str, attempt_id: str, request: Request):
+    broker, owner = _remote_mcp_authorization_context(request)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id):
+        raise _remote_mcp_http_error(400, "Invalid remote MCP authorization attempt")
+    try:
+        await broker.cancel(session_id, server_name, attempt_id, owner)
+    except ValueError:
+        raise _remote_mcp_http_error(409, "Remote MCP sign-in is no longer pending") from None
+    except Exception:
+        raise _remote_mcp_http_error(502, "Remote MCP sign-in is unavailable") from None
+    return JSONResponse({"status": "cancelled"}, headers={"Cache-Control": "no-store"})
+
+
+class McpPrimitiveRequest(BaseModel):
+    action: Literal["list_resources", "list_resource_templates", "read_resource", "list_prompts", "get_prompt"]
+    inputs: dict[str, Any] = Field(default_factory=dict)
+
+
+class McpElicitationResponse(BaseModel):
+    action: Literal["accept", "decline", "cancel"]
+    content: dict[str, Any] | None = None
+
+
+@router.get("/{session_id}/mcp/interactions")
+async def get_mcp_elicitations(session_id: str):
+    """Return pending interactions only for this live session."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    try:
+        requests = await session.state.get_mcp_elicitations()
+    except Exception:
+        raise HTTPException(status_code=502, detail="MCP interactions are unavailable") from None
+    if get_session_registry().get(session_id) is not session:
+        raise HTTPException(status_code=409, detail="Session changed; reopen it and try again")
+    return JSONResponse({"requests": requests}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{session_id}/mcp/{server_name}/interactions/{request_id}")
+async def respond_mcp_elicitation(
+    session_id: str, server_name: str, request_id: str, body: McpElicitationResponse,
+):
+    """Answer an unexpired request without returning or logging its content."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not server_name or len(server_name) > 64 or not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", request_id):
+        raise HTTPException(status_code=400, detail="Invalid MCP interaction")
+    try:
+        encoded = json.dumps(body.content, ensure_ascii=True, allow_nan=False).encode()
+    except (TypeError, ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="Invalid MCP interaction response") from None
+    if len(encoded) > 65536:
+        raise HTTPException(status_code=413, detail="MCP interaction response is too large")
+    try:
+        accepted = await session.state.respond_mcp_elicitation(server_name, request_id, body.action, body.content)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="MCP interaction response is invalid") from None
+    except Exception:
+        raise HTTPException(status_code=502, detail="MCP interaction response could not be sent") from None
+    if not accepted or get_session_registry().get(session_id) is not session:
+        raise HTTPException(status_code=409, detail="MCP interaction is no longer pending")
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{session_id}/mcp/{server_name}/access")
+async def access_mcp_primitive(session_id: str, server_name: str, body: McpPrimitiveRequest):
+    """Access a resource or prompt only after a person selects an operation."""
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    try:
+        from kollabor_rpc.errors import RpcMethodNotFound
+
+        result = await session.state.access_mcp_primitive(server_name, body.action, body.inputs)
+    except RpcMethodNotFound:
+        raise HTTPException(status_code=409, detail="Restart this agent to use MCP resources and prompts") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except Exception:
+        raise HTTPException(status_code=502, detail="MCP request could not be completed") from None
+    if get_session_registry().get(session_id) is not session:
+        raise HTTPException(status_code=409, detail="Session changed; reopen it and try again")
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{session_id}/mcp/{server_name}/authorization/{attempt_id}")
+async def mcp_authorization_status(session_id: str, server_name: str, attempt_id: str):
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id):
+        raise HTTPException(status_code=400, detail="Invalid authorization attempt")
+    status = await session.state.mcp_authorization_status(server_name, attempt_id)
+    if get_session_registry().get(session_id) is not session:
+        raise HTTPException(status_code=409, detail="Session changed; reopen it and try again")
+    return JSONResponse({"status": status}, headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/{session_id}/mcp/{server_name}/authorization/{attempt_id}")
+async def cancel_mcp_authorization(session_id: str, server_name: str, attempt_id: str):
+    session = get_session_registry().get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", attempt_id):
+        raise HTTPException(status_code=400, detail="Invalid authorization attempt")
+    await session.state.cancel_mcp_authorization(server_name, attempt_id)
+    return JSONResponse({"status": "cancelled"}, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/{session_id}/mcp/{server_name}/disconnect")
@@ -2289,7 +2690,16 @@ async def disconnect_server(session_id: str, server_name: str):
             )
 
         tools_removed = server.tool_count
-        await session.state.disconnect_mcp_server(server_name)
+        try:
+            await session.state.disconnect_mcp_server(server_name)
+        except ValueError as exc:
+            if str(exc) == "MCP server did not stop":
+                raise HTTPException(
+                    status_code=409, detail="The server did not stop. Try disconnecting again."
+                ) from None
+            if str(exc) == "Agent could not confirm MCP disconnect":
+                raise HTTPException(status_code=409, detail={"code": "mcp_stop_unconfirmed"}) from None
+            raise
         session.mcp_server_names = [
             name for name in session.mcp_server_names or [] if name != server_name
         ]

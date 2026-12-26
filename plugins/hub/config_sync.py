@@ -32,16 +32,20 @@ import stat
 import time
 import zlib
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from nacl.exceptions import BadSignatureError, CryptoError
 from nacl.public import SealedBox
 from nacl.signing import SigningKey, VerifyKey
 
+from kollabor_agent.mcp_connection_lease import MCPConnectionRegistry
 from kollabor_ai.profile_manager import KEYRING_SENTINEL_PREFIX, _keyring_get
 from kollabor_config.config_utils import get_config_directory
+from kollabor_config.file_lock import lock, unlock
 from kollabor_config.managed_config import (
     ManagedConfig,
     read_managed_config,
@@ -52,6 +56,33 @@ from .device_names import NAME_RE
 from .provisioning import _canonical_json, _strict_json
 
 logger = logging.getLogger(__name__)
+
+
+def _mcp_uses_local_credentials(server: dict) -> bool:
+    if ("client_registration_ref" in server or "url_query_secret" in server
+            or server.get("_local_credential_required") is True):
+        return True
+    if not isinstance(server.get("url"), str):
+        return False
+    try:
+        parsed = urlsplit(server["url"])
+        return bool(parsed.query or parsed.fragment or "@" in parsed.netloc)
+    except ValueError:
+        return True
+
+
+def _mcp_for_sync(server: dict) -> dict:
+    if not _mcp_uses_local_credentials(server):
+        return copy.deepcopy(server)
+    try:
+        parsed = urlsplit(server.get("url", ""))
+        safe_url = urlunsplit((parsed.scheme, parsed.netloc.rsplit("@", 1)[-1], parsed.path, "", ""))
+    except (TypeError, ValueError):
+        safe_url = ""
+    # Older peers can see a disabled placeholder; newer peers keep their local
+    # definition and tell the user that setup needs attention on this device.
+    return {"type": server.get("type", "http"), "url": safe_url, "enabled": False,
+            "_local_credential_required": True}
 
 # --- what travels ---------------------------------------------------------------
 
@@ -552,16 +583,15 @@ class SnapshotBuilder:
         config: dict = {}
         for path, value in leaves.items():
             set_leaf(config, path, value)
-        servers = _read_object(mcp_path).get("servers")
-        mcp = (
-            {
-                name: server
-                for name, server in servers.items()
-                if isinstance(name, str) and isinstance(server, dict)
-            }
-            if isinstance(servers, dict)
-            else {}
-        )
+        servers = _read_object(mcp_path).get("servers", {})
+        if (not isinstance(servers, dict)
+                or any(not isinstance(name, str) or not isinstance(server, dict) for name, server in servers.items())):
+            raise ConfigSyncError("unreadable")
+        mcp = {
+            name: _mcp_for_sync(server)
+            for name, server in servers.items()
+            if isinstance(name, str) and isinstance(server, dict)
+        }
         self._missing = missing
         self._core_signature, self._core = signature, (config, mcp, tuple(sorted(unresolved)))
         return self._core
@@ -864,6 +894,7 @@ class Applied:
     schedules_changed: bool = False
     mcp_touched: bool = False  # this apply judged MCP servers (skipped_mcp means something)
     skipped_mcp: tuple[str, ...] = ()  # enabled servers whose command is not installed here
+    local_credentials_mcp: tuple[str, ...] = ()  # servers requiring device-local setup
 
 
 def safe_parts(rel: Any) -> tuple[str, ...] | None:
@@ -957,45 +988,41 @@ def _read_file(
     return (data, bool(info.st_mode & 0o111)) if len(data) <= limit else None
 
 
+def _write_atomic_at(directory: int, name: str, data: bytes, mode: int) -> None:
+    temporary = f".kollab-sync-{secrets.token_hex(8)}"
+    try:
+        if not stat.S_ISREG(os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode):
+            raise ConfigSyncError("unsafe")
+    except FileNotFoundError:
+        pass
+    descriptor = os.open(
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        0o600,
+        dir_fd=directory,
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+    except BaseException:
+        try:
+            os.unlink(temporary, dir_fd=directory)
+        except OSError:
+            pass
+        raise
+
+
 def _write_atomic(
     base: Path, parts: tuple[str, ...], data: bytes, mode: int, dir_mode: int = 0o777
 ) -> None:
-    """Replace the file ``base/parts`` with ``data`` in one step, never writing through a link.
-
-    The folders are opened by `_open_dir`; the data goes to a ``O_EXCL | O_NOFOLLOW``
-    temp file in the last one and is renamed over the target by descriptor, so
-    nothing the path does after this point can move the write. A link already on
-    the target is refused; one raced into its place is replaced, not followed.
-    """
+    """Replace the file atomically using a safely opened parent directory."""
     directory = _open_dir(base, parts[:-1], create=True, mode=dir_mode)
-    temporary = f".kollab-sync-{secrets.token_hex(8)}"
     try:
-        try:
-            if not stat.S_ISREG(
-                os.stat(parts[-1], dir_fd=directory, follow_symlinks=False).st_mode
-            ):
-                raise ConfigSyncError("unsafe")
-        except FileNotFoundError:
-            pass
-        descriptor = os.open(
-            temporary,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o600,
-            dir_fd=directory,
-        )
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                os.fchmod(stream.fileno(), mode)
-                stream.write(data)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, parts[-1], src_dir_fd=directory, dst_dir_fd=directory)
-        except BaseException:
-            try:
-                os.unlink(temporary, dir_fd=directory)
-            except OSError:
-                pass
-            raise
+        _write_atomic_at(directory, parts[-1], data, mode)
     finally:
         os.close(directory)
 
@@ -1010,6 +1037,70 @@ def _write_json(
         0o600,
         dir_mode,
     )
+
+
+@contextmanager
+def _mcp_sync_lock(base: Path) -> Iterator[int]:
+    """Hold the shared MCP settings lock using a no-follow directory descriptor."""
+    directory = _open_dir(base, ("mcp",), create=True)
+    fd = None
+    locked = False
+    try:
+        fd = os.open(
+            "mcp_settings.lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
+            0o600, dir_fd=directory,
+        )
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ConfigSyncError("unsafe")
+        lock(fd)
+        locked = True
+        yield directory
+    except OSError as error:
+        if error.errno in _LINK_ERRNOS:
+            raise ConfigSyncError("unsafe") from None
+        raise
+    finally:
+        try:
+            if fd is not None:
+                try:
+                    if locked:
+                        unlock(fd)
+                finally:
+                    os.close(fd)
+        finally:
+            os.close(directory)
+
+
+def _read_mcp_settings_at(directory: int) -> dict:
+    try:
+        fd = os.open("mcp_settings.json", _FILE_FLAGS, dir_fd=directory)
+    except FileNotFoundError:
+        return {}
+    except OSError as error:
+        raise ConfigSyncError("unsafe" if error.errno in _LINK_ERRNOS else "unreadable") from None
+    try:
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_CORE_BYTES:
+                raise ConfigSyncError("unreadable")
+            value = json.load(stream)
+    except (OSError, ValueError, RecursionError):
+        raise ConfigSyncError("unreadable") from None
+    if not isinstance(value, dict):
+        raise ConfigSyncError("unreadable")
+    return value
+
+
+def _tighten_mcp_at(directory: int) -> None:
+    try:
+        fd = os.open("mcp_settings.json", _FILE_FLAGS, dir_fd=directory)
+        try:
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
 
 
 def _remove(base: Path, parts: tuple[str, ...]) -> None:
@@ -1193,7 +1284,8 @@ class Receiver:
         digest: str,
     ) -> Applied:
         config, servers = core.get("config"), core.get("mcp")
-        if not isinstance(config, dict) or not isinstance(servers, dict):
+        if (not isinstance(config, dict) or not isinstance(servers, dict)
+                or any(not isinstance(name, str) or not isinstance(server, dict) for name, server in servers.items())):
             raise ConfigSyncError("invalid")
         keep = core.get("keep", [])
         if not isinstance(keep, list) or not all(
@@ -1226,46 +1318,82 @@ class Receiver:
             applied.config_changed = True
             applied.profiles_changed = _llm_profiles(before) != _llm_profiles(current)
         _tighten(base, CONFIG_PARTS)  # keys live here: 0600 on every apply, write or not
-        settings = _read_object(base.joinpath(*MCP_PARTS))
-        existing = settings.get("servers")
-        existing = existing if isinstance(existing, dict) else {}
-        merged = dict(existing)
-        synced_mcp = set(record.mcp_servers) if record else set()
-        for name in synced_mcp - servers.keys():
-            merged.pop(name, None)
-        skipped = set()
-        for name, server in servers.items():
-            if isinstance(name, str) and isinstance(server, dict):
-                if _mcp_missing(server):  # never written, never a reason to touch a local one
-                    skipped.add(name)
+        with _mcp_sync_lock(base) as mcp_directory, ExitStack() as connection_guards:
+            settings = _read_mcp_settings_at(mcp_directory)
+            existing = settings.get("servers", {})
+            if (not isinstance(existing, dict) or any(
+                not isinstance(name, str) or not isinstance(server, dict) for name, server in existing.items()
+            )):
+                raise ConfigSyncError("unreadable")
+            merged = dict(existing)
+            synced_mcp = set(record.mcp_servers) if record else set()
+            local_credentials = set()
+
+            def can_change(name: str, current_server: Any, replacement: Any) -> bool:
+                if not isinstance(current_server, dict) or current_server.get("type") != "http":
+                    return True
+                old_url = current_server.get("url")
+                if not isinstance(old_url, str) or not old_url:
+                    return False
+                if (isinstance(replacement, dict) and replacement.get("type") == "http"
+                        and replacement.get("url") == old_url):
+                    return True
+                try:
+                    registry = MCPConnectionRegistry(base / "oauth", name, old_url)
+                    connection_guards.enter_context(registry.try_definition_change())
+                    return not registry.credentials_may_exist()
+                except (OSError, ValueError, RuntimeError):
+                    return False
+
+            for name in synced_mcp - servers.keys():
+                current_server = existing.get(name)
+                if (isinstance(current_server, dict) and _mcp_uses_local_credentials(current_server)
+                        or not can_change(name, current_server, None)):
+                    local_credentials.add(name)
                 else:
-                    merged[name] = copy.deepcopy(server)
-        # a server the primary switched off is skipped all the same, but nothing missed
-        applied.skipped_mcp = tuple(sorted(n for n in skipped if servers[n].get("enabled", True)))
-        applied.mcp_touched = True
-        if merged != existing:
-            settings["servers"] = merged
-            _write_json(base, MCP_PARTS, settings)
-            applied.mcp_changed = True
-        _tighten(base, MCP_PARTS)  # server env can carry tokens: 0600 on every apply
-        write_managed_config(
-            ManagedConfig(
-                primary_key=primary_key,
-                primary_name=primary_name,
-                revision=revision,
-                digest=digest,
-                keys=tuple(sorted(leaves.keys() | (previous & kept))),
-                mcp_servers=tuple(
-                    sorted(
-                        n
-                        for n in servers
-                        if isinstance(n, str) and (n not in skipped or n in synced_mcp)
-                    )
+                    merged.pop(name, None)
+            skipped = set()
+            for name, server in servers.items():
+                if isinstance(name, str) and isinstance(server, dict):
+                    current_server = existing.get(name)
+                    if (_mcp_uses_local_credentials(server)
+                            or isinstance(current_server, dict) and _mcp_uses_local_credentials(current_server)
+                            or not can_change(name, current_server, server)):
+                        local_credentials.add(name)
+                    elif _mcp_missing(server):  # never replace a local server with an unusable one
+                        skipped.add(name)
+                    else:
+                        merged[name] = copy.deepcopy(server)
+            # A server the primary switched off is skipped, but nothing missed.
+            applied.skipped_mcp = tuple(sorted(n for n in skipped if servers[n].get("enabled", True)))
+            applied.local_credentials_mcp = tuple(sorted(local_credentials))
+            applied.mcp_touched = True
+            if merged != existing:
+                settings["servers"] = merged
+                _write_atomic_at(mcp_directory, MCP_PARTS[-1], json.dumps(
+                    settings, indent=2, ensure_ascii=False,
+                ).encode("utf-8"), 0o600)
+                applied.mcp_changed = True
+            _tighten_mcp_at(mcp_directory)  # server env can carry tokens: 0600 on every apply
+            write_managed_config(
+                ManagedConfig(
+                    primary_key=primary_key,
+                    primary_name=primary_name,
+                    revision=revision,
+                    digest=digest,
+                    keys=tuple(sorted(leaves.keys() | (previous & kept))),
+                    mcp_servers=tuple(
+                        sorted(
+                            n
+                            for n in servers
+                            if isinstance(n, str)
+                            and (n not in (skipped | local_credentials) or n in synced_mcp)
+                        )
+                    ),
+                    files=dict(record.files) if record else {},
                 ),
-                files=dict(record.files) if record else {},
-            ),
-            record_path(self._root),
-        )
+                record_path(self._root),
+            )
         if record is None:
             clear_join_floor(self._root)  # the record carries the revision from here on
         return applied

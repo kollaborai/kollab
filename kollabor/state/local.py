@@ -20,17 +20,19 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 from contextlib import asynccontextmanager, nullcontext
 from copy import deepcopy
 from datetime import datetime
-from typing import Any, Callable, List
+from typing import Any, Awaitable, Callable, List
 
 from kollabor.user_input_source import (
     HUMAN_USER_INPUT_SOURCES,
     UserInputSource,
 )
+from kollabor_agent.mcp_config_store import run_mcp_mutation
 from kollabor_agent.runtime import get_agent_tool_scope
 from kollabor_agent.voice_admission import validate_voice_admission_context
 from kollabor_agent.yes_approval import YesApprovals
@@ -72,6 +74,55 @@ from .snapshots import (
 from .web_message_queue_worker import ConversationIdentity
 
 logger = logging.getLogger(__name__)
+_MCP_ATTACH_REAPER_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _schedule_mcp_attach_callback(delay: float, callback: Callable[[], Awaitable[None]]) -> asyncio.TimerHandle:
+    loop = asyncio.get_running_loop()
+
+    def start() -> None:
+        task = loop.create_task(callback())
+        _MCP_ATTACH_REAPER_TASKS.add(task)
+
+        def done(completed: asyncio.Task[Any]) -> None:
+            _MCP_ATTACH_REAPER_TASKS.discard(completed)
+            try:
+                completed.result()
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.warning("Expired MCP attach cleanup task failed")
+
+        task.add_done_callback(done)
+
+    return loop.call_later(delay, start)
+
+
+def _mcp_attach_value_supported(value: Any, *, depth: int = 0, seen: set[int] | None = None) -> bool:
+    """Accept only bounded JSON-like settings that the mutation observer tracks."""
+    if depth > 32:
+        return False
+    if value is None or type(value) in (str, bool, int):
+        return True
+    if type(value) is float:
+        return math.isfinite(value)
+    if not isinstance(value, (dict, list)):
+        return False
+    seen = set() if seen is None else seen
+    if id(value) in seen:
+        return False
+    seen.add(id(value))
+    try:
+        if isinstance(value, dict):
+            return len(value) <= 4096 and all(
+                isinstance(key, str) and _mcp_attach_value_supported(item, depth=depth + 1, seen=seen)
+                for key, item in value.items()
+            )
+        return len(value) <= 4096 and all(
+            _mcp_attach_value_supported(item, depth=depth + 1, seen=seen) for item in value
+        )
+    finally:
+        seen.remove(id(value))
 
 
 @asynccontextmanager
@@ -1338,26 +1389,34 @@ class LocalStateService(StateService):
             server_configs = getattr(mcp_integration, "mcp_servers", None) or {}
             session_servers = getattr(mcp_integration, "session_servers", None) or {}
             tool_registry = getattr(mcp_integration, "tool_registry", None) or {}
+            server_errors = getattr(mcp_integration, "server_errors", None) or {}
 
             # Build per-server tool name lists in a single pass instead of
             # N^2 scanning the registry for each server.
             tools_by_server: dict[str, list[str]] = {}
+            details_by_server: dict[str, list[dict[str, str]]] = {}
             for tool_name, tool_entry in tool_registry.items():
-                if not isinstance(tool_entry, dict):
+                if not isinstance(tool_entry, dict) or not tool_entry.get("enabled", True):
                     continue
                 server_name = tool_entry.get("server", "")
                 if not server_name:
                     continue
                 tools_by_server.setdefault(str(server_name), []).append(str(tool_name))
+                raw_label = tool_entry.get("display_name", tool_entry.get("remote_name", tool_name))
+                label = raw_label if isinstance(raw_label, str) and raw_label else str(tool_name)
+                details_by_server.setdefault(str(server_name), []).append(
+                    {"name": str(tool_name), "display_name": label}
+                )
 
             servers: list[McpServerInfo] = []
             connected_count = 0
             # The chat's own servers (its session overlay) stay listed after a
             # disconnect, so the session panel shows them and Connect finds them.
-            server_names = dict.fromkeys([*session_servers, *connections])
+            query_errors = [name for name, code in server_errors.items() if code == "secure_url_query_unavailable"]
+            server_names = dict.fromkeys([*session_servers, *connections, *query_errors])
             for name in server_names:
                 conn = connections.get(name)
-                config = server_configs.get(name, {})
+                config = session_servers.get(name, server_configs.get(name, {}))
                 is_initialized = bool(conn and getattr(conn, "initialized", False))
                 if is_initialized:
                     connected_count += 1
@@ -1368,19 +1427,414 @@ class LocalStateService(StateService):
                         enabled=bool(config.get("enabled", True)),
                         connected=is_initialized,
                         tool_count=len(tool_names),
+                        error_code=str(server_errors.get(name, "")),
+                        capabilities=list(getattr(conn, "capabilities", []) or []),
+                        protocol_version=getattr(conn, "protocol_version", None),
+                        tool_details=sorted(details_by_server.get(str(name), []), key=lambda tool: tool["name"]),
+                        content_revision=str(getattr(conn, "content_revision", "") or ""),
+                        content_notifications_available=getattr(conn, "content_notifications_available", None),
+                        resource_notifications_available=getattr(conn, "resource_notifications_available", None),
                         tools=tool_names,
                     )
                 )
 
             return McpSnapshot(
                 total_servers=len(server_names),
-                total_tools=len(tool_registry),
+                total_tools=sum(len(tools) for tools in tools_by_server.values()),
                 connected_servers=connected_count,
                 servers=servers,
             )
         except Exception as e:
             logger.debug(f"get_mcp_state error: {e}")
             return McpSnapshot()
+
+    async def get_mcp_server_details(self) -> dict[str, Any]:
+        snapshot = await self.get_mcp_state()
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        start_errors = getattr(integration, "start_errors", {})
+        details = {
+            server.name: {
+                "connected": server.connected,
+                "tool_ids": server.tools,
+                "error_code": server.error_code,
+                "capabilities": server.capabilities,
+                "protocol_version": server.protocol_version,
+                "tool_details": server.tool_details,
+                "content_revision": server.content_revision,
+                "content_notifications_available": server.content_notifications_available,
+                "resource_notifications_available": server.resource_notifications_available,
+                "start_error": start_errors.get(server.name, ""),
+            }
+            for server in snapshot.servers
+        }
+        for name, reason in start_errors.items():
+            details.setdefault(name, {"connected": False, "tool_ids": [], "start_error": reason})
+        return details
+
+    @staticmethod
+    def _cancel_mcp_attach_timer(integration: Any, operation: str) -> None:
+        timers = getattr(integration, "_mcp_attach_timers", {})
+        entry = timers.pop(operation, None)
+        if entry is not None:
+            entry[1].cancel()
+
+    def _schedule_mcp_attach_timer(self, integration: Any, operation: str, delay: float) -> None:
+        timers = getattr(integration, "_mcp_attach_timers", None)
+        if timers is None:
+            timers = integration._mcp_attach_timers = {}
+        marker = object()
+
+        async def expire() -> None:
+            entry = timers.get(operation)
+            if entry is None or entry[0] is not marker:
+                return
+            timers.pop(operation, None)
+            try:
+                async with integration._mcp_reload_lock():
+                    tracker = integration._mcp_mutations
+                    try:
+                        remaining = tracker.remaining(operation)
+                    except ValueError:
+                        return
+                    if remaining <= 0:
+                        result = await self._reap_expired_mcp_attaches_unlocked(integration)
+                        if result["conflicts"]:
+                            logger.warning("Expired MCP attach cleanup preserved later changes or needs retry")
+                    try:
+                        remaining = tracker.remaining(operation)
+                    except ValueError:
+                        return
+                    self._schedule_mcp_attach_timer(integration, operation, 30 if remaining <= 0 else remaining)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("Expired MCP attach cleanup could not finish")
+                try:
+                    integration._mcp_mutations.remaining(operation)
+                except ValueError:
+                    return
+                try:
+                    self._schedule_mcp_attach_timer(integration, operation, 30)
+                except Exception:
+                    logger.warning("Expired MCP attach cleanup could not schedule a retry")
+
+        handle = _schedule_mcp_attach_callback(delay, expire)
+        self._cancel_mcp_attach_timer(integration, operation)
+        timers[operation] = (marker, handle)
+
+    @staticmethod
+    def _capture_mcp_attach_records(integration: Any, names: list[str]) -> dict[str, Any]:
+        records = {}
+        for name in names:
+            override = integration.session_servers.get(name)
+            if override is not None and (
+                not isinstance(override, dict) or not _mcp_attach_value_supported(override)
+            ):
+                raise ValueError("MCP session settings cannot be safely tracked")
+            connection = integration.server_connections.get(name)
+            records[name] = {
+                "override": deepcopy(override), "original": connection,
+                "expected": connection, "owned": None, "attempted": False,
+            }
+        return records
+
+    async def reserve_mcp_attach(self, names: list[str]) -> str:
+        """Reserve a retryable token without changing server state."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return integration._mcp_mutations.reserve(names)
+
+    async def mcp_attach_capabilities(self) -> bool:
+        """Report whether this agent has an MCP integration for owned attaches."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        return getattr(integration, "_mcp_mutations", None) is not None
+
+    async def begin_reserved_mcp_attach(self, operation: str, names: list[str]) -> str:
+        """Capture once for a reservation; retries never create another attach."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            tracker = integration._mcp_mutations
+            with tracker._lock:
+                if tracker.reservation_state(operation, names) != "reserved":
+                    return operation
+                records = self._capture_mcp_attach_records(integration, names)
+                tracker.activate_reservation(operation, names, data=records)
+            try:
+                self._schedule_mcp_attach_timer(integration, operation, 7200)
+            except Exception:
+                tracker.finish(operation)
+                raise ValueError("MCP attach cleanup could not be scheduled") from None
+            return operation
+
+    async def begin_mcp_attach(self, names: list[str]) -> str:
+        """Capture agent-local state for an owned attach without exporting settings."""
+        if (not isinstance(names, list) or not names or len(names) > 128
+                or any(not isinstance(name, str) or not name or len(name) > 64 for name in names)
+                or len(set(names)) != len(names)):
+            raise ValueError("Invalid MCP server names")
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            tracker = integration._mcp_mutations
+            # Capture the initial state and start observing it as one operation.
+            with tracker._lock:
+                records = self._capture_mcp_attach_records(integration, names)
+                operation = tracker.begin(names, lifetime=7200, data=records, preserve_expired=True)
+            try:
+                self._schedule_mcp_attach_timer(integration, operation, 7200)
+            except Exception:
+                integration._mcp_mutations.finish(operation)
+                raise ValueError("MCP attach cleanup could not be scheduled") from None
+            return operation
+
+    async def attach_mcp_server(self, operation: str, name: str) -> None:
+        """Connect one server while attributing its writes to an attach."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            tracker = integration._mcp_mutations
+            records = tracker.data(operation)
+            if not isinstance(name, str) or name not in records:
+                raise ValueError("MCP attach is no longer available")
+            record = records[name]
+            if record["attempted"] or tracker.changed(operation, name):
+                raise ValueError("MCP server changed during attach")
+            if integration.server_connections.get(name) is not record["expected"]:
+                raise ValueError("MCP server changed during attach")
+            record["attempted"] = True
+            try:
+                with tracker.own(operation, name):
+                    self._enable_mcp_session_unlocked(integration, name)
+                    if not self._mcp_enabled() or not integration._mcp_enabled():
+                        raise ValueError("MCP is switched off for this agent")
+                    await integration._connect_mcp_server_without_reload(name)
+                    connection = integration.server_connections.get(name)
+                    if not connection or not connection.initialized:
+                        raise ValueError("MCP server did not connect")
+            finally:
+                record["expected"] = integration.server_connections.get(name)
+                if record["original"] is None:
+                    record["owned"] = record["expected"]
+                if operation in tracker.expired_operations():
+                    await self._reap_expired_mcp_attaches_unlocked(integration)
+            if tracker.changed(operation, name):
+                raise ValueError("MCP server changed during attach")
+
+    async def _restore_owned_mcp_records(
+        self, integration: Any, operation: str, records: dict[str, Any], *, expired: bool,
+    ) -> tuple[list[str], bool]:
+        tracker = integration._mcp_mutations
+        changed = tracker.changed_expired if expired else tracker.changed
+        own = tracker.own_expired if expired else tracker.own
+        conflicts: list[str] = []
+        retry_needed = False
+        for name, record in records.items():
+            current = integration.server_connections.get(name)
+            if (changed(operation, name) or current is not record["expected"]
+                    or (record["original"] is not None and current is not record["original"])):
+                conflicts.append(name)
+                continue
+            if not record["attempted"] or record.get("restored"):
+                continue
+            try:
+                with own(operation, name):
+                    pending = integration._pending_mcp_cleanup.get(name)
+                    if pending is not None and pending is not record["owned"]:
+                        conflicts.append(name)
+                        continue
+                    if record["original"] is None and (current is not None or pending is not None):
+                        async with integration._server_connection_lock(name):
+                            try:
+                                if current is not None:
+                                    def cleanup_allowed() -> bool:
+                                        try:
+                                            return not changed(operation, name)
+                                        except ValueError:
+                                            return False
+
+                                    await integration._disconnect_mcp_server_unlocked(
+                                        name, expected_connection=current, cleanup_guard=cleanup_allowed,
+                                    )
+                                else:
+                                    await integration._reconcile_mcp_cleanup(name)
+                            finally:
+                                record["expected"] = integration.server_connections.get(name)
+                        if integration._pending_mcp_cleanup.get(name) is not None:
+                            conflicts.append(name)
+                            retry_needed = True
+                            continue
+                        if record["expected"] is not None or changed(operation, name):
+                            conflicts.append(name)
+                            continue
+                    if name in integration._pending_mcp_revocations:
+                        await integration._revoke_mcp_session_grants(name)
+                        if name in integration._pending_mcp_revocations:
+                            conflicts.append(name)
+                            retry_needed = True
+                            continue
+                    # The final ownership check and restore must be indivisible
+                    # with tracked writes from other threads. Do not await here.
+                    with tracker._lock:
+                        if (changed(operation, name)
+                                or integration.server_connections.get(name) is not record["expected"]):
+                            conflicts.append(name)
+                            continue
+                        if record["override"] is None:
+                            integration.session_servers.pop(name, None)
+                            integration.mcp_servers.pop(name, None)
+                            integration._load_mcp_config()
+                        else:
+                            integration.session_servers[name] = deepcopy(record["override"])
+                            base = integration.configured_server(name) or integration.mcp_servers.get(name) or {}
+                            integration.mcp_servers[name] = {**base, **record["override"]}
+                        record["restored"] = True
+            except Exception:
+                conflicts.append(name)
+                retry_needed = True
+        return conflicts, retry_needed
+
+    async def rollback_mcp_attach(self, operation: str) -> dict[str, list[str]]:
+        """Restore only entries that still belong to this attach."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            tracker = integration._mcp_mutations
+            with tracker._lock:
+                previous = tracker.status(operation)
+                if previous["status"] == "rolled_back":
+                    return {"conflicts": previous["conflicts"]}
+                if previous["status"] == "reserved":
+                    tracker.cancel_reservation(operation)
+                    return {"conflicts": []}
+            records = tracker.data(operation)
+            conflicts, retry_needed = await self._restore_owned_mcp_records(
+                integration, operation, records, expired=False,
+            )
+            if not retry_needed:
+                tracker.finish(operation, outcome="rolled_back", conflicts=tuple(conflicts))
+                self._cancel_mcp_attach_timer(integration, operation)
+            return {"conflicts": conflicts}
+
+    async def _reap_expired_mcp_attaches_unlocked(self, integration: Any) -> dict[str, Any]:
+        tracker = integration._mcp_mutations
+        reaped = pending = 0
+        conflicts: list[str] = []
+        for operation in tracker.expired_operations():
+            records = tracker.expired_data(operation)
+            found, retry_needed = await self._restore_owned_mcp_records(
+                integration, operation, records, expired=True,
+            )
+            conflicts.extend(found)
+            if retry_needed:
+                pending += 1
+            else:
+                tracker.finish_expired(operation, outcome="expired", conflicts=tuple(found))
+                self._cancel_mcp_attach_timer(integration, operation)
+                reaped += 1
+        return {"reaped": reaped, "pending": pending, "conflicts": conflicts}
+
+    async def reap_expired_mcp_attaches(self) -> dict[str, Any]:
+        """Retry expired agent-local attach cleanup without touching later work."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            return await self._reap_expired_mcp_attaches_unlocked(integration)
+
+    async def finish_mcp_attach(self, operation: str) -> None:
+        """Retire an attach only after its requested connections are confirmed."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            tracker = integration._mcp_mutations
+            with tracker._lock:
+                if tracker.status(operation)["status"] == "confirmed":
+                    return
+                records = tracker.data(operation)
+                for name, record in records.items():
+                    connection = integration.server_connections.get(name)
+                    if (not record["attempted"] or tracker.changed(operation, name)
+                            or connection is not record["expected"] or not connection or not connection.initialized):
+                        raise ValueError("MCP attach is not confirmed")
+                tracker.finish(operation, outcome="confirmed")
+            self._cancel_mcp_attach_timer(integration, operation)
+
+    async def get_mcp_attach_status(self, operation: str) -> dict[str, Any]:
+        """Return the bounded agent-local outcome of an attach attempt."""
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return integration._mcp_mutations.status(operation)
+
+    async def capture_mcp_overrides(self, names: list[str]) -> dict[str, dict[str, bool | None]]:
+        if len(names) > 128 or any(not isinstance(name, str) or not name or len(name) > 64 for name in names):
+            raise ValueError("Invalid MCP server names")
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            return {
+                name: {
+                    "override": bool(integration.session_servers[name].get("enabled", True))
+                    if name in integration.session_servers else None,
+                    "connected": bool(
+                        (connection := integration.server_connections.get(name))
+                        and connection.initialized
+                    ),
+                }
+                for name in names
+            }
+
+    async def restore_mcp_overrides(self, overrides: dict[str, dict[str, bool | None]]) -> None:
+        if len(overrides) > 128 or any(
+            not isinstance(name, str) or not name or len(name) > 64
+            or not isinstance(value, dict) or set(value) != {"override", "connected"}
+            or (value["override"] is not None and not isinstance(value["override"], bool))
+            or not isinstance(value["connected"], bool)
+            for name, value in overrides.items()
+        ):
+            raise ValueError("Invalid MCP session settings")
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        async with integration._mcp_reload_lock():
+            restored = dict(integration.session_servers)
+            incomplete = False
+            for name, previous in overrides.items():
+                enabled = previous["override"]
+                connection = integration.server_connections.get(name)
+                if previous["connected"] and not (connection and connection.initialized):
+                    incomplete = True
+                if enabled is None:
+                    restored.pop(name, None)
+                    continue
+                config = restored.get(name) or integration.mcp_servers.get(name)
+                if not isinstance(config, dict):
+                    raise ValueError("MCP session setting is no longer available")
+                restored[name] = {**config, "enabled": enabled}
+            for name, previous in overrides.items():
+                if not previous["connected"] and integration.server_connections.get(name):
+                    try:
+                        async with integration._server_connection_lock(name):
+                            await integration._disconnect_mcp_server_unlocked(name)
+                    except Exception:
+                        incomplete = True
+            integration.session_servers.clear()
+            integration.session_servers.update(restored)
+            for name, previous in overrides.items():
+                if previous["override"] is None:
+                    integration.mcp_servers.pop(name, None)
+            integration._load_mcp_config()
+            integration.mcp_servers.update(restored)
+            if incomplete:
+                raise RuntimeError("MCP connection state could not be fully restored")
 
     # === Hub ===
 
@@ -3419,23 +3873,34 @@ class LocalStateService(StateService):
 
         return MCPManager()
 
+    @staticmethod
+    def _enable_mcp_session_unlocked(integration: Any, name: str) -> None:
+        load_config = getattr(integration, "_load_mcp_config", None)
+        if callable(load_config):
+            load_config()
+        apply_overrides = getattr(integration, "apply_session_servers", None)
+        if callable(apply_overrides):
+            apply_overrides()
+        known = name in integration.mcp_servers
+        configured = getattr(integration, "configured_server", None)
+        if not known and not (callable(configured) and configured(name) is not None):
+            raise ValueError(f"MCP server {name!r} is not configured")
+        integration.session_servers[name] = {**integration.session_servers.get(name, {}), "enabled": True}
+
     async def enable_mcp_server(self, name: str, *, persist: bool = True) -> McpSnapshot:
         """Enable an MCP server persistently or for this daemon only."""
         if persist:
             mgr = self._mcp_manager()
-            result = mgr.enable_server(name)
+            result = await run_mcp_mutation(mgr.enable_server, name)
             if not result.get("success"):
                 err = result.get("error") or f"failed to enable MCP server {name!r}"
                 raise ValueError(err)
         else:
             integration = getattr(self._llm_service, "mcp_integration", None)
-            # The agent can have left it out when it read its servers: its program was
-            # missing, or it was added since. Starting it says what is wrong.
-            known = integration is not None and name in integration.mcp_servers
-            if integration is None or not (known or integration.configured_server(name) is not None):
-                raise ValueError(f"MCP server {name!r} is not configured")
-            # Only that it is on: what it runs is read again at each start, since it can be edited meanwhile.
-            integration.session_servers[name] = {**integration.session_servers.get(name, {}), "enabled": True}
+            if integration is None:
+                raise ValueError("MCP integration is not available")
+            async with integration._mcp_reload_lock():
+                self._enable_mcp_session_unlocked(integration, name)
         logger.info("MCP server %r enabled via state_service (persist=%s)", name, persist)
         return await self.get_mcp_state()
 
@@ -3446,7 +3911,7 @@ class LocalStateService(StateService):
         apply" in the success message.
         """
         mgr = self._mcp_manager()
-        result = mgr.disable_server(name)
+        result = await run_mcp_mutation(mgr.disable_server, name)
         if not result.get("success"):
             err = result.get("error") or f"failed to disable MCP server {name!r}"
             raise ValueError(err)
@@ -3461,6 +3926,190 @@ class LocalStateService(StateService):
         await integration.disconnect_mcp_server(name)
         logger.info("MCP server %r disconnected for this session", name)
         return await self.get_mcp_state()
+
+    async def disconnect_mcp_identity(self, name: str, identity: str, scope: str, operation_id: str) -> str:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return await integration.disconnect_mcp_identity(name, identity, scope, operation_id)
+
+    async def connect_mcp_server(self, name: str) -> McpSnapshot:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        await self.enable_mcp_server(name, persist=False)
+        if not self._mcp_enabled():
+            if not hasattr(integration, "start_errors"):
+                integration.start_errors = {}
+            integration.start_errors[name] = (
+                "MCP is switched off for this agent. Its switch is in Settings > Plugins > MCP."
+            )
+            return await self.get_mcp_state()
+        await integration.connect_mcp_server(name)
+        return await self.get_mcp_state()
+
+    async def access_mcp_primitive(self, name: str, action: str, inputs: dict[str, Any]) -> dict[str, Any]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        connection = getattr(integration, "server_connections", {}).get(name)
+        if connection is None or not connection.initialized:
+            raise ValueError("MCP server is not connected")
+        actions = {
+            "list_resources": ("resources", ()),
+            "list_resource_templates": ("resources", ()),
+            "list_prompts": ("prompts", ()),
+        }
+        if action == "read_resource":
+            uri = inputs.get("uri")
+            if not isinstance(uri, str) or not uri or len(uri) > 4096:
+                raise ValueError("Invalid resource URI")
+            capability, args = "resources", (uri,)
+        elif action == "get_prompt":
+            prompt, arguments = inputs.get("name"), inputs.get("arguments", {})
+            if not isinstance(prompt, str) or not prompt or len(prompt) > 256:
+                raise ValueError("Invalid prompt name")
+            if not isinstance(arguments, dict) or len(arguments) > 32 or any(
+                not isinstance(key, str) or not key or len(key) > 128
+                or not isinstance(value, str) or len(value) > 8192
+                for key, value in arguments.items()
+            ):
+                raise ValueError("Invalid prompt arguments")
+            capability, args = "prompts", (prompt, arguments)
+        elif action in actions:
+            capability, args = actions[action]
+        else:
+            raise ValueError("Unsupported MCP operation")
+        operation = getattr(connection, action, None)
+        if capability not in getattr(connection, "capabilities", []) or not callable(operation):
+            raise ValueError("This MCP capability is unavailable")
+        revision_before = getattr(connection, "content_revision", None)
+        try:
+            interactive_timeout = getattr(connection, "_interaction_timeout", None)
+            timeout_context = interactive_timeout(30) if callable(interactive_timeout) else asyncio.timeout(30)
+            async with timeout_context:
+                result = await operation(*args)
+        except Exception:
+            raise ValueError("MCP operation could not be completed") from None
+        current = getattr(self._llm_service, "mcp_integration", None)
+        if (current is not integration or getattr(current, "server_connections", {}).get(name) is not connection
+                or not connection.initialized):
+            raise ValueError("MCP connection changed; reconnect and try again")
+        if isinstance(result, list):
+            response = {"items": result}
+        elif isinstance(result, dict):
+            response = dict(result)
+        else:
+            response = result
+        if isinstance(response, dict) and action == "read_resource":
+            response.pop("_kollab_resource_monitoring", None)
+            response.pop("_kollab_content_changed", None)
+            monitoring = getattr(connection, "resource_notifications_available", None)
+            revision_after = getattr(connection, "content_revision", None)
+            if isinstance(monitoring, bool):
+                response["_kollab_resource_monitoring"] = monitoring
+            if isinstance(revision_before, str) and isinstance(revision_after, str):
+                response["_kollab_content_changed"] = revision_before != revision_after
+        if not isinstance(response, dict) or len(json.dumps(response, ensure_ascii=True).encode()) > 1_000_000:
+            raise ValueError("MCP response exceeds the display limit")
+        return response
+
+    async def get_mcp_elicitations(self) -> list[dict[str, Any]]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        broker = getattr(integration, "elicitation_broker", None)
+        if broker is None:
+            return []
+        requests = []
+        for name, connection in getattr(integration, "server_connections", {}).items():
+            if getattr(connection, "initialized", False):
+                requests.extend(item for item in broker.list_pending(connection) if item.get("server") == name)
+        return requests
+
+    async def respond_mcp_elicitation(self, name: str, request_id: str, action: str, content: Any) -> bool:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        connection = getattr(integration, "server_connections", {}).get(name)
+        broker = getattr(integration, "elicitation_broker", None)
+        if broker is None or connection is None or not getattr(connection, "initialized", False):
+            return False
+        if not any(item.get("id") == request_id and item.get("server") == name
+                   for item in broker.list_pending(connection)):
+            return False
+        return broker.respond(connection, request_id, action, content)
+
+    async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return await integration.begin_local_mcp_authorization(name)
+
+    async def begin_remote_mcp_authorization(self, name: str, callback_uri: str) -> dict[str, Any]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return await integration.begin_remote_mcp_authorization(name, callback_uri)
+
+    async def begin_fenced_remote_mcp_authorization(
+        self, name: str, callback_uri: str, operation_id: str, endpoint_identity: str, recovery_scope: str,
+    ) -> dict[str, Any]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return await integration.begin_fenced_remote_mcp_authorization(
+            name, callback_uri, operation_id, endpoint_identity, recovery_scope
+        )
+
+    async def fenced_mcp_recovery_scope(self) -> str:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return integration.fenced_mcp_recovery_scope()
+
+    async def fenced_mcp_server_identity(self, name: str) -> str:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return integration.fenced_mcp_server_identity(name)
+
+    async def complete_fenced_remote_mcp_authorization(
+        self, name: str, operation_id: str, endpoint_identity: str, state: str,
+        issuer: str | None, code: str | None, error: str | None,
+    ) -> dict[str, Any]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return await integration.complete_fenced_remote_mcp_authorization(
+            name, operation_id, endpoint_identity, state, issuer, code, error
+        )
+
+    async def abandon_fenced_remote_mcp_authorization(self, name: str | None, operation_id: str) -> None:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        await integration.abandon_fenced_remote_mcp_authorization(name, operation_id)
+
+    async def complete_remote_mcp_authorization(
+        self, name: str, attempt_id: str, state: str, issuer: str | None,
+        code: str | None, error: str | None,
+    ) -> dict[str, Any]:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return await integration.complete_remote_mcp_authorization(name, attempt_id, state, issuer, code, error)
+
+    async def mcp_authorization_status(self, name: str, attempt_id: str) -> str:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        return integration.mcp_authorization_status(name, attempt_id)
+
+    async def cancel_mcp_authorization(self, name: str, attempt_id: str) -> None:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is not None and integration.mcp_authorization_status(name, attempt_id) == "pending":
+            await integration.cancel_mcp_authorization(attempt_id)
+
+    async def abandon_mcp_authorization_start(self, name: str, attempt_id: str) -> None:
+        integration = getattr(self._llm_service, "mcp_integration", None)
+        if integration is None:
+            raise ValueError("MCP integration is not available")
+        await integration.abandon_mcp_authorization_start(name, attempt_id)
 
     async def test_mcp_server(self, name: str) -> dict[str, Any]:
         """Return live status for an MCP server.
@@ -3923,23 +4572,24 @@ class LocalStateService(StateService):
     async def configure_client_mcp(self, servers: list[dict[str, Any]]) -> dict[str, Any]:
         """Add client-requested MCP servers to this daemon's memory only."""
         integration = self._llm_service.mcp_integration
-        for server in servers:
-            name = str(server.get("name") or "")
-            command = server.get("command")
-            if not name or not isinstance(command, str) or not command:
-                raise ValueError("client MCP servers must be named stdio commands")
-            env = server.get("env") or []
-            if isinstance(env, list):
-                env = {item["name"]: item["value"] for item in env}
-            integration.session_servers[name] = {"type": "stdio", "command": command,
-                "args": list(server.get("args") or []), "env": dict(env), "enabled": True}
-        integration.apply_session_servers()
-        config = getattr(self._event_bus, "config", None)
-        if isinstance(config, dict):
-            config.setdefault("plugins", {}).setdefault("mcp", {})["enabled"] = True
-        discovered = await integration.discover_mcp_servers()
-        await integration._refresh_native_tools_after_reload()
-        return {"servers": list(integration.session_servers), "connected": list(discovered)}
+        async with integration._mcp_reload_lock():
+            for server in servers:
+                name = str(server.get("name") or "")
+                command = server.get("command")
+                if not name or not isinstance(command, str) or not command:
+                    raise ValueError("client MCP servers must be named stdio commands")
+                env = server.get("env") or []
+                if isinstance(env, list):
+                    env = {item["name"]: item["value"] for item in env}
+                integration.session_servers[name] = {"type": "stdio", "command": command,
+                    "args": list(server.get("args") or []), "env": dict(env), "enabled": True}
+            integration.apply_session_servers()
+            config = getattr(self._event_bus, "config", None)
+            if isinstance(config, dict):
+                config.setdefault("plugins", {}).setdefault("mcp", {})["enabled"] = True
+            discovered = await integration.discover_mcp_servers()
+            await integration._refresh_native_tools_after_reload()
+            return {"servers": list(integration.session_servers), "connected": list(discovered)}
 
     async def submit_client_turn(self, message: str, request_id: str) -> dict[str, Any]:
         """Admit an external client's turn with a cancellable owner identity."""

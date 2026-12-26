@@ -126,7 +126,7 @@ def test_mcp_connect_env_notification_undelivered_is_logged(caplog):
 
     warnings = [r for r in caplog.records if "NOT delivered" in r.getMessage()]
     assert warnings, "expected a NOT-delivered warning for mcp-connect"
-    assert "testserver" in warnings[0].getMessage()
+    assert "testserver" not in warnings[0].getMessage()
 
 
 def test_mcp_connect_env_notification_delivered_when_queue_present(caplog):

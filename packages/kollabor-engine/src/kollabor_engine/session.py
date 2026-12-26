@@ -899,7 +899,7 @@ class EngineSession:
         By default, session creation enables the full requested list. An
         adopted-session attach passes only newly requested names so an
         unrelated attach cannot re-enable a server that was explicitly
-        disconnected. One hot-reload reconnects the whole enabled set. Unknown
+        disconnected. Each requested server connects independently. Unknown
         names are warned about instead of failing session creation.
         """
         requested_servers = (
@@ -907,15 +907,24 @@ class EngineSession:
         )
         for server_name in requested_servers:
             try:
-                await self.state.enable_mcp_server(server_name, persist=False)
+                snapshot = await self.state.connect_mcp_server(server_name)
             except ValueError as e:
-                logger.warning(
-                    "session %s: requested MCP server %r unavailable: %s",
-                    self.session_id,
-                    server_name,
-                    e,
-                )
-        await self.state.reload_mcp_servers()
+                try:
+                    await self.state.test_mcp_server(server_name)
+                except ValueError:
+                    logger.warning(
+                        "session %s: requested MCP server %r unavailable: %s",
+                        self.session_id,
+                        server_name,
+                        e,
+                    )
+                    continue
+                raise
+            server = next(
+                (item for item in snapshot.servers if item.name == server_name), None
+            )
+            if server is None or not server.connected:
+                raise RuntimeError(f"MCP server {server_name!r} did not connect")
 
     async def refresh_history(
         self,

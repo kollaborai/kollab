@@ -211,6 +211,58 @@ class StateService(Protocol):
         """Return the current MCP server/tool state."""
         ...
 
+    async def get_mcp_server_details(self) -> dict[str, Any]:
+        """Return optional capability, authorization and tool-label metadata."""
+        ...
+
+    async def mcp_attach_capabilities(self) -> bool:
+        """Report whether owned attach operations are available."""
+        ...
+
+    async def reserve_mcp_attach(self, names: list[str]) -> str:
+        """Reserve a bounded token before taking an attach snapshot."""
+        ...
+
+    async def begin_reserved_mcp_attach(self, operation: str, names: list[str]) -> str:
+        """Capture the attach snapshot once for a reserved token."""
+        ...
+
+    async def attach_mcp_server(self, operation: str, name: str) -> None:
+        """Attach one server under the reserved operation."""
+        ...
+
+    async def finish_mcp_attach(self, operation: str) -> None:
+        """Confirm a completed attach or acknowledge its earlier confirmation."""
+        ...
+
+    async def rollback_mcp_attach(self, operation: str) -> dict[str, list[str]]:
+        """Restore operation-owned state and report conflicts."""
+        ...
+
+    async def get_mcp_attach_status(self, operation: str) -> dict[str, Any]:
+        """Return bounded evidence of an attach outcome."""
+        ...
+
+    async def capture_mcp_overrides(self, names: list[str]) -> dict[str, dict[str, bool | None]]:
+        """Capture session-only settings without exposing server secrets."""
+        ...
+
+    async def restore_mcp_overrides(self, overrides: dict[str, dict[str, bool | None]]) -> None:
+        """Restore captured session-only settings without changing global config."""
+        ...
+
+    async def access_mcp_primitive(self, name: str, action: str, inputs: dict[str, Any]) -> dict[str, Any]:
+        """Access one explicitly selected server resource or prompt."""
+        ...
+
+    async def get_mcp_elicitations(self) -> list[dict[str, Any]]:
+        """List ephemeral input requests owned by this session's live connections."""
+        ...
+
+    async def respond_mcp_elicitation(self, name: str, request_id: str, action: str, content: Any) -> bool:
+        """Answer one still-pending input request without persisting its contents."""
+        ...
+
     # === Hub ===
 
     async def get_hub_state(self) -> HubSnapshot:
@@ -621,6 +673,66 @@ class StateService(Protocol):
         Leaves saved settings unchanged and removes the server's tools from the
         live session. Raises ValueError if the server is not configured.
         """
+        ...
+
+    async def disconnect_mcp_identity(self, name: str, identity: str, scope: str, operation_id: str) -> str:
+        """Stop only the specified credential identity under its removal fence."""
+        ...
+
+    async def connect_mcp_server(self, name: str) -> McpSnapshot:
+        """Connect one server for this session without reloading its siblings."""
+        ...
+
+    async def begin_mcp_authorization(self, name: str) -> dict[str, Any]:
+        """Begin a same-host loopback MCP authorization attempt."""
+        ...
+
+    async def begin_remote_mcp_authorization(self, name: str, callback_uri: str) -> dict[str, Any]:
+        """Start remote authorization using the local operator's callback."""
+        ...
+
+    async def begin_fenced_remote_mcp_authorization(
+        self, name: str, callback_uri: str, operation_id: str, endpoint_identity: str, recovery_scope: str,
+    ) -> dict[str, Any]:
+        """Start a pre-recorded operation that can be fenced before arrival."""
+        ...
+
+    async def fenced_mcp_server_identity(self, name: str) -> str:
+        """Return an image-bound opaque identity for a configured endpoint."""
+        ...
+
+    async def fenced_mcp_recovery_scope(self) -> str:
+        """Identify the agent's private recovery journal."""
+        ...
+
+    async def complete_fenced_remote_mcp_authorization(
+        self, name: str, operation_id: str, endpoint_identity: str, state: str,
+        issuer: str | None, code: str | None, error: str | None,
+    ) -> dict[str, Any]:
+        """Complete the reserved operation on its confirmed endpoint."""
+        ...
+
+    async def abandon_fenced_remote_mcp_authorization(self, name: str | None, operation_id: str) -> None:
+        """Fence late starts and confirm cleanup for the selected operation."""
+        ...
+
+    async def complete_remote_mcp_authorization(
+        self, name: str, attempt_id: str, state: str, issuer: str | None,
+        code: str | None, error: str | None,
+    ) -> dict[str, Any]:
+        """Deliver a callback already bound to the initiating device by the engine."""
+        ...
+
+    async def mcp_authorization_status(self, name: str, attempt_id: str) -> str:
+        """Return a pending authorization attempt's state."""
+        ...
+
+    async def cancel_mcp_authorization(self, name: str, attempt_id: str) -> None:
+        """Cancel one pending authorization attempt."""
+        ...
+
+    async def abandon_mcp_authorization_start(self, name: str, attempt_id: str) -> None:
+        """Discard a start whose initiating request is no longer active."""
         ...
 
     async def test_mcp_server(self, name: str) -> dict[str, Any]:

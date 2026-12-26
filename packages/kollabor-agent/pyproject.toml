@@ -15,6 +15,10 @@ dependencies = [
     "kollabor-ai>=0.35.0",
     "pyyaml>=6.0",
     "beautifulsoup4>=4.12",
+    "mcp==2.3.0",
+    "jsonschema>=4.20,<5",
+    "httpx2>=2.17.0,<3",
+    "corvus-regex-ecma262==0.2.5",
 ]
 
 [tool.hatch.build.targets.wheel]

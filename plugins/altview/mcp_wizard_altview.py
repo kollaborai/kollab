@@ -7,6 +7,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from kollabor_agent.mcp_config_store import run_mcp_mutation
 from kollabor_tui.altview.base import AltView, AltViewMetadata
 from kollabor_tui.design_system import C, T, solid, solid_fg
 from kollabor_tui.key_parser import KeyPress
@@ -500,8 +501,15 @@ class McpWizardAltView(AltView):
             return
         config = self._load_current_config()
         template = copy.deepcopy(_servers(self._example_config).get(entry.name, {}))
-        config.setdefault("servers", {})[entry.name] = template
-        self._save_config(config)
+        if self._mcp_manager is not None:
+            try:
+                await run_mcp_mutation(self._mcp_manager.insert_server_if_absent, entry.name, template)
+            except (ValueError, OSError) as exc:
+                self._status_message = str(exc)
+                return
+        else:
+            config.setdefault("servers", {})[entry.name] = template
+            self._save_config(config)
         self._status_message = f"added {entry.name}"
         await self._load_data()
         self._select_entry(entry.name)
@@ -539,9 +547,17 @@ class McpWizardAltView(AltView):
         if entry.source != "configured":
             self._status_message = f"{entry.name} is not configured"
             return
-        config = self._load_current_config()
-        config.setdefault("servers", {}).pop(entry.name, None)
-        self._save_config(config)
+        if self._mcp_manager is not None:
+            try:
+                expected = _servers(self._current_config).get(entry.name)
+                await run_mcp_mutation(self._mcp_manager.remove_server, entry.name, expected=expected)
+            except (KeyError, ValueError, OSError):
+                self._status_message = "MCP settings changed; reload and try again"
+                return
+        else:
+            config = self._load_current_config()
+            config.setdefault("servers", {}).pop(entry.name, None)
+            self._save_config(config)
         self._status_message = f"deleted {entry.name}"
         await self._load_data()
         self._select_entry(entry.name)
@@ -555,11 +571,9 @@ class McpWizardAltView(AltView):
             self._status_message = f"press a to add {entry.name} first"
             return
         if self._mcp_manager is not None:
-            result = (
-                self._mcp_manager.disable_server(entry.name)
-                if entry.enabled
-                else self._mcp_manager.enable_server(entry.name)
-            )
+            operation = self._mcp_manager.disable_server if entry.enabled else self._mcp_manager.enable_server
+            expected = _servers(self._current_config).get(entry.name)
+            result = await run_mcp_mutation(operation, entry.name, expected=expected)
             if not result.get("success", False):
                 self._last_errors[entry.name] = str(result.get("error", "toggle failed"))
                 self._status_message = f"toggle failed: {entry.name}"
@@ -692,7 +706,7 @@ class McpWizardAltView(AltView):
 
     def _save_config(self, config: Dict[str, Any]) -> None:
         if self._mcp_manager is not None:
-            self._mcp_manager.save_config(config)
+            self._mcp_manager.save_config(config, expected=self._current_config)
         self._current_config = copy.deepcopy(config)
 
     def _select_entry(self, name: str) -> None:

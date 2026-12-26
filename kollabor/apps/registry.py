@@ -372,7 +372,8 @@ def _default(spec: dict[str, Any]) -> dict[str, str]:
 
 
 def _variables(
-    text: str, variables: Any, inputs: list[dict[str, Any]], to: str, env_prefix: str = "", required: bool = False
+    text: str, variables: Any, inputs: list[dict[str, Any]], to: str, env_prefix: str = "", required: bool = False,
+    secret_error: str = "Apps can't put a secret on a command line",
 ) -> str:
     """Swap each declared {variable} in text for an input.
 
@@ -389,7 +390,7 @@ def _variables(
             return match.group(0)
         if match.group(1) not in swapped:
             if to == "arg" and spec.get("isSecret"):
-                raise _Unsupported("Apps can't put a secret on a command line")
+                raise _Unsupported(secret_error)
             name = _input_name(f"{env_prefix}{match.group(1)}", inputs)
             inputs.append(
                 {
@@ -558,21 +559,29 @@ def _package(package: Any) -> dict[str, Any]:
 
 
 def _remote(remote: Any) -> dict[str, Any]:
-    """A hosted server, through mcp-remote (Kollab's MCP client speaks stdio)."""
+    """A hosted server, directly when its transport needs no custom headers."""
     if not isinstance(remote, dict) or remote.get("type") not in ("streamable-http", "sse"):
         raise _Unsupported("Apps can't connect to this kind of remote server")
+    headers = remote.get("headers") or []
+    if not isinstance(headers, list):
+        raise _Unsupported("Apps can't send this server's headers")
+    direct = remote.get("type") == "streamable-http" and not headers
     inputs: list[dict[str, Any]] = []
-    url = _variables(str(remote.get("url") or ""), remote.get("variables"), inputs, "arg", required=True)
+    url = _variables(
+        str(remote.get("url") or ""), remote.get("variables"), inputs, "arg", required=True,
+        secret_error=(
+            "Apps can't put a secret in a server address" if direct else "Apps can't put a secret on a command line"
+        ),
+    )
     # Only this server's own inputs: {workspace} or {home} would send this computer's paths to the host.
     _all_filled(url, inputs, "Apps can't fill in part of this server's address", builtins=False)
     if "$" in url:
         raise _Unsupported("Apps can't fill in part of this server's address")
     if not _https(_TOKEN.sub("x", url)):
         raise _Unsupported("This server's address is not https")
+    if direct:
+        return {"type": "http", "url": url, "command": "", "args": [], "inputs": inputs}
     args = ["-y", "mcp-remote", url]
-    headers = remote.get("headers") or []
-    if not isinstance(headers, list):
-        raise _Unsupported("Apps can't send this server's headers")
     for header in headers:
         name = header.get("name") if isinstance(header, dict) else None
         if not (isinstance(name, str) and _HEADER_NAME.fullmatch(name)):
@@ -621,10 +630,8 @@ def to_app(
 ) -> dict[str, Any]:
     """An Apps MCP entry for a registry server. ``unsupported`` says why Apps can't add it.
 
-    A hosted server comes first: only mcp-remote runs locally then. A package
-    runs the publisher's code on this machine. The first way whose runner is on
-    PATH wins, then the first whose runner Kollab can install; if there is none,
-    the row says what to install.
+    Native HTTP needs no local runner. Other ways use the first available runner,
+    then the first runner Kollab can install, or report what is missing.
     """
     name = server["name"]
     ways: list[dict[str, Any]] = []
@@ -637,7 +644,8 @@ def to_app(
         except _Unsupported as exc:
             reasons.append(str(exc))
     way = next(
-        (way for ready in (on_path, can_install) for way in ways if ready(way["command"])), ways[0] if ways else None
+        (way for ready in (on_path, can_install) for way in ways
+         if way.get("type") == "http" or ready(way["command"])), ways[0] if ways else None
     )
     repository = server.get("repository")
     homepage = _https(repository.get("url") if isinstance(repository, dict) else None) or _https(
@@ -653,18 +661,20 @@ def to_app(
         "homepage": homepage,
         "version": _clean(server.get("version"), 40),
         "official": False,
-        "requires": [way["command"]] if way else [],
+        "requires": [way["command"]] if way and way.get("type") != "http" else [],
         "mcp": way or {"command": "", "args": [], "inputs": []},
         "unsupported": "" if way else (reasons[0] if reasons else "This server lists nothing to install"),
     }
 
 
 def fingerprint(app: dict[str, Any]) -> str:
-    """A code for exactly what Add would save, and install before it. The confirm step shows the commands and
-    carries the code; Add refuses when the server it loads again has a different one."""
+    """Bind confirmation to the connection and any command Add installs first."""
     mcp = app["mcp"]
-    saved = [app["registry"], mcp["command"], mcp["args"], mcp["inputs"], app.get("first", "")]
-    blob = json.dumps(saved, sort_keys=True)
+    blob = json.dumps(
+        [app["registry"], mcp.get("type"), mcp.get("url"), mcp["command"], mcp["args"],
+         mcp["inputs"], app.get("first", "")],
+        sort_keys=True,
+    )
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
@@ -696,7 +706,7 @@ def catalog_refs(catalog: dict[str, Any]) -> set[str]:
         _ref_key(arg)
         for app in catalog.get("apps", [])
         if app.get("kind") == "mcp"
-        for arg in app.get("mcp", {}).get("args", [])
+        for arg in [*app.get("mcp", {}).get("args", []), app.get("mcp", {}).get("url")]
     }
     refs.discard("")
     return refs

@@ -234,7 +234,7 @@ class TestAddServer:
         assert data["ok"] is True
         assert data["name"] == "github"
         assert data["config"]["command"] == new_server["command"]
-        assert data["config"]["env"]["GITHUB_TOKEN"] == "test"
+        assert data["config"]["env"]["GITHUB_TOKEN"] == "••••••••"
 
     @pytest.mark.asyncio
     async def test_add_server_duplicate_returns_409(self, client):
@@ -256,13 +256,13 @@ class TestAddServer:
         """Test adding server with non-stdio type returns 400."""
         invalid = {
             "name": "test",
-            "type": "http",  # Only stdio supported
+            "type": "unknown",
             "command": "test",
         }
 
         response = await client.post("/mcp/servers", json=invalid)
         assert response.status_code == 400
-        assert "'stdio' type" in response.json()["detail"]
+        assert "Unsupported MCP server type" in response.json()["detail"]
 
 
 class TestRemoveServer:

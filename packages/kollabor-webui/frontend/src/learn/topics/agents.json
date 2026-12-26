@@ -49,6 +49,46 @@
       "note": "The agent’s role sets its instructions; its Hub identity is the name used to address it. Agents created from the Web UI keep their conversation through Web UI or engine restarts. Use Delete in the Web UI or send /quit to the agent to stop it."
     },
     {
+      "id": "connect-mcp-server",
+      "label": "Connect an MCP server",
+      "summary": "Add a local tool server or a remote HTTP server, then connect it to an agent.",
+      "entry": {
+        "prerequisite": "On the computer running Kollab, obtain the server URL or local command from its provider.",
+        "ui": ["Settings", "MCP"]
+      },
+      "steps": [
+        {
+          "action": "In Settings → MCP, choose Add Server. Enter a Server Name, select Remote HTTP or Local Process, and enter the Server URL or Server Command. Choose Save Server."
+        },
+        {
+          "action": "Open the agent's settings → MCP Servers and choose Connect for the server.",
+          "expect": "The server shows Connected and the number of available tools when the connection succeeds."
+        },
+        {
+          "action": "If sign-in is requested, open the sign-in page on the computer running Kollab and review the requested access."
+        },
+        {
+          "action": "Use Disconnect to close the connection for this agent. Manage Servers returns to the saved server settings."
+        }
+      ],
+      "success": "The agent shows the server as connected and can request its available tools, subject to permissions.",
+      "recovery": [
+        {
+          "symptom": "The server does not connect",
+          "action": "Check the URL or command with the provider, confirm the server is enabled, and reconnect. If the saved URL is locked, unlock credential storage or re-enter it in Manage Servers."
+        },
+        {
+          "symptom": "Sign-in requires client metadata",
+          "action": "Ask the provider for a published client metadata URL and enter it under Advanced sign-in. This address is public, including any query string; do not put credentials in it."
+        },
+        {
+          "symptom": "The provider gave you a registered client",
+          "action": "On the computer running Kollab, save the server, then use Edit → Advanced sign-in → Set up client registration to enter its issuer, client ID and required secret. Public clients need no secret."
+        }
+      ],
+      "note": "Phone and other remote-device sign-in are still under development. Sign-in removal is not available yet, so servers with a saved or previously attempted sign-in cannot be deleted or have their URL or transport changed. Disconnecting does not revoke access at the provider. Saved sign-ins and URL query credentials need setup on each device."
+    },
+    {
       "id": "two-agent-room",
       "label": "Start a room",
       "summary": "Ask two agents the same question, then have each review the other’s answer.",

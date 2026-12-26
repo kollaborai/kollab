@@ -3,7 +3,7 @@
 import asyncio
 import json
 import os
-import shutil
+import secrets
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +14,40 @@ from kollabor_engine import daemon_pool, server
 from kollabor_engine.hub_bridge import HubBridge
 from kollabor_engine.routes import sessions as sessions_route
 from kollabor_engine.session import EngineSession
+
+
+def _connected_mcp_snapshot(name):
+    return SimpleNamespace(servers=[SimpleNamespace(name=name, connected=True)])
+
+
+class _OwnedAttachFixture:
+    """Adapt these fake states to the agent-owned attach contract."""
+
+    async def mcp_attach_capabilities(self):
+        return True
+
+    async def reserve_mcp_attach(self, names):
+        operation = secrets.token_hex(32)
+        self.__dict__.setdefault("_attach_records", {})[operation] = {"names": list(names)}
+        return operation
+
+    async def begin_reserved_mcp_attach(self, operation, names):
+        record = self._attach_records[operation]
+        assert record["names"] == names
+        record["snapshot"] = await self.capture_mcp_overrides(names)
+        return operation
+
+    async def attach_mcp_server(self, operation, name):
+        assert name in self._attach_records[operation]["names"]
+        result = await self.connect_mcp_server(name)
+        assert any(server.name == name and server.connected for server in result.servers)
+
+    async def finish_mcp_attach(self, operation):
+        self._attach_records[operation]["confirmed"] = True
+
+    async def rollback_mcp_attach(self, operation):
+        await self.restore_mcp_overrides(self._attach_records[operation]["snapshot"])
+        return {"conflicts": []}
 
 
 @pytest.fixture
@@ -103,7 +137,9 @@ async def test_an_adopted_agent_is_detached_and_never_signalled(monkeypatch):
     finally:
         listener.close()
         await listener.wait_closed()
-        shutil.rmtree(sock_dir, ignore_errors=True)
+        if Path(sock).exists():
+            Path(sock).unlink()
+        Path(sock_dir).rmdir()
 
     assert {"type": "detach"} in frames
     assert signals == []  # no SIGTERM, no SIGKILL: the agent is still its owner's
@@ -553,6 +589,24 @@ def test_mentiko_attach_resumes_live_daemon_without_second_system_prompt_root(
     async def fake_mcp_state_call(*_args):
         return None
 
+    async def fake_capture_mcp_overrides(names):
+        return {name: {"override": None, "connected": False} for name in names}
+
+    async def fake_attach_capabilities():
+        return True
+
+    async def fake_reserve(_names):
+        return "a" * 64
+
+    async def fake_begin(operation, _names):
+        return operation
+
+    async def fake_attach(_operation, name):
+        attached_mcp_servers.append(name)
+
+    async def fake_rollback(_operation):
+        return {"conflicts": []}
+
     async def fake_adopt(cls, found, **kwargs):
         adopted.append(found["session_id"])
         session = cls(
@@ -569,7 +623,16 @@ def test_mentiko_attach_resumes_live_daemon_without_second_system_prompt_root(
             state=SimpleNamespace(
                 test_mcp_server=fake_test_mcp_server,
                 disable_mcp_server=fake_mcp_state_call,
+                disconnect_mcp_server=fake_mcp_state_call,
+                capture_mcp_overrides=fake_capture_mcp_overrides,
+                restore_mcp_overrides=fake_mcp_state_call,
                 reload_mcp_servers=fake_mcp_state_call,
+                mcp_attach_capabilities=fake_attach_capabilities,
+                reserve_mcp_attach=fake_reserve,
+                begin_reserved_mcp_attach=fake_begin,
+                attach_mcp_server=fake_attach,
+                finish_mcp_attach=fake_mcp_state_call,
+                rollback_mcp_attach=fake_rollback,
             ),
         )
         return session
@@ -610,10 +673,10 @@ def test_mentiko_attach_resumes_live_daemon_without_second_system_prompt_root(
     assert attached_mcp_servers == ["mentiko", "marclone-memory"]
     assert registry[session_id].user_token == "test-session-token"
 
-    async def fail_mcp_servers(_session, _server_names=None):
+    async def fail_mcp_server(_operation, _name):
         raise RuntimeError("daemon temporarily unavailable")
 
-    monkeypatch.setattr(EngineSession, "_apply_mcp_servers", fail_mcp_servers)
+    registry[session_id].state.attach_mcp_server = fail_mcp_server
     failed_response = TestClient(server.create_app()).post(
         "/sessions",
         headers={"x-mentiko-session-token": "retry-session-token"},
@@ -643,6 +706,7 @@ def test_mentiko_attach_resumes_live_daemon_without_second_system_prompt_root(
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="This test uses a Unix socket")
 async def test_mentiko_attach_rolls_back_persisted_mcp_settings_and_preserves_history(
     monkeypatch, registry, tmp_path, caplog
 ):
@@ -652,7 +716,8 @@ async def test_mentiko_attach_rolls_back_persisted_mcp_settings_and_preserves_hi
     from kollabor.state import LocalStateService
     from kollabor.state.handlers import register_state_handlers
     from kollabor_agent import MCPManager
-    from kollabor_rpc import RpcServer
+    from kollabor_agent.mcp_integration import MCPIntegration
+    from kollabor_rpc import RpcCallerContext, RpcServer
 
     session_id = "mcp-attach"
     conversation_id = f"session_{session_id}"
@@ -701,23 +766,27 @@ async def test_mentiko_attach_rolls_back_persisted_mcp_settings_and_preserves_hi
         }
     )
 
-    class FailingMCPIntegration:
+    monkeypatch.setattr(MCPIntegration, "_load_mcp_config", lambda _self: None)
+    mcp_integration = MCPIntegration(workspace=tmp_path)
+    mcp_integration.mcp_servers = dict(mcp_manager.load_config()["servers"])
+    mcp_integration.configured_server = lambda name: mcp_manager.load_config()["servers"].get(name)
+    mcp_integration.reload_calls = 0
+
+    class Connection:
+        initialized = True
+
         def __init__(self):
-            self.reload_calls = 0
-            self.mcp_servers = {"already-enabled": {}, "retry-server": {}}
-            self.server_connections = {}
-            self.session_servers = {}
-            self.tool_registry = {}
+            from unittest.mock import AsyncMock
 
-        async def reload_mcp_servers(self):
-            self.reload_calls += 1
-            # Model reload tearing down active connections before discovery.
-            self.server_connections.clear()
-            if self.reload_calls <= 2:
-                raise RuntimeError(f"simulated MCP reload failure {self.reload_calls}")
-            return {"configured": 2, "discovered": 2, "reconnected": 0}
+            self.close = AsyncMock()
 
-    mcp_integration = FailingMCPIntegration()
+    async def connect_owned(name):
+        mcp_integration.reload_calls += 1
+        if mcp_integration.reload_calls == 1:
+            raise RuntimeError("simulated MCP connection failure")
+        mcp_integration.server_connections[name] = Connection()
+
+    mcp_integration._connect_mcp_server_without_reload = connect_owned
     conversation_history = [
         SimpleNamespace(
             role="user",
@@ -741,7 +810,7 @@ async def test_mentiko_attach_rolls_back_persisted_mcp_settings_and_preserves_hi
     # Keep MCPManager real but scope its persistent settings to this test.
     state_service._mcp_manager = lambda: mcp_manager
     rpc_server = RpcServer()
-    register_state_handlers(rpc_server, state_service)
+    register_state_handlers(rpc_server, state_service, daemon_image="fixture-image")
 
     socket_dir = tempfile.mkdtemp(prefix="kad-", dir="/tmp")
     socket_path = str(Path(socket_dir) / "daemon.sock")
@@ -750,12 +819,14 @@ async def test_mentiko_attach_rolls_back_persisted_mcp_settings_and_preserves_hi
     async def fake_daemon(reader, writer):
         try:
             attach_frames.append(json.loads(await reader.readline()))
-            writer.write(b'{"type":"attach_ack"}\n')
+            writer.write(b'{"type":"attach_ack","agent_id":"fixture-image"}\n')
             await writer.drain()
             while line := await reader.readline():
                 frame = json.loads(line)
                 if frame.get("action") == "rpc_request":
-                    reply = await rpc_server.handle_wire(frame)
+                    reply = await rpc_server.handle_wire(
+                        frame, caller_context=RpcCallerContext.from_unix_peer(os.getuid()),
+                    )
                     writer.write((json.dumps(reply, default=str) + "\n").encode())
                     await writer.drain()
         except (BrokenPipeError, ConnectionError):
@@ -808,20 +879,15 @@ async def test_mentiko_attach_rolls_back_persisted_mcp_settings_and_preserves_hi
                 failed = await client.post("/sessions", headers=headers, json=payload)
                 assert failed.status_code == 503, failed.text
                 assert "retry the attach" in failed.json()["detail"]
-                assert "rollback was incomplete" in failed.json()["detail"]
+                assert "rollback was incomplete" not in failed.json()["detail"]
 
-                # The persisted snapshot restores both values, not just wrapper
-                # metadata, even though the rollback reload also failed.
+                # Global settings and history remain intact after rollback.
                 assert mcp_manager.get_server_status(
                     "already-enabled", mcp_integration
                 )["enabled"] is True
                 assert mcp_manager.get_server_status(
                     "retry-server", mcp_integration
                 )["enabled"] is False
-                assert any(
-                    "failed to reload MCP servers after rollback" in record.getMessage()
-                    for record in caplog.records
-                )
 
                 failed_history = await history(client)
                 assert [entry["content"] for entry in failed_history] == [
@@ -850,9 +916,12 @@ async def test_mentiko_attach_rolls_back_persisted_mcp_settings_and_preserves_hi
         session = registry.get(session_id)
         if session is not None:
             await session.shutdown(stop_daemon=False)
+        await mcp_integration.shutdown()
         listener.close()
         await listener.wait_closed()
-        shutil.rmtree(socket_dir, ignore_errors=True)
+        if Path(socket_path).exists():
+            Path(socket_path).unlink()
+        Path(socket_dir).rmdir()
 
 
 @pytest.mark.asyncio
@@ -860,7 +929,7 @@ async def test_concurrent_attaches_serialize_mcp_snapshot_and_rollback(monkeypat
     """A later failed attach must not undo the first attach's successful MCP."""
     import httpx
 
-    class GatedMCPState:
+    class GatedMCPState(_OwnedAttachFixture):
         def __init__(self):
             self.enabled = {"server-a": False, "server-b": False}
             self.reload_calls = 0
@@ -879,16 +948,34 @@ async def test_concurrent_attaches_serialize_mcp_snapshot_and_rollback(monkeypat
                 await self.release_server_b_snapshot.wait()
             return status
 
+        async def capture_mcp_overrides(self, names):
+            return {
+                name: {
+                    "override": self.enabled[name],
+                    "connected": getattr(self, "connected", {}).get(name, False),
+                }
+                for name in names
+            }
+
+        async def restore_mcp_overrides(self, overrides):
+            self.enabled.update({name: value["override"] for name, value in overrides.items()})
+            if hasattr(self, "connected"):
+                self.connected.update({name: value["connected"] for name, value in overrides.items()})
+
         async def enable_mcp_server(self, name, *, persist=True):
             self.enabled[name] = True
 
         async def disable_mcp_server(self, name):
             self.enabled[name] = False
 
-        async def reload_mcp_servers(self):
+        disconnect_mcp_server = disable_mcp_server
+
+        async def connect_mcp_server(self, name):
+            self.enabled[name] = True
             self.reload_calls += 1
             if self.reload_calls == 2:
-                raise RuntimeError("second attach reload failed")
+                raise RuntimeError("second attach connection failed")
+            return _connected_mcp_snapshot(name)
 
     state = GatedMCPState()
     session = EngineSession(
@@ -950,7 +1037,7 @@ async def test_concurrent_attaches_serialize_mcp_snapshot_and_rollback(monkeypat
     assert second_response.status_code == 503, second_response.text
     assert state.enabled == {"server-a": True, "server-b": False}
     assert session.mcp_server_names == ["server-a"]
-    assert state.reload_calls == 3  # first apply, failed apply, rollback reload
+    assert state.reload_calls == 2  # first connection and failed second connection
 
 
 @pytest.mark.asyncio
@@ -958,7 +1045,7 @@ async def test_cancelled_mcp_attach_finishes_rollback_before_retry(monkeypatch, 
     """Cancellation after enable restores both persisted and wrapper state."""
     import httpx
 
-    class BlockingMCPState:
+    class BlockingMCPState(_OwnedAttachFixture):
         def __init__(self):
             self.enabled = {"server-a": False}
             self.reload_calls = 0
@@ -970,6 +1057,22 @@ async def test_cancelled_mcp_attach_finishes_rollback_before_retry(monkeypatch, 
         async def test_mcp_server(self, name):
             return {"found": True, "enabled": self.enabled[name]}
 
+        async def capture_mcp_overrides(self, names):
+            return {
+                name: {
+                    "override": self.enabled[name],
+                    "connected": getattr(self, "connected", {}).get(name, False),
+                }
+                for name in names
+            }
+
+        async def restore_mcp_overrides(self, overrides):
+            self.rollback_started.set()
+            await self.release_rollback.wait()
+            self.enabled.update({name: value["override"] for name, value in overrides.items()})
+            if hasattr(self, "connected"):
+                self.connected.update({name: value["connected"] for name, value in overrides.items()})
+
         async def enable_mcp_server(self, name, *, persist=True):
             self.enabled[name] = True
 
@@ -978,11 +1081,15 @@ async def test_cancelled_mcp_attach_finishes_rollback_before_retry(monkeypatch, 
             await self.release_rollback.wait()
             self.enabled[name] = False
 
-        async def reload_mcp_servers(self):
+        disconnect_mcp_server = disable_mcp_server
+
+        async def connect_mcp_server(self, name):
+            self.enabled[name] = True
             self.reload_calls += 1
             if self.reload_calls == 1:
                 self.first_reload_started.set()
                 await self.release_first_reload.wait()
+            return _connected_mcp_snapshot(name)
 
     state = BlockingMCPState()
     session = EngineSession(
@@ -1026,13 +1133,13 @@ async def test_cancelled_mcp_attach_finishes_rollback_before_retry(monkeypatch, 
                     await asyncio.wait_for(request_task, timeout=2)
 
                 assert state.enabled["server-a"] is False
-                assert state.reload_calls == 2  # canceled apply + completed rollback
+                assert state.reload_calls == 1  # canceled connection; rollback did not reconnect
 
                 retried = await client.post("/sessions", headers=headers, json=payload)
                 assert retried.status_code == 200, retried.text
                 assert state.enabled["server-a"] is True
                 assert session.mcp_server_names == ["server-a"]
-                assert state.reload_calls == 3
+                assert state.reload_calls == 2
     finally:
         state.release_first_reload.set()
         state.release_rollback.set()
@@ -1048,7 +1155,7 @@ async def test_attach_does_not_reenable_disconnected_mcp_server(
 
     from kollabor.state.snapshots import McpServerInfo, McpSnapshot
 
-    class MCPState:
+    class MCPState(_OwnedAttachFixture):
         def __init__(self):
             self.enabled = {"server-a": True, "server-b": False}
             self.connected = {"server-a": True, "server-b": False}
@@ -1074,6 +1181,20 @@ async def test_attach_does_not_reenable_disconnected_mcp_server(
         async def test_mcp_server(self, name):
             return {"found": True, "enabled": self.enabled[name]}
 
+        async def capture_mcp_overrides(self, names):
+            return {
+                name: {
+                    "override": self.enabled[name],
+                    "connected": getattr(self, "connected", {}).get(name, False),
+                }
+                for name in names
+            }
+
+        async def restore_mcp_overrides(self, overrides):
+            self.enabled.update({name: value["override"] for name, value in overrides.items()})
+            if hasattr(self, "connected"):
+                self.connected.update({name: value["connected"] for name, value in overrides.items()})
+
         async def enable_mcp_server(self, name, *, persist=True):
             self.enabled[name] = True
 
@@ -1085,12 +1206,13 @@ async def test_attach_does_not_reenable_disconnected_mcp_server(
             self.enabled[name] = False
             self.connected[name] = False
 
-        async def reload_mcp_servers(self):
+        async def connect_mcp_server(self, name):
+            self.enabled[name] = True
             self.reload_calls += 1
             if fail_attach and self.reload_calls == 1:
-                raise RuntimeError("simulated attach reload failure")
-            self.connected = dict(self.enabled)
-            return {}
+                raise RuntimeError("simulated attach connection failure")
+            self.connected[name] = True
+            return _connected_mcp_snapshot(name)
 
     state = MCPState()
     session = EngineSession(
@@ -1143,7 +1265,7 @@ async def test_connect_waits_until_attach_rollback_finishes(
 
     from kollabor.state.snapshots import McpServerInfo, McpSnapshot
 
-    class GatedMCPState:
+    class GatedMCPState(_OwnedAttachFixture):
         def __init__(self):
             self.enabled = {"server-b": False}
             self.connected = {"server-b": False}
@@ -1170,6 +1292,20 @@ async def test_connect_waits_until_attach_rollback_finishes(
         async def test_mcp_server(self, name):
             return {"found": True, "enabled": self.enabled[name]}
 
+        async def capture_mcp_overrides(self, names):
+            return {
+                name: {
+                    "override": self.enabled[name],
+                    "connected": getattr(self, "connected", {}).get(name, False),
+                }
+                for name in names
+            }
+
+        async def restore_mcp_overrides(self, overrides):
+            self.enabled.update({name: value["override"] for name, value in overrides.items()})
+            if hasattr(self, "connected"):
+                self.connected.update({name: value["connected"] for name, value in overrides.items()})
+
         async def enable_mcp_server(self, name, *, persist=True):
             self.enabled[name] = True
 
@@ -1177,14 +1313,17 @@ async def test_connect_waits_until_attach_rollback_finishes(
             self.enabled[name] = False
             self.connected[name] = False
 
-        async def reload_mcp_servers(self):
+        disconnect_mcp_server = disable_mcp_server
+
+        async def connect_mcp_server(self, name):
+            self.enabled[name] = True
             self.reload_calls += 1
             if self.reload_calls == 1:
                 self.attach_reload_started.set()
                 await self.release_attach_reload.wait()
-                raise RuntimeError("simulated attach reload failure")
-            self.connected = dict(self.enabled)
-            return {}
+                raise RuntimeError("simulated attach connection failure")
+            self.connected[name] = True
+            return _connected_mcp_snapshot(name)
 
     state = GatedMCPState()
     session = EngineSession(
@@ -1249,4 +1388,38 @@ async def test_connect_waits_until_attach_rollback_finishes(
     assert state.enabled["server-b"] is True
     assert state.connected["server-b"] is True
     assert session.mcp_server_names == ["server-b"]
-    assert state.reload_calls == 3  # failed apply, rollback, then serialized connect
+    assert state.reload_calls == 2  # failed attach, then independent connect
+
+
+@pytest.mark.asyncio
+async def test_attach_rejects_an_old_daemon_before_changing_mcp(monkeypatch, tmp_path, registry):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    from kollabor_rpc.errors import RpcMethodNotFound
+
+    state = SimpleNamespace(
+        test_mcp_server=AsyncMock(return_value={"found": True, "enabled": False}),
+        capture_mcp_overrides=AsyncMock(side_effect=RpcMethodNotFound("state.capture_mcp_overrides")),
+        enable_mcp_server=AsyncMock(),
+        reload_mcp_servers=AsyncMock(),
+    )
+    session = EngineSession(session_id="old-mcp-daemon", profile=None, workspace=str(tmp_path), mcp_server_names=[])
+    session.daemon = SimpleNamespace(
+        state=state, identity="old", agent_name="default", pid=5155, alive=True, launcher=None
+    )
+    registry[session.session_id] = session
+    _mock_named_session(monkeypatch, session)
+    app = server.create_app()
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                "/sessions", headers={"x-mentiko-session-token": "test-session-token"},
+                json=_attach_payload(session.session_id, ["server"]),
+            )
+    assert response.status_code == 409
+    assert "Restart this agent" in response.json()["detail"]
+    assert session.mcp_server_names == []
+    state.enable_mcp_server.assert_not_awaited()
+    state.reload_mcp_servers.assert_not_awaited()

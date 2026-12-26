@@ -13,7 +13,7 @@ import logging
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from ..goal_image_scope import safe_goal_error_cause
-from ..message_content import redact_error_media, serialize_openai_chat_content
+from ..message_content import redact_error_media, serialize_openai_chat_content, tool_result_text
 from .base import LLMProvider
 from .errors import map_openai_error
 from .message_sanitizer import strip_local_message_metadata
@@ -312,8 +312,9 @@ class OpenAIProvider(LLMProvider):
         for message in prepared_messages:
             content = message.get("content")
             if isinstance(content, (str, list)):
-                message["content"] = serialize_openai_chat_content(
-                    content, self.resolve_media
+                message["content"] = (
+                    tool_result_text(content) if message.get("role") == "tool"
+                    else serialize_openai_chat_content(content, self.resolve_media)
                 )
 
         params: Dict[str, Any] = {

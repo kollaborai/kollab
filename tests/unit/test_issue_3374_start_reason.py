@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from kollabor_agent.mcp_integration import MCPIntegration, MCPRequestTimeoutError, MCPServerConnection
+from kollabor_agent.mcp_integration import MCPIntegration, MCPServerConnection
 from kollabor_events.models import EventType
 
 SECRET = "sk-only-for-the-server"
@@ -25,6 +25,7 @@ def _python(tmp_path, source: str) -> str:
 def start(tmp_path, monkeypatch):
     """Connect one server as the web UI does, and return the reason that comes back."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("KOLLAB_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.delenv("KOLLAB_NO_MCP", raising=False)
 
     async def run(command: str, settings: dict, workspace) -> str:
@@ -111,35 +112,39 @@ def test_a_server_that_stops_names_the_exit_code_and_no_output(start, tmp_path):
 def test_a_server_that_refuses_keeps_its_message_out(start, tmp_path):
     reason = start(_python(tmp_path, (
         "import json, os, sys\n"
-        "request = json.loads(sys.stdin.readline())\n"
-        "error = {'code': 1, 'message': 'bad token ' + os.environ['TOKEN']}\n"
-        "print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'error': error}), flush=True)\n"
+        "for line in sys.stdin:\n"
+        " request = json.loads(line)\n"
+        " if 'id' not in request: continue\n"
+        " error = {'code': -32601, 'message': 'Method not found'} if request['method'] == 'server/discover' "
+        "else {'code': 1, 'message': 'bad token ' + os.environ['TOKEN']}\n"
+        " print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'error': error}), flush=True)\n"
+        " if request['method'] == 'initialize': break\n"
         "sys.stdin.read()\n"
     )))
     assert reason == "It answered the start with an error."
 
 
-def test_a_silent_server_names_the_wait(start, tmp_path, monkeypatch):
-    async def no_answer(connection, request, timeout):
-        assert timeout == connection.startup_timeout
-        raise MCPRequestTimeoutError(request["method"])
+def test_a_silent_server_names_the_wait():
+    async def run():
+        connection = MCPServerConnection("memory", "unused", startup_timeout=0)
+        connection._ready = asyncio.get_running_loop().create_future()
+        assert not await connection.initialize()
+        return connection.start_error
 
-    monkeypatch.setattr(MCPServerConnection, "_send_request", no_answer)
-    reason = start(_python(tmp_path, "import sys\nsys.stdin.read()\n"))
-    assert reason == "It gave no answer when it started. Kollab waits up to 15 seconds."
+    assert asyncio.run(run()) == "It gave no answer when it started. Kollab waits up to 0 seconds."
 
 
 @pytest.mark.usefixtures("start")  # for its home folder
 def test_a_start_that_is_cancelled_says_so(tmp_path, monkeypatch):
     """Stop in the chat ends the start of the servers too: of the one that starts now, and of the next ones."""
-    integration, send = MCPIntegration(workspace=tmp_path), MCPServerConnection._send_request
+    integration = MCPIntegration(workspace=tmp_path)
     for name in ("memory", "notes"):
         command = _python(tmp_path, "import sys\nsys.stdin.read()\n")
         integration.session_servers[name] = {"type": "stdio", "command": command, "enabled": True}
 
-    async def stopped(connection, request, timeout):
+    async def stopped(connection):
         await integration.cancel_active_connections()
-        return await send(connection, request, timeout)
+        return False
 
     async def run() -> dict:
         try:
@@ -147,19 +152,23 @@ def test_a_start_that_is_cancelled_says_so(tmp_path, monkeypatch):
         finally:
             await integration.shutdown()
 
-    monkeypatch.setattr(MCPServerConnection, "_send_request", stopped)
+    monkeypatch.setattr(MCPServerConnection, "connect", stopped)
     assert asyncio.run(run()) == {"memory": "The start was cancelled.", "notes": "The start was cancelled."}
 
 
 @pytest.mark.parametrize(
     "settings",
     [
-        {"command": ""}, {"command": None}, {"type": "http"}, {"type": None},
+        {"command": ""}, {"command": None}, {"type": None},
         {"command": "''"}, {"command": "'' --stdio"}, {"command": "' '"}, {"command": "''", "args": ["--stdio"]},
     ],
 )
 def test_settings_without_a_program_to_start_say_so(start, settings):
     assert start("server", settings) == "Its settings do not name a program that Kollab can start."
+
+
+def test_http_settings_without_a_url_say_so(start):
+    assert start("server", {"type": "http"}) == "Its settings do not name a valid server URL."
 
 
 @pytest.mark.parametrize(
@@ -183,13 +192,21 @@ def test_a_program_whose_settings_cannot_be_used_is_not_started(start, tmp_path,
 
 def _lists(tmp_path, tools) -> str:
     """A server that starts as it should and then answers the question for its tools with this."""
+    result = tools.get("result")
+    valid = (isinstance(result, dict) and isinstance(result.get("tools"), list)) or (
+        isinstance(tools.get("error"), dict) and tools["error"].get("code") == -32601
+    )
     return _python(tmp_path, (
         "import json, sys\n"
-        f"answers = {{'initialize': {{'result': {{}}}}, 'tools/list': {tools!r}}}\n"
+        "initialize = {'protocolVersion': '2025-11-25', 'capabilities': {'tools': {}}, "
+        "'serverInfo': {'name': 'fixture', 'version': '1'}}\n"
+        f"answers = {{'server/discover': {{'error': {{'code': -32601, 'message': 'Method not found'}}}}, "
+        f"'initialize': {{'result': initialize}}, 'tools/list': {tools!r}}}\n"
         "for line in sys.stdin:\n"
         "    request = json.loads(line)\n"
         "    if 'id' in request:\n"
         "        print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], **answers[request['method']]}), flush=True)\n"
+        f"        if request['method'] == 'tools/list' and {not valid!r}: sys.exit(0)\n"
     ))
 
 
@@ -245,6 +262,7 @@ def test_a_server_counts_as_connected_only_when_it_listed_its_tools(tmp_path, an
 
 
 @pytest.mark.usefixtures("start")  # for its home folder
+@pytest.mark.skipif(os.name != "posix", reason="Uses ordinary POSIX process termination")
 @pytest.mark.parametrize("dies", ["memory", "notes"])
 def test_a_server_that_stops_right_after_its_start_says_so(tmp_path, dies):
     """`notes` is announced as connected: either it stops at that moment, or `memory` does, which started before it."""
@@ -258,8 +276,9 @@ def test_a_server_that_stops_right_after_its_start_says_so(tmp_path, dies):
         events.append((event, data.get("server_name")))
         if event is EventType.MCP_SERVER_CONNECTED and data["server_name"] == "notes":
             connection = integration.server_connections.get(dies) or next(iter(integration._active_connections))
-            connection.process.kill()
-            await connection._reader_task  # it sees the end of the output
+            connection.process.terminate()
+            await connection._transport.wait_output_closed()
+            await connection._task
 
     integration.event_bus = SimpleNamespace(emit_with_hooks=emit, get_service=lambda name: None, config={})
 

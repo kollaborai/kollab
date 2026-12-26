@@ -1067,7 +1067,7 @@ class PermissionManager:
             ).get("file_path", "")
         elif tool_type in ("mcp_tool", "mcp"):
             details["server_name"] = tool_data.get("server_name", "")
-            details["mcp_tool_name"] = tool_data.get("name", "")
+            details["mcp_tool_name"] = tool_data.get("mcp_tool_name") or tool_data.get("name", "")
 
         return details
 

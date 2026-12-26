@@ -51,6 +51,9 @@ def test_windows_connect_starts_a_cmd_launcher(shim):
         connection = MCPServerConnection("fake", "fakemcp hello")
         assert await connection.connect()
         assert connection.process is not None
-        return await connection.process.wait()
+        try:
+            return await asyncio.to_thread(connection.process.wait)
+        finally:
+            await connection.close()
 
     assert asyncio.run(start()) == 0

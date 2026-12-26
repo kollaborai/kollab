@@ -6577,7 +6577,9 @@ class HubPlugin(BasePlugin):
                     try:
                         from kollabor.state import register_state_handlers
 
-                        register_state_handlers(self._rpc_server, state_service)
+                        register_state_handlers(
+                            self._rpc_server, state_service, daemon_image=self._socket_server.agent_id
+                        )
                         logger.info(
                             "state rpc handlers registered from hub plugin path"
                         )

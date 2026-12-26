@@ -31,6 +31,7 @@ _RESOURCES = {
     "/plugins/{plugin_id}/settings": {"GET", "PUT"},
     "/plugins/{plugin_id}/enable": {"POST"},
     "/plugins/{plugin_id}/disable": {"POST"},
+    "/mcp/servers": {"GET"},
 }
 _PROFILE_PREFERENCES = {
     "name", "new_name", "provider", "model", "description", "temperature",
@@ -40,12 +41,12 @@ _PROFILE_PREFERENCES = {
 
 @lru_cache(maxsize=1)
 def _application() -> FastAPI:
-    from .routes import hub, loadouts, plugins, profiles, prompts
+    from .routes import hub, loadouts, mcp, plugins, profiles, prompts
 
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     app.state.plugin_events = plugins.PluginEventHub()
     app.state.plugin_dispatcher = plugins.PluginDispatcher(app.state.plugin_events, plugins.PluginTokenStore())
-    for router in (hub.router, loadouts.router, plugins.router, profiles.router, prompts.router):
+    for router in (hub.router, loadouts.router, mcp.router, plugins.router, profiles.router, prompts.router):
         app.router.routes.extend(route for route in router.routes if route.path in _RESOURCES)
     return app
 

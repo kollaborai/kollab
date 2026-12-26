@@ -14,7 +14,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-cor
 const here = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(here, "..");
 const outputDir = process.argv[2] ?? process.env.KOLLAB_BROWSER_ARTIFACT_DIR;
-const widths = [390, 820, 1280];
+const widths = [390, 820, 1440];
 const themes = ["dark", "light"];
 const browserErrors = [];
 const externalRequests = [];
@@ -38,6 +38,7 @@ try {
     args: process.platform === "linux" ? ["--no-sandbox"] : [],
   });
   const page = await browser.newPage({ viewport: { width: widths[0], height: 844 } });
+  await page.addInitScript(() => { window.open = () => null; });
   page.on("pageerror", (error) => browserErrors.push(error.message));
   page.on("console", (message) => {
     if (message.type() === "error") browserErrors.push(message.text());
@@ -76,7 +77,10 @@ try {
       await pane.getByText("Connected · 3 Tools", { exact: true }).waitFor({ state: "visible" });
       await pane.getByText("local-index", { exact: true }).waitFor({ state: "visible" });
       await pane.getByText("Not Connected", { exact: true }).waitFor({ state: "visible" });
-      assert.equal(await pane.getByRole("button").count(), 0, "MCP rows must remain read-only");
+      await pane.getByText("Kollab could not access local connection storage. Check permissions and try again.", { exact: true }).waitFor({ state: "visible" });
+      await pane.getByRole("button", { name: "Manage Servers" }).waitFor({ state: "visible" });
+      assert.equal(await pane.getByRole("button", { name: "Connect", exact: true }).count(), 1);
+      assert.equal(await pane.getByRole("button", { name: "Disconnect", exact: true }).count(), 1);
       const visibleText = await pane.innerText();
       assert.ok(!visibleText.includes("read_file"), "tool names must not appear in the MCP list");
       assert.ok(!visibleText.includes("fixture process details"), "server errors must not appear in the MCP list");
@@ -97,12 +101,55 @@ try {
           fullPage: true,
         });
       }
+      await pane.getByRole("button", { name: "Connect", exact: true }).click();
+      await pane.getByText("Waiting for sign-in to local-index.", { exact: true }).waitFor({ state: "visible" });
+      await pane.getByText("Requested access: read.", { exact: true }).waitFor({ state: "visible" });
+      assert.equal(await pane.getByText("Kollab could not access local connection storage. Check permissions and try again.", { exact: true }).count(), 0);
+      await page.waitForFunction(() => window.__remoteMcpPolls > 0);
+      if (outputDir) {
+        await page.screenshot({
+          path: path.join(path.resolve(outputDir), `agent-settings-mcp-remote-${theme}-${width}.png`),
+          animations: "disabled",
+          fullPage: true,
+        });
+      }
+      await pane.getByRole("button", { name: "Cancel", exact: true }).click();
+      await pane.getByText("Sign-in was cancelled.", { exact: true }).waitFor({ state: "visible" });
+      assert.equal(await page.evaluate(() => window.__remoteMcpCancels), 1);
+      await page.evaluate(() => { window.__callbackMismatch = true; });
+      await pane.getByRole("button", { name: "Connect", exact: true }).click();
+      await pane.getByText("The agent could not confirm its sign-in address. Restart the agent and try again.", { exact: true }).waitFor({ state: "visible" });
+      assert.equal(await pane.getByText("Kollab could not access local connection storage. Check permissions and try again.", { exact: true }).count(), 0);
+      const dimensions = await page.evaluate(() => ({ page: document.documentElement.scrollWidth, viewport: innerWidth }));
+      assert.ok(dimensions.page <= dimensions.viewport + 1, `callback guidance overflows at ${theme} ${width}`);
+      if (outputDir) {
+        await page.screenshot({
+          path: path.join(path.resolve(outputDir), `agent-settings-mcp-callback-${theme}-${width}.png`),
+          animations: "disabled", fullPage: true,
+        });
+      }
+      await pane.getByRole("button", { name: "Disconnect", exact: true }).click();
+      await pane.getByText("Stop Failed", { exact: true }).waitFor({ state: "visible" });
+      await pane.getByText("The server did not stop. Retry disconnecting.", { exact: true }).waitFor({ state: "visible" });
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= width + 1);
+      if (outputDir) {
+        await page.screenshot({
+          path: path.join(path.resolve(outputDir), `agent-settings-mcp-stop-failed-${theme}-${width}.png`),
+          animations: "disabled", fullPage: true,
+        });
+      }
+      await pane.getByRole("button", { name: "Retry Disconnect", exact: true }).click();
+      await pane.getByText("Stop Failed", { exact: true }).waitFor({ state: "hidden" });
     }
   }
 
   assert.deepEqual(browserErrors, [], browserErrors.join(" | "));
   assert.deepEqual(externalRequests, [], "browser attempted an external request");
-  console.log("Agent Settings MCP Servers browser proof passed for dark and light themes at 390, 820, and 1280px.");
+  console.log("Agent Settings MCP Servers browser proof passed for dark and light themes at 390, 820, and 1440px.");
 } finally {
   await browser?.close();
   await vite.close();

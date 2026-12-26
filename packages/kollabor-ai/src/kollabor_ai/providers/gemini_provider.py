@@ -17,7 +17,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 import httpx
 
 from ..goal_image_scope import safe_goal_error_cause
-from ..message_content import content_to_text, redact_error_media, serialize_gemini_parts
+from ..message_content import redact_error_media, serialize_gemini_parts, tool_result_text
 from .base import LLMProvider
 from .errors import map_httpx_error
 from .gemini_transformer import (
@@ -486,7 +486,7 @@ class GeminiProvider(LLMProvider):
         a functionResponse with no matching functionCall is a 400.
         """
         call_id = msg.get("tool_call_id") or ""
-        text = content_to_text(msg.get("content") or "")
+        text = tool_result_text(msg.get("content") or "")
         if call_id not in calls:
             return {"text": f"[tool result {call_id}] {text}"}
         name, echo_id = calls[call_id]

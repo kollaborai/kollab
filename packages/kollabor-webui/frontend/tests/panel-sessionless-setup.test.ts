@@ -52,9 +52,9 @@ test("sessionless panel name: halted folder keeps connect-halt and Providers is 
   assert.equal(PANEL_NAME.network, "connect");
 });
 
-test("sessionless Settings opens Providers first, alongside Sidebar Settings, Network and Plugins", () => {
-  assert.deepEqual(sessionlessTabs(true), ["providers", "agent-types", "sidebar", "network", "plugins"]);
-  assert.deepEqual(sessionlessTabs(false), ["providers", "agent-types", "sidebar", "network", "plugins"]);
+test("sessionless Settings includes MCP alongside the existing areas", () => {
+  assert.deepEqual(sessionlessTabs(true), ["providers", "agent-types", "sidebar", "network", "mcp", "plugins"]);
+  assert.deepEqual(sessionlessTabs(false), ["providers", "agent-types", "sidebar", "network", "mcp", "plugins"]);
 });
 
 test("panelHostMount: sessioned, halt waiter, sessionless setup, and closed", () => {

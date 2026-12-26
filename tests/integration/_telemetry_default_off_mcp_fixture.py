@@ -38,5 +38,12 @@ for line in sys.stdin:
     request = json.loads(line)
     if "id" not in request:
         continue
+    if request.get("method") == "server/discover":
+        response = {
+            "jsonrpc": "2.0", "id": request["id"],
+            "error": {"code": -32601, "message": "Method not found"},
+        }
+        print(json.dumps(response), flush=True)
+        continue
     response = {"jsonrpc": "2.0", "id": request["id"], "result": handle(request)}
     print(json.dumps(response), flush=True)

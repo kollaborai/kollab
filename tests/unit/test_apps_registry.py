@@ -234,11 +234,11 @@ def test_address_variables_are_filled_in_and_a_secret_or_undeclared_one_refuses(
         return _server("com.acme/tenant", remotes=[{"type": "streamable-http", "url": url, "variables": variables}])
 
     app = registry.to_app(hosted("https://{tenant}.acme.com/mcp", {"tenant": {"isRequired": True}}), lambda e: True)
-    assert app["mcp"]["args"][2] == "https://{TENANT}.acme.com/mcp"
+    assert app["mcp"]["url"] == "https://{TENANT}.acme.com/mcp"
     assert app["mcp"]["inputs"][0]["to"] == "arg"
 
     secret = registry.to_app(hosted("https://{key}.acme.com/mcp", {"key": {"isSecret": True}}), lambda e: True)
-    assert secret["unsupported"] == "Apps can't put a secret on a command line"
+    assert secret["unsupported"] == "Apps can't put a secret in a server address"
     undeclared = registry.to_app(hosted("https://{env}.acme.com/mcp", {}), lambda e: True)
     assert undeclared["unsupported"] == "Apps can't fill in part of this server's address"
     plain_http = registry.to_app(hosted("http://acme.com/mcp", {}), lambda e: True)

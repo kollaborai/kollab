@@ -120,8 +120,6 @@ def _install_form(service: AppsService, row: dict[str, Any], app: dict[str, Any]
     if _from_registry(row):
         if app is None:
             raise PanelError(f"{row['label']} is already {row['state']}", status=404)
-        # Kollab has not reviewed it: the command shows before Add saves and starts it, and Add
-        # saves only that command (the fingerprint).
         help_text = f"{help_text or NOT_REVIEWED} Add saves it and starts it in this session."
         context["fingerprint"] = fingerprint(app)
     fields = [
@@ -136,7 +134,10 @@ def _install_form(service: AppsService, row: dict[str, Any], app: dict[str, Any]
         for inp in inputs
     ]
     if help_text:
-        fields.insert(0, make_field("_runs", "label", "Runs", help=help_text, value=row["preview"]))
+        remote = app is not None and app["mcp"].get("type") == "http"
+        fields.insert(
+            0, make_field("_runs", "label", "Connects to" if remote else "Runs", help=help_text, value=row["preview"])
+        )
     return {
         "panel": "apps-install",
         "kind": "form",

@@ -168,7 +168,8 @@ async def test_list_mcp_servers_does_not_block_event_loop(monkeypatch):
     monkeypatch.setattr(mcp, "_load_mcp_config", slow_load_config)
 
     result = await _assert_canary_runs_during(mcp.list_servers())
-    assert result["servers"] == {"local": {"enabled": True}}
+    assert set(result["servers"]) == {"local"}
+    assert result["servers"]["local"]["enabled"] is True
 
 
 @pytest.mark.asyncio

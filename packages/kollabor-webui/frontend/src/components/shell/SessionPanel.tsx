@@ -38,6 +38,8 @@ import type {
   SessionMcp,
 } from "@/api";
 import { errorText } from "@/api";
+import { useMcpAuthorization } from "@/components/panels/useMcpAuthorization";
+import { mcpSettingsError } from "@/components/panels/mcpSettingsErrors";
 import { applyModelChoice, PickError } from "@/components/shell/model-choice";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { MENU_CARDS, MENU_COLORS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
@@ -335,6 +337,7 @@ export function SessionPanel({
   const [mcpDraft, setMcpDraft] = useState<{
     original: string | null;
     name: string;
+    type: "stdio" | "http";
     command: string;
     description: string;
     enabled: boolean;
@@ -396,6 +399,11 @@ export function SessionPanel({
     void loadMcp(session.session_id);
   }, [loadMcp, session.session_id]);
 
+  const mcpAuthorization = useMcpAuthorization(api, session.session_id, async (id) => {
+    await loadMcp(id);
+    onStatus("MCP server connected");
+  }, onStatus, mcpOpen);
+
 
   const changeMode = async (next: string) => {
     // Optimistic so the Select reflects the click immediately; reconciled with
@@ -420,15 +428,19 @@ export function SessionPanel({
       let reason = "";
       if (connected) await api.disconnectMcp(session.session_id, serverName);
       else {
-        const answer = await api.connectMcp(session.session_id, serverName);
-        // The engine answers without an error, too, when the server did not start.
-        if (answer.status !== "connected") reason = `Did not start. ${answer.error ?? ""}`.trim();
+        const result = await api.connectMcp(session.session_id, serverName);
+        if (result.status === "auth_required") {
+          await mcpAuthorization.begin(serverName, session.session_id);
+          return;
+        }
+        if (result.status !== "connected") reason = `Did not start. ${result.error ?? ""}`.trim();
       }
       failed(reason);
       await loadMcp();
       if (!reason) onStatus(`${serverName}: ${connected ? "disconnected" : "connected"}`);
     } catch (error) {
-      failed(errorText(error));
+      failed(mcpAuthorization.errorMessage(error, errorText(error)));
+      if (connected) await loadMcp(session.session_id);
     } finally {
       busyWith(serverName, "");
     }
@@ -438,7 +450,8 @@ export function SessionPanel({
     setMcpDraft({
       original: name,
       name,
-      command: definition.command || "",
+      type: definition.type === "http" ? "http" : "stdio",
+      command: definition.type === "http" ? definition.url || "" : definition.command || "",
       description: definition.description || "",
       enabled: definition.enabled ?? true,
       env: definition.env
@@ -459,8 +472,8 @@ export function SessionPanel({
       if (eq > 0) env[trimmed.slice(0, eq)] = trimmed.slice(eq + 1);
     }
     const body = {
-      type: "stdio",
-      command: mcpDraft.command,
+      type: mcpDraft.type,
+      ...(mcpDraft.type === "http" ? { url: mcpDraft.command } : { command: mcpDraft.command }),
       description: mcpDraft.description,
       enabled: mcpDraft.enabled,
       env,
@@ -479,7 +492,7 @@ export function SessionPanel({
           : `${mcpDraft.name}: added`,
       );
     } catch (error) {
-      fail(error);
+      onStatus(mcpSettingsError(error, error instanceof Error ? error.message : String(error)));
     }
   };
 
@@ -814,6 +827,12 @@ export function SessionPanel({
               Tool access is scoped to this session.
             </DialogDescription>
           </DialogHeader>
+          {mcpAuthorization.authorization ? <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+            <span>Waiting for sign-in to {mcpAuthorization.authorization.server}.</span>
+            {mcpAuthorization.authorization.scopes.length ? <span className="break-all">Requested access: {mcpAuthorization.authorization.scopes.join(", ")}.</span> : <span>Review requested access on the sign-in page.</span>}
+            <a href={mcpAuthorization.authorization.url} target="_blank" rel="noreferrer" className="underline">Open Sign-In Page</a>
+            <Button type="button" size="sm" variant="outline" onClick={() => void mcpAuthorization.cancel()}>Cancel</Button>
+          </div> : null}
           <div className="flex flex-col gap-2" aria-live="polite">
             {visibleSessionMcpLoad === "loading" ? (
               <p className="text-muted-foreground text-sm">Loading session MCP status…</p>
@@ -849,9 +868,11 @@ export function SessionPanel({
                   const editable = configuredServerNames.includes(name);
                   const canEstablishOwnership = visibleDefinitionsLoad === "success";
                   const connected = visibleSessionMcpLoad === "success" && info?.status === "connected";
+                  const signingIn = mcpAuthorization.authorization?.server === name;
                   const tools = Array.isArray(info?.tools) ? info.tools : [];
                   const toolCount = info?.tool_count || tools.length || 0;
-                  const toolNames = tools.map((tool) =>
+                  const labels = Array.isArray(info?.tool_details) ? info.tool_details.filter((tool) => tool && typeof tool.display_name === "string") : [];
+                  const toolNames = labels.length ? labels.map((tool) => tool.display_name) : tools.map((tool) =>
                     typeof tool === "string"
                       ? tool
                       : String((tool as Record<string, unknown>).name || "tool"),
@@ -864,10 +885,11 @@ export function SessionPanel({
                     .join(", ");
                   const failure = mcpFailures[mcpKey(name)];
                   const busy = mcpBusy[mcpKey(name)];
+                  const stopFailed = info?.error_code === "server_stop_failed";
                   const toolSummary = [
                     `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`,
                     toolNameList,
-                    failure ? "" : info?.error,
+                    failure || signingIn ? "" : info?.error,
                   ]
                     .filter(Boolean)
                     .join(" · ");
@@ -897,10 +919,10 @@ export function SessionPanel({
                           </span>
                           {/* A long command path must wrap anywhere, or its
                               width pushes the dialog past a phone screen. */}
-                          {definition.command ? (
+                          {definition.command || definition.url ? (
                             <span className="text-muted-foreground flex items-start gap-1 text-[0.6875rem] break-all">
                               <Code1Filled className="mt-0.5 size-3 shrink-0" />
-                              {definition.command}
+                              {definition.command || definition.url?.split("?")[0]}
                             </span>
                           ) : null}
                         </div>
@@ -910,8 +932,12 @@ export function SessionPanel({
                             connected ? "text-foreground font-medium" : "text-muted-foreground",
                           )}
                         >
-                          {visibleSessionMcpLoad !== "success"
+                          {signingIn
+                            ? "Signing in…"
+                            : visibleSessionMcpLoad !== "success"
                             ? "Unknown"
+                            : stopFailed
+                              ? "Stop Failed"
                             : connected
                               ? "Connected"
                               : "Offline"}
@@ -931,7 +957,7 @@ export function SessionPanel({
                               size="sm"
                               variant="ghost"
                               aria-label={`Edit ${name}`}
-                              disabled={!canEstablishOwnership || !editable || !!busy}
+                              disabled={!canEstablishOwnership || !editable || !!busy || mcpAuthorization.authorization !== null}
                               onClick={() => startEditServer(name, definition)}
                             >
                               <Edit2Filled className="size-4" />
@@ -941,7 +967,7 @@ export function SessionPanel({
                               size="sm"
                               variant="ghost"
                               aria-label={`Delete ${name}`}
-                              disabled={!canEstablishOwnership || !editable || !!busy}
+                              disabled={!canEstablishOwnership || !editable || !!busy || mcpAuthorization.authorization !== null}
                               onClick={() => setPendingMcpDelete(name)}
                             >
                               <TrashFilled className="size-4" />
@@ -952,10 +978,10 @@ export function SessionPanel({
                           type="button"
                           size="sm"
                           variant={connected ? "outline" : "default"}
-                          disabled={!!busy || visibleSessionMcpLoad !== "success"}
-                          onClick={() => void toggleMcp(name, connected)}
+                          disabled={!!busy || mcpAuthorization.authorization !== null || visibleSessionMcpLoad !== "success"}
+                          onClick={() => void toggleMcp(name, connected || stopFailed)}
                         >
-                          {busy || (connected ? "Disconnect" : "Connect")}
+                          {busy || (stopFailed ? "Retry Disconnect" : connected ? "Disconnect" : "Connect")}
                         </Button>
                       </div>
                     </div>
@@ -994,14 +1020,22 @@ export function SessionPanel({
                   setMcpDraft({ ...mcpDraft, name: e.target.value })
                 }
               />
+              <label className="text-sm">Transport
+                <select aria-label="Transport" className="w-full rounded-md border bg-background p-2" value={mcpDraft.type} onChange={(e) => setMcpDraft({ ...mcpDraft, type: e.target.value as "stdio" | "http", command: "" })}>
+                  <option value="stdio">Local Process</option>
+                  <option value="http">Remote HTTP</option>
+                </select>
+              </label>
               <Input
-                aria-label="Server command"
-                placeholder="command (e.g. npx -y @modelcontextprotocol/server-github)"
+                aria-label={mcpDraft.type === "http" ? "Server URL" : "Server command"}
+                placeholder={mcpDraft.type === "http" ? "https://example.com/mcp" : "command (e.g. npx -y @modelcontextprotocol/server-github)"}
                 value={mcpDraft.command}
                 onChange={(e) =>
                   setMcpDraft({ ...mcpDraft, command: e.target.value })
                 }
               />
+              {mcpDraft.original && visibleMcpDefinitions[mcpDraft.original]?.url_requires_reentry ? <p className="text-destructive text-xs">Re-enter the full URL without embedded credentials before saving.</p> : null}
+              {mcpDraft.type === "http" ? <p className="text-muted-foreground text-xs">URL query parameters are hidden after saving and kept in this computer's credential storage. Use sign-in for credentials when available.</p> : null}
               <Input
                 aria-label="Server description"
                 placeholder="description"
@@ -1058,6 +1092,7 @@ export function SessionPanel({
                 setMcpDraft({
                   original: null,
                   name: "",
+                  type: "stdio",
                   command: "",
                   description: "",
                   enabled: true,

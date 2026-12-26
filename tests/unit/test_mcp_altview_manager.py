@@ -116,7 +116,7 @@ class _MemoryMcpManager:
         self.current_config = deepcopy(config)
         self.saved.append(deepcopy(config))
 
-    def enable_server(self, name):
+    def enable_server(self, name, *, expected=None):
         self.enabled.append(name)
         self.current_config["servers"][name]["enabled"] = True
         return {"success": True}
@@ -124,7 +124,15 @@ class _MemoryMcpManager:
     def upsert_server(self, name, entry, **_options):
         self.current_config.setdefault("servers", {})[name] = deepcopy(entry)
 
-    def disable_server(self, name):
+    def insert_server_if_absent(self, name, entry):
+        if name in self.current_config.setdefault("servers", {}):
+            raise ValueError("already configured")
+        self.current_config["servers"][name] = deepcopy(entry)
+
+    def remove_server(self, name, *, expected=None):
+        del self.current_config["servers"][name]
+
+    def disable_server(self, name, *, expected=None):
         self.disabled.append(name)
         self.current_config["servers"][name]["enabled"] = False
         return {"success": True}

@@ -6,7 +6,15 @@ status: active
 ---
 # MCP (Model Context Protocol)
 
-MCP enables Kollab to integrate with external tools and services through standardized JSON-RPC 2.0 over stdio. This allows the LLM to interact with filesystems, databases, APIs, and more.
+MCP enables Kollab to integrate with external tools and services through local
+stdio servers and remote Streamable HTTP servers. This allows the LLM to
+interact with filesystems, databases, APIs, and more.
+
+Remote HTTP supports anonymous servers and local-device OAuth sign-in. Remote
+and phone sign-in are still under development. The remaining protocol work is
+tracked in [the client specification](../specs/mcp-standard-client.md).
+If a remote tool call is interrupted, it may already have changed the server;
+check the server's state before retrying.
 
 ## Overview
 
@@ -72,6 +80,87 @@ enabled servers.
 Local overrides global for the same server name.
 
 ### Server Schema
+
+In App Settings, select **MCP** to manage servers. Agent Settings → **MCP
+Servers** shows and controls the selected agent's connections.
+
+To add a remote server, choose **Add Server**, select **Remote HTTP**, enter its
+name and server URL, and save it. In the agent's **MCP Servers** settings,
+choose **Connect**. If the server requires authorization, follow the sign-in
+prompt on the device running Kollab. Remote-device and phone sign-in are not
+yet generally available.
+
+Some authorization providers require a published OAuth client metadata
+document. If the provider supplies one for your client, open **Advanced
+sign-in** and enter its HTTPS address as **Client metadata URL**. This address
+is a public client identifier, including any query string: do not put secrets
+in it. Kollab uses the document when the provider advertises support and uses
+dynamic client registration when that is advertised instead. A private metadata
+host on a different origin from the MCP server is currently not supported.
+Changing the metadata URL selects a different client identity; a new sign-in may
+be required, and credentials belonging to the previous identity remain stored.
+
+If the provider has already registered a client for you, save the server first,
+then choose **Edit → Advanced sign-in → Set up client registration** on the
+computer running Kollab. Enter the
+authorization issuer, client ID, and the required client authentication method
+and secret. Public clients do not need a secret. For sign-in on this computer,
+the provider must allow `http://127.0.0.1/callback` with varying loopback ports.
+The secret is kept in this computer's credential storage and is not shown when
+you reopen settings. You can replace a saved registration, but sign-in removal
+is still under development. Until it is available, a server with a saved or
+previously attempted sign-in cannot be deleted or have its URL or transport
+changed. Disconnecting does not revoke access at the provider.
+
+Settings sync does not copy a server's saved sign-in or URL query credentials to
+another device. Set up those servers on each device; existing local definitions
+are kept when sync needs attention.
+
+For a connected server that advertises resources or prompts, expand
+**Browse server content** to list resources, templates, and prompts. Read a
+resource by selecting it or by entering a URI from a template; select a prompt,
+provide its arguments, and choose **Get Prompt**. Content is shown as text for
+you to inspect. **Add to Draft** appends it to the open chat for that agent and
+device; review the draft before sending. It is never sent automatically. Long lists
+show 200 entries at a time. Responses above the display limit are rejected.
+Tool, resource-list, and prompt-list changes refresh or mark the relevant
+view stale when the server supports notifications. Kollab also monitors each
+explicitly read resource when its server supports subscriptions. It monitors up
+to 64 resources per server connection and warns if monitoring is unavailable;
+disconnecting ends those subscriptions. Interactive server requests appear in
+the active chat. Automatic agent use of browsed content remains under development.
+
+For native tool calls, supported vision models on the Responses and Anthropic
+providers can receive PNG, JPEG, GIF, and WebP images returned by MCP tools.
+Images are held in bounded session memory and expire when that session ends.
+Native tool calls can also pass validated WAV audio to GPT-6.3 Astra through
+the Responses API. Other provider paths and XML tool calls receive a text notice
+for unsupported media. Other audio formats and binary results are not yet passed
+to models.
+
+An anonymous remote server can also be configured as:
+
+```json
+{
+  "servers": {
+    "remote-docs": {
+      "type": "http",
+      "url": "https://example.com/mcp",
+      "enabled": true
+    }
+  }
+}
+```
+
+The server name and endpoint contribute to remote tool identities. Changing
+either changes the tool identities presented to the permission system.
+When saved through Kollab, a URL's query is kept in the existing credential
+store and is masked in settings. If credential storage is locked, unlock it or
+re-enter the URL in Settings → MCP. A query typed directly into a configuration
+file remains in that file. Re-save a global server through Settings → MCP to
+move its query into protected storage; project-local files are not editable from
+that page. The credential store is local to the device and is not copied with
+the settings file.
 
 ```json
 {
@@ -225,7 +314,7 @@ directly for project-specific configuration, then run `/mcp reload`.
 ## Session-Requested Servers
 
 An engine session can request configured MCP servers for its daemon. Those
-servers are enabled in that daemon's memory and reloaded for the session;
+servers are enabled in that daemon's memory and connected individually;
 their saved `enabled` settings do not change. Use `/mcp enable` or the Settings
 panel to change a saved preference for later sessions.
 
@@ -252,6 +341,13 @@ MCP tools integrate with the permission system:
 approve? [o]nce/[s]ession/[p]roject/[d]eny
 ```
 
+Use `mcp:<server>:<tool>` to identify a tool in agent scopes or on-demand
+loading. Providers receive a safe wire name tied to the server and tool. A raw
+tool name is accepted only when it identifies one registered server; use the
+qualified name if multiple servers advertise the same tool.
+Reserved characters in either component are percent-encoded, for example
+`mcp:reports%3Aarchive:lookup%3Aid`.
+
 ## Multiple Instances
 
 Run multiple servers of the same type:
@@ -277,7 +373,9 @@ Run multiple servers of the same type:
 
 ## Protocol
 
-MCP uses JSON-RPC 2.0 over stdio:
+Local stdio connections currently use JSON-RPC 2.0 and the older initialize
+handshake shown below. Remote HTTP connections use the MCP SDK to negotiate
+the applicable protocol revision; current revisions do not use this handshake.
 
 ### Initialize
 
