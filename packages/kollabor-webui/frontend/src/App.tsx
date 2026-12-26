@@ -555,9 +555,8 @@ function RuntimeShell({
                 device={session.device ?? ""}
                 locked={locked}
 
-                harness={Boolean(session.harness)}
                 composerNotice={composerNotice}
-                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
+                queuePanel={<WebQueuePanelMount />}
               />
               </FileLinksContext.Provider>
             ) : null}

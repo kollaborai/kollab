@@ -86,8 +86,8 @@ Use only the shared `VoiceErrorCode` mapping:
 
 `cursor_expired` returns an SSE `voice.cursor_reset` snapshot, not a failed SSE
 response. Duplicate transcript turns are idempotent successful receipts.
-Command/confirmation outcomes are `voice.tool`/`voice.permission` events, not
-control-route HTTP errors.
+Command/confirmation outcomes are tool results the agent reads, not control-route
+HTTP errors.
 
 ## BUDGET REF
 

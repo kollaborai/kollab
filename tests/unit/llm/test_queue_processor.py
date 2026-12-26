@@ -253,7 +253,6 @@ class TestQueueProcessor(unittest.TestCase):
                 self.conversation_logger.log_assistant_message.assert_not_awaited()
 
     def test_a_stopped_voice_turn_keeps_its_text_under_its_voice_turn(self):
-        """The worker then cuts it to the part that was played, which may be none."""
         voice = make_voice_origin_context(turn_id="turn-9")
         # a talk-over revokes the grant before the cancel lands
         revoke_voice_admission_context(voice)
@@ -295,7 +294,7 @@ class TestQueueProcessor(unittest.TestCase):
         )
 
     def test_a_voice_reply_names_its_voice_turn(self):
-        """A talk-over after the reply finished cuts that reply to what was heard."""
+        """So that its lone period, which is never shown, is known again after a restart."""
         self.processor.active_origin_context = make_voice_origin_context(turn_id="turn-9")
         self._reply_with("The build is green.")
 
@@ -435,10 +434,7 @@ class TestQueueProcessor(unittest.TestCase):
         self.renderer.get_service = MagicMock(return_value=tap)
         self._reply_with("Sure.")
 
-        running = []  # which voice turn the daemon says runs (a talk-over cancels only it)
-
         async def call_llm(*_args, **_kwargs):
-            running.append(self.processor.open_voice_turn)
             publish_semantic(self.renderer, "token", text="Sure.")
             return "Sure."
 
@@ -453,7 +449,6 @@ class TestQueueProcessor(unittest.TestCase):
             return current_turn.get()
 
         after = self.loop.run_until_complete(turn())
-        self.assertEqual(running, ["turn-9"])
         ids = [
             (e["type"], e.get("request_id"))
             for e in tap.get_snapshot()
@@ -558,85 +553,6 @@ class TestQueueProcessor(unittest.TestCase):
         self.assertEqual(tokens, [None])  # the typed turn's token: not the old voice id
         self.assertNotIn("request_id", after)
 
-    def _talk_over_turns(self):
-        """A voice reply in history, the cut's service, and what each model call saw."""
-        from kollabor.state.local import LocalStateService
-
-        self._reply_with("Let me check.")
-        reply = ConversationMessage(
-            role="assistant", content="Let me check.", metadata={"voice_turn_id": "turn-9"}
-        )
-        self.conversation_history.append(reply)
-        llm = SimpleNamespace(
-            _queue_processor=self.processor, conversation_history=self.conversation_history,
-            conversation_logger=SimpleNamespace(), current_parent_uuid="parent",
-        )
-        seen = []
-
-        async def call_llm(*args, **kwargs):
-            seen.append(reply.content)
-            return "Let me check."
-
-        self.streaming_handler.call_llm = AsyncMock(side_effect=call_llm)
-        return reply, LocalStateService(llm, profile_manager=object(), event_bus=None), seen
-
-    def test_a_talk_over_cut_waits_for_the_voice_turns_last_round(self):
-        """The turn lock is free between a turn's rounds: a cut taken there would
-        land before the rest of the turn, which its one post per turn never cuts."""
-        from kollabor_agent.queue_processor import QueuedInput
-
-        reply, state, seen = self._talk_over_turns()
-        answers = []
-
-        async def batch(messages):
-            await self.processor.process_message_batch(messages, "parent")
-            self.processor.turn_completed = False  # its tools ran: one more round
-            # The talk-over, between the rounds: answered at once, holding nothing.
-            answers.append(await state.record_interrupted_voice_reply("turn-9", "Let me"))
-
-        async def scenario():
-            voice = QueuedInput("is it green", {}, origin_context=make_voice_origin_context("turn-9"))
-            await self.processor.enqueue(voice)
-            await self.processor.process_queue(
-                MagicMock(), batch, lambda: self.processor.continue_conversation("parent")
-            )
-            return reply.content
-
-        # then the cut landed, as the turn ended: before the drain returned
-        self.assertEqual(self.loop.run_until_complete(scenario()), "Let me")
-        self.assertEqual(answers, [{"recorded": False, "pending": True}])
-        self.assertEqual(seen, ["Let me check.", "Let me check."])  # its last round ran uncut
-        self.assertIsNone(self.processor._open_voice_turn)
-        self.assertEqual(self.processor._after_turn, [])
-
-    def test_a_talk_over_then_speaking_again_cuts_before_the_next_turns_first_round(self):
-        """Talk over and speak again at once: the new turn's model call sees the cut."""
-        from kollabor_agent.queue_processor import QueuedInput
-
-        reply, state, seen = self._talk_over_turns()
-        answers = []
-
-        async def batch(messages):
-            await self.processor.process_message_batch(messages, "parent")
-            if not answers:  # the reply is playing: the user talks over it, then speaks
-                answers.append(await state.record_interrupted_voice_reply("turn-9", "Let me"))
-                await self.processor.enqueue(QueuedInput(
-                    "and the blue one", {}, origin_context=make_voice_origin_context("turn-10")
-                ))
-                self.processor.turn_completed = False  # it still had a round to run
-
-        async def scenario():
-            voice = QueuedInput("is it green", {}, origin_context=make_voice_origin_context("turn-9"))
-            await self.processor.enqueue(voice)
-            await self.processor.process_queue(
-                MagicMock(), batch, lambda: self.processor.continue_conversation("parent")
-            )
-
-        self.loop.run_until_complete(scenario())
-        self.assertEqual(answers, [{"recorded": False, "pending": True}])
-        self.assertEqual(seen, ["Let me check.", "Let me"])  # turn-10's first round: cut
-        self.assertEqual(self.processor._after_turn, [])
-
     def test_a_stopped_voice_turn_leaves_the_next_turn_its_own_grant(self):
         """A Stop, a talk-over or an error while a voice turn's tool runs ends that
         turn. The next turn, spoken or typed, never runs on the ended turn's grant:
@@ -647,12 +563,13 @@ class TestQueueProcessor(unittest.TestCase):
 
         seen = []
         invalid = {"source": "livekit_voice", "voice_tool_policy": "invalid"}
-        # Input that cuts in while the turn still has a round to run fails closed.
+        # Typed input that cuts in while the turn still has a round to run fails closed.
+        # Words said in the same room carry on, on their own grant (#3506).
         cases = (
             ("stop", True, "own"),
             ("stop", False, None),
             ("error", True, "own"),
-            ("new input", True, {**invalid, "turn_id": "turn-2"}),
+            ("new input", True, "own"),
             ("new input", False, {**invalid, "turn_id": "turn-1"}),
         )
         for ended_by, said, expected in cases:
@@ -688,134 +605,6 @@ class TestQueueProcessor(unittest.TestCase):
                     self.loop.run_until_complete(drain())
                 self.assertEqual(seen[1], expected)
                 self.assertIsNone(self.processor.active_origin_context)
-
-    def test_a_cut_queued_during_another_round_lands_as_that_round_ends(self):
-        """A hub wake's round holds the lock when the talk-over comes: the cut
-        waits for it, then lands with no next turn needed."""
-        reply, state, seen = self._talk_over_turns()
-        answers = []
-        first_call = self.streaming_handler.call_llm.side_effect
-
-        async def call_llm(*args, **kwargs):
-            answers.append(await state.record_interrupted_voice_reply("turn-9", "Let me"))
-            return await first_call(*args, **kwargs)
-
-        self.streaming_handler.call_llm = AsyncMock(side_effect=call_llm)
-        self.loop.run_until_complete(self.processor.continue_conversation("parent"))
-        self.assertEqual(answers, [{"recorded": False, "pending": True}])
-        self.assertEqual(seen, ["Let me check."])  # never cut under the round
-        self.assertEqual(reply.content, "Let me")
-        self.assertEqual(self.processor._after_turn, [])
-
-    def test_a_cut_queued_behind_the_lock_lands_before_the_next_round(self):
-        reply, state, seen = self._talk_over_turns()
-
-        async def scenario():
-            await self.processor._turn_lock.acquire()  # something else is writing
-            answer = await state.record_interrupted_voice_reply("turn-9", "Let me")
-            self.processor._turn_lock.release()
-            await self.processor.continue_conversation("parent")
-            return answer
-
-        self.assertEqual(self.loop.run_until_complete(scenario()), {"recorded": False, "pending": True})
-        self.assertEqual(seen, ["Let me"])  # its model call saw the cut
-
-    def test_a_cut_never_waits_behind_a_round_about_to_take_the_lock(self):
-        """The lock is free but a woken round has it next: the cut still answers at
-        once, so nothing behind it on the connection waits out that round."""
-        reply, state, seen = self._talk_over_turns()
-
-        async def scenario():
-            await self.processor._turn_lock.acquire()
-            woken = asyncio.create_task(self.processor.continue_conversation("parent"))
-            await asyncio.sleep(0)  # it waits on the lock
-            self.processor._turn_lock.release()  # and takes it next
-            answer = await asyncio.wait_for(
-                state.record_interrupted_voice_reply("turn-9", "Let me"), 0.05
-            )
-            await woken
-            return answer
-
-        self.assertEqual(self.loop.run_until_complete(scenario()), {"recorded": False, "pending": True})
-        self.assertEqual(seen, ["Let me"])  # and it landed before that round's model call
-
-    def test_a_cut_queued_while_a_flush_runs_lands_in_that_flush(self):
-        """A flush holds the lock while it runs a cut, so one queued meanwhile starts
-        no flush of its own: the running flush takes it too, not the next round."""
-        ran, gate = [], asyncio.Event()
-
-        async def first():
-            await gate.wait()  # a big log being cut
-            ran.append("first")
-
-        async def second():
-            ran.append("second")
-
-        async def scenario():
-            self.processor.after_turn("turn-8", first)  # no round running: a flush starts
-            await asyncio.sleep(0)
-            self.assertTrue(self.processor._turn_lock.locked())  # and is cutting
-            self.processor.after_turn("turn-9", second)
-            gate.set()
-            await self.processor._after_turn_flush
-
-        self.loop.run_until_complete(scenario())
-        self.assertEqual(ran, ["first", "second"])
-        self.assertEqual(self.processor._after_turn, [])
-
-    def test_a_round_that_raises_leaves_its_cut_to_a_task_once_the_lock_is_free(self):
-        """A round that raises skips its end-of-round flush (here a pre-request hook
-        cancels it): a cut queued during it lands from a task, not at the next round."""
-        reply, state, seen = self._talk_over_turns()
-
-        async def hooks(*args, **kwargs):
-            if not self.processor._after_turn:  # talked over while the round runs
-                await state.record_interrupted_voice_reply("turn-9", "Let me")
-            return {"cancelled": True}
-
-        self.event_bus.emit_with_hooks = AsyncMock(side_effect=hooks)
-
-        async def scenario():
-            with self.assertRaises(asyncio.CancelledError):
-                await self.processor._execute_llm_turn(True, "parent")
-            await asyncio.wait_for(self.processor._after_turn_flush, 1)
-
-        self.loop.run_until_complete(scenario())
-        self.assertEqual(reply.content, "Let me")
-        self.assertEqual(self.processor._after_turn, [])
-
-    def test_a_drain_that_dies_leaves_its_turns_cut_to_a_task(self):
-        """The cut waits for its voice turn to end; a drain cancelled before then
-        ends the turn in its finally, and a task lands the cut."""
-        from kollabor_agent.queue_processor import QueuedInput
-
-        reply, state, seen = self._talk_over_turns()
-        queued = asyncio.Event()
-
-        async def batch(messages):
-            await self.processor.process_message_batch(messages, "parent")
-            await state.record_interrupted_voice_reply("turn-9", "Let me")  # turn-9 is open
-            queued.set()
-            await asyncio.Event().wait()  # the drain dies here
-
-        async def scenario():
-            voice = QueuedInput("is it green", {}, origin_context=make_voice_origin_context("turn-9"))
-            await self.processor.enqueue(voice)
-            drain = asyncio.create_task(self.processor.process_queue(
-                MagicMock(), batch, lambda: self.processor.continue_conversation("parent")
-            ))
-            await queued.wait()
-            self.assertEqual(reply.content, "Let me check.")  # never cut under its turn
-            drain.cancel()
-            try:
-                await drain
-            except asyncio.CancelledError:
-                pass
-            await asyncio.wait_for(self.processor._after_turn_flush, 1)
-
-        self.loop.run_until_complete(scenario())
-        self.assertEqual(reply.content, "Let me")
-        self.assertEqual(self.processor._after_turn, [])
 
     def test_a_stop_while_tools_run_keeps_the_reply_shown_before_them(self):
         """The reply joins history after its tools; a Stop in between kept nothing."""

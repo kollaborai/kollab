@@ -3,7 +3,7 @@
 The server takes signaling and ICE over UDP on 127.0.0.1 on free ports, with a
 per-run key and secret that live only in this process and the server's
 environment. One worker process joins each room and calls back into the engine
-(/turns, /events); the engine never pushes to it. Stop is SIGTERM to the
+(/turns, /speech, /events); the engine never pushes to it. Stop is SIGTERM to the
 worker's process group; a worker that exits by itself ends its session
 (EngineRuntimeHost waits on wait_exited), and so does a room its user left
 (wait_abandoned asks the server who is in it).

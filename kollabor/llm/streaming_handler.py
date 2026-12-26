@@ -22,7 +22,7 @@ from kollabor_tui.status.core_widgets import get_token_io_state
 # Delegated thinking display formatting (kollabor_tui)
 from kollabor_tui.thinking_display import ThinkingDisplayFormatter
 
-from .voice_turn import voice_provider, voice_turn_settings, with_overlay
+from .voice_turn import voice_provider, voice_turn_settings
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +46,7 @@ class StreamingHandler:
         *,
         origin_context=None,
         profile_manager=None,
+        listening: Callable[[], bool] = lambda: False,
     ):
         """Initialize the streaming handler.
 
@@ -56,7 +57,9 @@ class StreamingHandler:
             origin_context: Callable returning the running turn's origin context;
                 a validated voice turn gets its voice settings for these calls only
             profile_manager: Callable returning the ProfileManager (voice profile lookup)
+            listening: Whether the user listens (voice mode): a lone period then says nothing
         """
+        self._listening = listening
         self._origin_context = origin_context
         self._profile_manager = profile_manager
         self.api_service = api_service
@@ -147,9 +150,6 @@ class StreamingHandler:
                     else None
                 )
                 if voice is not None:
-                    conversation_history = with_overlay(
-                        conversation_history, voice.get("voice_prompt_overlay")
-                    )
                     await stack.enter_async_context(
                         voice_provider(
                             self.api_service,
@@ -264,11 +264,12 @@ class StreamingHandler:
         from kollabor_ai.response_channels import display_stream_text
 
         visible = display_stream_text(self._streaming_buffer)
-        if visible.startswith(self._display_stream_buffer):
-            delta = visible[len(self._display_stream_buffer):]
-            if delta:
-                publish_semantic(self.renderer, "token", text=delta)
-        self._display_stream_buffer = visible
+        if visible.strip() not in {"", "."} or not self._listening():
+            if visible.startswith(self._display_stream_buffer):
+                delta = visible[len(self._display_stream_buffer):]
+                if delta:
+                    publish_semantic(self.renderer, "token", text=delta)
+            self._display_stream_buffer = visible
 
         # Count tokens as they stream in (real-time, not fake animation)
         token_io = get_token_io_state()

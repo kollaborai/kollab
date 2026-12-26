@@ -81,12 +81,9 @@ async def test_web_rpc_save_tui_read_and_fresh_chat(voice):
     panel = await remote.get_panel("voice")
     assert get_panel("voice").name == "voice"
     fields = {f["path"]: f for s in panel["sections"] for f in s["fields"]}
-    # Speech preferences plus the fields saved outside preferences.json: Quick
-    # Model (a loadout name in config) and the Voice Prompt rows (#295).
-    assert {p for p, f in fields.items() if f["editable"]} == set(speech_defaults()) | {
-        "quick_model",
-        *PROMPT_FIELDS,
-    }
+    # Speech preferences plus the Voice Prompt rows, saved outside preferences.json
+    # (#295). The model is picked in Providers -> Profiles, not here (#3506).
+    assert {p for p, f in fields.items() if f["editable"]} == {*speech_defaults(), *PROMPT_FIELDS}
     other = VoicePlugin(event_bus=state._event_bus)
     plugin._pending = [{"event_id": "keep"}]
     plugin._client = SimpleNamespace(call=AsyncMock())

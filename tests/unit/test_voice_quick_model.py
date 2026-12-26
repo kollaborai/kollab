@@ -1,4 +1,4 @@
-"""The voice quick model: a loadout name that may run on another provider."""
+"""The Voice job's Profile: a loadout name that may run on another provider."""
 
 import sys
 from pathlib import Path
@@ -8,8 +8,6 @@ import pytest
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "packages/kollabor-voice/src")
 )
-
-from kollabor_voice.responder import RESPONDER_KEY
 
 from kollabor.llm.voice_turn import voice_provider
 
@@ -104,8 +102,8 @@ def make_world(responder="", loadouts=None, extra=None):
 
 
 @pytest.mark.asyncio
-async def test_quick_model_runs_on_its_own_provider_and_model():
-    # Chat on anthropic; the quick model is an OpenRouter loadout.
+async def test_voice_model_runs_on_its_own_provider_and_model():
+    # Chat on anthropic; the voice model is an OpenRouter loadout.
     api, pm = make_world(
         responder="fast-or",
         loadouts={"fast-or": {"provider_profile": "orr", "model": "x-1b"}},
@@ -115,7 +113,7 @@ async def test_quick_model_runs_on_its_own_provider_and_model():
         seen["provider"] = api._provider.provider_name
         seen["model"] = api._provider.model
         seen["profile"] = api._profile.name
-        # The voice-origin profile id never overrides the quick model.
+        # The voice-origin profile id never overrides the voice model.
         seen["reinits"] = list(api.reinits)
     assert seen == {
         "provider": "openrouter",
@@ -131,7 +129,7 @@ async def test_quick_model_runs_on_its_own_provider_and_model():
 
 
 @pytest.mark.asyncio
-async def test_same_provider_quick_model_swaps_model_only():
+async def test_same_provider_voice_model_swaps_model_only():
     api, pm = make_world(
         responder="fast-or",
         loadouts={"fast-or": {"provider_profile": "main", "model": "mini-chat"}},
@@ -159,7 +157,7 @@ async def test_unset_keeps_today_behavior_and_voice_profile_flow():
 
 
 @pytest.mark.asyncio
-async def test_unknown_quick_model_falls_back_to_active_profile():
+async def test_unknown_voice_model_falls_back_to_active_profile():
     api, pm = make_world(responder="no-such-loadout")
     async with voice_provider(api, pm, {}):
         assert api._profile.name == "main"
@@ -172,7 +170,7 @@ def test_imports_without_event_loop():
     assert callable(voice_provider)
 
 
-# -- the Settings → Voice panel field and its save routing -------------------
+# -- the Settings → Voice panel ------------------------------------------------
 
 
 class FakeConfigService:
@@ -222,113 +220,17 @@ def make_panel_ctx(tmp_path, monkeypatch, responder="", loadouts=None, extra=Non
     return ctx, plugin, config_service
 
 
-@pytest.mark.asyncio
-async def test_panel_lists_quick_model_across_providers(tmp_path, monkeypatch):
-    from kollabor.panels.voice import VoicePanel
-
-    ctx, plugin, _ = make_panel_ctx(
-        tmp_path,
-        monkeypatch,
-        responder="fast-or",
-        loadouts={"fast-or": {"provider_profile": "orr", "model": "x-1b"}},
-    )
-    described = await VoicePanel().describe(ctx, {})
-    fields = {f["path"]: f for s in described["sections"] for f in s["fields"]}
-    quick = fields["quick_model"]
-    assert quick["type"] == "dropdown"
-    assert quick["value"] == "fast-or"
-    assert quick["options"][0] == ""
-    assert quick["option_labels"][""] == "Same as Chat"
-    assert "fast-or" in quick["options"]
-    assert "orr" in quick["option_labels"]["fast-or"]
-
-
-@pytest.mark.asyncio
-async def test_panel_save_routes_quick_model_to_config_not_preferences(
-    tmp_path, monkeypatch
-):
-    from kollabor_voice.speech_settings import (
-        load_speech_preferences as load_prefs,
-    )
-
-    from kollabor.panels.voice import VoicePanel
-
-    ctx, plugin, config_service = make_panel_ctx(
-        tmp_path,
-        monkeypatch,
-        loadouts={"fast-or": {"provider_profile": "orr", "model": "x-1b"}},
-    )
-    before = load_prefs()
-    result = await VoicePanel().act(
-        ctx, "save", {"changes": {"quick_model": "fast-or"}, "target": "device"}
-    )
-    assert result["ok"], result
-    assert config_service.saved == [(RESPONDER_KEY, "fast-or", "global")]
-    assert load_prefs() == before  # never a speech preference
-
-    back = await VoicePanel().act(
-        ctx, "save", {"changes": {"quick_model": ""}, "target": "device"}
-    )
-    assert back["ok"]
-    assert config_service.saved[-1] == (RESPONDER_KEY, "", "global")
-
-
-@pytest.mark.asyncio
-async def test_panel_rejects_unknown_quick_model_and_survives_missing_llm(
-    tmp_path, monkeypatch
-):
-    from types import SimpleNamespace
-
-    from kollabor.panels.voice import VoicePanel
-    from plugins.voice_plugin import VoicePlugin
-
-    ctx, plugin, _ = make_panel_ctx(tmp_path, monkeypatch)
-    bad = await VoicePanel().act(
-        ctx, "save", {"changes": {"quick_model": "nope"}, "target": "device"}
-    )
-    assert not bad["ok"] and "quick_model" in bad["errors"]
-
-    # A ctx whose bus cannot reach llm_service (terminal fallback): the field
-    # still renders, and saving it reports configuration being unavailable.
-    plugin2 = VoicePlugin(
-        event_bus=SimpleNamespace(get_service=lambda _: None), config={}
-    )
-    ctx2 = SimpleNamespace(
-        _event_bus=SimpleNamespace(get_service=lambda _: plugin2),
-    )
-    described = await VoicePanel().describe(ctx2, {})
-    fields = {f["path"]: f for s in described["sections"] for f in s["fields"]}
-    assert fields["quick_model"]["options"] == [""]  # Same as Chat only
-
-
 AGENT_CLI = {"agent": Profile("agent", "acp", "agent-cli")}
 AGENT_LOADOUT = {"agent-q": {"provider_profile": "agent", "model": "agent-cli"}}
 
 
 @pytest.mark.asyncio
-async def test_agent_cli_quick_model_keeps_the_chat_model():
+async def test_agent_cli_voice_model_keeps_the_chat_model():
     api, pm = make_world(responder="agent-q", loadouts=AGENT_LOADOUT, extra=AGENT_CLI)
     async with voice_provider(api, pm, {}):
         assert api._profile.name == "main"
         assert api._provider.model == "big-chat"
     assert api.reinits == []
-
-
-@pytest.mark.asyncio
-async def test_panel_never_offers_an_agent_cli_as_quick_model(tmp_path, monkeypatch):
-    from kollabor.panels.voice import VoicePanel
-
-    loadouts = {
-        **AGENT_LOADOUT,
-        "fast-or": {"provider_profile": "orr", "model": "x-1b"},
-    }
-    ctx, _, _ = make_panel_ctx(
-        tmp_path, monkeypatch, loadouts=loadouts, extra=AGENT_CLI
-    )
-    described = await VoicePanel().describe(ctx, {})
-    fields = {f["path"]: f for s in described["sections"] for f in s["fields"]}
-    assert "agent-q" not in fields["quick_model"]["options"]
-    assert "fast-or" in fields["quick_model"]["options"]
 
 
 @pytest.mark.asyncio
@@ -347,25 +249,6 @@ async def test_a_failing_model_swap_still_puts_the_chat_profile_back(monkeypatch
         async with voice_provider(api, pm, {}):
             pass
     assert api._profile.name == "main"
-
-
-@pytest.mark.asyncio
-async def test_a_saved_agent_cli_quick_model_shows_as_same_as_chat(
-    tmp_path, monkeypatch
-):
-    from kollabor.panels.voice import VoicePanel
-
-    ctx, _, _ = make_panel_ctx(
-        tmp_path,
-        monkeypatch,
-        responder="agent-q",
-        loadouts=AGENT_LOADOUT,
-        extra=AGENT_CLI,
-    )
-    described = await VoicePanel().describe(ctx, {})
-    fields = {f["path"]: f for s in described["sections"] for f in s["fields"]}
-    assert fields["quick_model"]["value"] == ""
-    assert "agent-q" not in fields["quick_model"]["options"]
 
 
 @pytest.mark.asyncio
@@ -479,16 +362,12 @@ async def test_a_failed_prompt_write_still_saves_reasoning_and_names_its_rows(
 
 
 @pytest.mark.asyncio
-async def test_a_refused_speech_save_saves_no_quick_model_or_prompt(
+async def test_a_refused_speech_save_saves_no_prompt(
     tmp_path, monkeypatch
 ):
     from kollabor.panels.voice import VoicePanel
 
-    ctx, plugin, config_service = make_panel_ctx(
-        tmp_path,
-        monkeypatch,
-        loadouts={"fast-or": {"provider_profile": "orr", "model": "x-1b"}},
-    )
+    ctx, plugin, config_service = make_panel_ctx(tmp_path, monkeypatch)
 
     async def refuse(_changes):
         raise OSError("disk is full")
@@ -498,7 +377,7 @@ async def test_a_refused_speech_save_saves_no_quick_model_or_prompt(
         ctx,
         "save",
         {
-            "changes": {"quick_model": "fast-or", "voice_reasoning": "low"},
+            "changes": {"context_lines": 9, "voice_reasoning": "low"},
             "target": "device",
         },
     )
@@ -515,7 +394,7 @@ async def test_rows_saved_outside_preferences_name_their_file(tmp_path, monkeypa
     ctx, _, _ = make_panel_ctx(tmp_path, monkeypatch)
     panel = await VoicePanel().describe(ctx, {})
     fields = {f["path"]: f for s in panel["sections"] for f in s["fields"]}
-    outside = ("quick_model", "voice_personality", "voice_reasoning")
+    outside = ("voice_personality", "voice_reasoning")
     for path in outside:
         assert fields[path]["save_path"] == display_path(get_global_config_path())
     assert fields["voice_prompt"]["save_path"].endswith("voice/default.md")
