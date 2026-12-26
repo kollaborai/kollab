@@ -22,11 +22,11 @@ import org.junit.runner.RunWith
 class NotesTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val manager get() = context.getSystemService(NotificationManager::class.java)
-    private fun seal(key: ByteArray, title: String): Map<String, String> {
+    private fun seal(key: ByteArray, title: String, approval: Boolean = false): Map<String, String> {
         val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
-        val json = """{"v":1,"title":"$title","body":"Finished","session":"chat-1","kind":"finished"}"""
+        val json = if (approval) """{"v":1,"title":"$title","body":"Approve?","session":"chat-1","kind":"approval","approval":"permission-1"}""" else """{"v":1,"title":"$title","body":"Finished","session":"chat-1","kind":"finished"}"""
         return mapOf("sealed" to Base64.encodeToString(nonce + cipher.doFinal(json.toByteArray()), Base64.NO_WRAP))
     }
     @Before fun setup() {
@@ -60,6 +60,21 @@ class NotesTest {
         assertNull(keys.peek())
         Notes.show(context, seal(key, "Forgotten"))
         assertEquals(0, manager.activeNotifications.size)
+    }
+    @Test fun approvalHasTwoActionsAndOrdinaryNotesHaveNone() {
+        val key = Keys(context).get()
+        Notes.show(context, seal(key, "Approval", true))
+        val actions = manager.activeNotifications.single().notification.actions
+        assertEquals(listOf("Allow once", "Deny"), actions.map { it.title.toString() })
+        manager.cancelAll()
+        Notes.show(context, seal(key, "Finished"))
+        assertTrue(manager.activeNotifications.single().notification.actions.isNullOrEmpty())
+        val tap = Intent().putExtra("kollab.session", "chat-1").putExtra("kollab.tap", UUID.randomUUID().toString())
+            .putExtra("kollab.approval", "permission-1").putExtra("kollab.answer", "deny")
+        val opened = Notes.tapped(context, tap)!!
+        assertEquals("permission-1", opened.approval)
+        assertEquals("deny", opened.answer)
+        assertNull(Notes.tapped(context, Intent(tap)))
     }
     @Test fun aTapCountsOnce() {
         // Android hands the same intent over again when it brings Kollab back from the recent apps.
