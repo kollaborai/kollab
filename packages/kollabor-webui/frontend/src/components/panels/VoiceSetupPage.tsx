@@ -78,7 +78,7 @@ function PickVoice({ picked, onPick, face }: { picked: string | null; onPick: (v
         })}
       </div>
       <div className="flex items-center gap-3">
-        {face ? cloneElement(face, { size: mobile ? 72 : 120, state: playing ? "speaking" : "idle" }) : null}
+        {face ? <span className="-ml-3 flex shrink-0 sm:-ml-5">{cloneElement(face, { size: mobile ? 96 : 184, state: playing ? "speaking" : "idle" })}</span> : null}
         <p role="status" className={cn("bg-card min-w-0 rounded-2xl px-4 py-3 text-[15px]", !playing && "text-muted-foreground")}>
           {failed ? "This sample cannot play here." : playing ? SAMPLE_LINE : "Press a name to hear it."}
         </p>
@@ -159,13 +159,17 @@ export default function VoiceSetupPage({ face, onClose }: { face?: VoiceFace; on
           <><TickCircleFilled className="text-highlight size-4.5" aria-hidden="true" /><span>Downloaded</span></>
         ) : stopped ? (
           <>
-            <span className="min-w-0 break-words"><b className="text-foreground font-medium">{stopped.title}.</b> {stopped.line}</span>
+            <span className="min-w-0 break-words">
+              {status.state === "paused" ? null : <><b className="text-foreground font-medium">{stopped.title}.</b>{" "}</>}
+              {stopped.line}
+            </span>
             <Button type="button" size="sm" variant="secondary" onClick={() => void setup.start()}>{stopped.button}</Button>
           </>
         ) : status.state === "needed" ? (
           <span>{roughly(status.total - status.downloaded)} download, one time</span>
         ) : (
           <>
+            {status.downloaded < status.total ? <span className="max-sm:hidden">Downloading</span> : null}
             <Bar share={shareOf(status)} className="max-w-33 min-w-10 flex-1" />
             <span>{amount(status)}</span>
             <span className="max-sm:hidden">{timeLeft(status)}</span>

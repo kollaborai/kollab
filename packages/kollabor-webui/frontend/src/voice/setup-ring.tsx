@@ -79,11 +79,11 @@ export function VoiceSetupRing({ className }: { className?: string }) {
       <PopoverContent
         align="end"
         sideOffset={8}
-        collisionPadding={12}
+        collisionPadding={24}
         aria-label="Voice Setup"
         onOpenAutoFocus={(event) => event.preventDefault()}
         onPointerEnter={() => setup.setCard(true)}
-        className="flex w-75 max-w-[calc(100vw-1.5rem)] flex-col gap-3.5 rounded-xl border-0 px-4 py-3.5 shadow-2xl"
+        className="flex w-[calc(100vw-3rem)] flex-col sm:w-75 gap-3.5 rounded-xl border-0 px-4 py-3.5 shadow-2xl"
       >
         {ready ? (
           <CardLine title="Voice Is Ready" line={canTalk ? undefined : "Open a chat and press its microphone."}>

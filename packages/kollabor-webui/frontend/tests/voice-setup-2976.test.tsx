@@ -311,7 +311,7 @@ describe("the setup page", () => {
     const app = await open(status(), <>{page()}<VoiceSetupRing /></>);
     const talk = vi.fn();
     app.setup.chat(talk);
-    expect(app.text()).toContain("2.2 of 5.0 GBAbout 4 min left");
+    expect(app.text()).toContain("Downloading2.2 of 5.0 GBAbout 4 min left");
     app.engine.now = status({ downloaded: 5 * GB, seconds_left: 0 });
     await after(POLL_MS);
     expect(app.text()).toContain("Everything is here. Kollab gets it ready now.");
@@ -322,6 +322,15 @@ describe("the setup page", () => {
     await press(app.button("Start Talking"));
     expect(talk).toHaveBeenCalledOnce();
     expect(app.setup.getView()).toMatchObject({ page: false, card: false, fresh: false });
+  });
+
+  it("says a pause once, and goes on", async () => {
+    const app = await open(status({ state: "paused" }), page());
+    expect(app.text()).toContain("Set Up VoiceThe download is paused.");
+    expect(app.text()).not.toContain("Setup Paused");
+    expect(app.text()).toContain("2.2 of 5.0 GB is kept");
+    await press(app.button("Resume"));
+    expect(app.engine.calls.at(-1)).toBe("POST /voice/setup/start");
   });
 
   it("closes, and helps when something stopped it", async () => {
