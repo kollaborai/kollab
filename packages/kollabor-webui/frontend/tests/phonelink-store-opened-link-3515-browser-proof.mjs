@@ -83,7 +83,7 @@ try {
       await route.continue();
     });
     await paired.goto(`http://127.0.0.1:${server.address().port}/index.html?demo=1`);
-    const dialog = paired.getByRole("dialog", { name: "This phone is already paired" });
+    const dialog = paired.getByRole("dialog", { name: "This Phone Is Already Paired" });
     await dialog.waitFor({ timeout: 60000 });
     assert.equal(await paired.evaluate(() => window.__KOLLAB_APP__.keptLink), false);
     await dialog.getByRole("button", { name: "Close" }).click();

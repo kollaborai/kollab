@@ -23,7 +23,7 @@ export function KeptLinkDialog({ onOpenComputers }: { onOpenComputers: () => voi
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="border-0" showCloseButton={false}>
         <DialogHeader>
-          <DialogTitle>This phone is already paired</DialogTitle>
+          <DialogTitle>This Phone Is Already Paired</DialogTitle>
           <DialogDescription>It stays paired with its computer. To pair it with another one, open Settings, then Computers, and choose Unpair This Phone.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
