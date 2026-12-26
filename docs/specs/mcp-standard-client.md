@@ -204,6 +204,24 @@ now take the same reload lock as snapshot and restore, preventing those writes
 from interleaving with an individual snapshot or restore. That lock does not
 cover the interval between them and does not solve the attach transaction race.
 
+The remaining transaction needs agent-owned, per-server mutation generations
+and a unique attach operation bound to the daemon image. Under the same lock,
+capture the original override and connection, and record which generation each
+attach-owned change creates. Every other path that changes the override or
+connection must advance the generation, including disconnect, reconnect, client
+configuration, reload, authorization and connection loss. Compare generations
+and connection identity, not just enabled values: disconnecting and reconnecting
+can return the setting to its earlier value while creating a new connection.
+Before each attach step and rollback, reject stale or unknown operations. A
+rollback may restore or close only state still owned by that operation; if a
+later action or replacement is observed, preserve it and report the incomplete
+rollback. Bind acknowledgements to the daemon image so a restarted agent cannot
+apply its predecessor's snapshot. Bound and retire operation records on success,
+failure, cancellation and abandoned clients; a timed-out or delayed request
+must not reconnect or alter a later session. Exercise concurrent attaches, a
+direct disconnect followed by reconnect, connection loss, cancellation,
+timeouts and daemon replacement before treating this transaction as complete.
+
 For a running scoped agent, an explicitly connected server follows the existing
 `plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,
 remain bounded by run and plugin limits, and still pass the normal permission
