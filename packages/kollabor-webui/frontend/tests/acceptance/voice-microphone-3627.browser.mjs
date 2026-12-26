@@ -157,9 +157,8 @@ try {
       still(await check("starting", ["Turn voice off", "Voice is starting"], "2-starting"), "starting");
       await say("downloading_models", { download: { model: "parakeet", bytes_done: 900e6, bytes_total: 2.5e9 } });
       await page.waitForFunction(() => !document.querySelector(".voice-ring[data-spins]"));
+      await page.getByText("Setting up voice: 900 MB of 2.5 GB.").waitFor();
       await check("setting up", ["Turn voice off", "Voice is starting"], "3-setting-up");
-      await page.getByText("Setting up voice: 900 MB of 2.5 GB.").waitFor(); // a long start says what it does
-      await shoot("4-setting-up-long");
 
       await say("ready");
       await button("Mute").waitFor();

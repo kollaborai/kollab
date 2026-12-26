@@ -43,8 +43,8 @@ When something goes wrong, one line above the message says so, with the button t
 fixes it: **Start Again** after voice stopped, **Use It Here** when another chat took
 voice (one chat at a time has it), **Allow Microphone** when the microphone is
 blocked. In Kollab.app that button opens the Mac's microphone settings. The line goes
-away when you start to type. A start that takes longer than four seconds shows a line
-too, with how much is downloaded.
+away when you start to type. While the first start installs and downloads, a line says so
+too.
 
 Brief event-stream interruptions reconnect automatically, and healthy voice
 events reset the retry delay. PhoneLink calls stay active while the phone bridge

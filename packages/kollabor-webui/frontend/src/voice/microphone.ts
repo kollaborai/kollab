@@ -90,9 +90,11 @@ export function voiceNotice(room: VoiceRoomState, phone = false): VoiceNotice | 
 
 const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
 
-/** What a start that takes long is doing. */
-export function setupLine({ download }: VoiceRoomState): string {
-  return download?.bytesTotal
-    ? `Setting up voice: ${size(download.bytesDone)} of ${size(download.bytesTotal)}.`
-    : "Setting up voice. The first time takes a few minutes.";
+/** The engine names its setup steps in words: "Installing voice support", "Downloading voice, 1.2 of 5.0 GB", "vibevoice / model.safetensors". */
+const SETS_UP = /^(Installing|Downloading) |^\S+ \/ /;
+
+/** What a first start is setting up. Null when everything is on the computer: the turning ring says enough. */
+export function setupLine({ download, detail }: VoiceRoomState): string | null {
+  if (download?.bytesTotal) return `Setting up voice: ${size(download.bytesDone)} of ${size(download.bytesTotal)}.`;
+  return SETS_UP.test(detail ?? "") ? "Setting up voice. The first time takes a few minutes." : null;
 }

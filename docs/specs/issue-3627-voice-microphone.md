@@ -50,7 +50,7 @@ Before: press the microphone, read a strip, look for the word that says Kollab l
 3. The agent's face thinks, then its mouth moves while you hear it. Talk over it and it stops.
 4. A press mutes, a press unmutes, the X ends the talk.
 
-- Loading: the ring spins, or fills with what is downloaded. After four seconds a line says what takes so long.
+- Loading: the ring spins, or fills with what is downloaded. While something is installed or downloaded, a line says so.
 - Empty: voice off is one white microphone.
 - Failure: one line and the one button that fixes it. The line goes when you type.
 - Remote budget over PhoneLink: no new requests and nothing that polls.
@@ -103,7 +103,7 @@ said where the words go: "Talk instead of typing. Your voice stays on this compu
 | Voice cannot run on this computer. | | |
 | This computer ran out of memory. | Start Again | Starts again |
 | Voice stopped. | Start Again | Starts again. The engine's own words show when the pointer rests on the line |
-| Setting up voice: 900 MB of 2.5 GB. | | A start that takes longer than four seconds |
+| Setting up voice: 900 MB of 2.5 GB. | | Only while something is installed or downloaded |
 
 The other cards of the second picture (the internet drops, the disk is full, pause) belong to #2976, and the last two
 rows (another computer) to #904.
@@ -131,7 +131,7 @@ All in `packages/kollabor-webui/frontend`:
 
 ## Configuration
 
-No settings. The four seconds before a start explains itself stay in code: it is a matter of design, not of taste.
+No settings.
 
 ## Packaging
 
@@ -173,7 +173,7 @@ microphone settings opens one fixed page, whatever else the link says.
 - Green instead of red while it listens, and a press mutes instead of ending the talk (product owner).
 - The microphone never moves (product owner). So the X opens beside it, and a new button never lands under the pointer.
 - Stop stands left of the X, and send never covers it (product owner).
-- The ring stays grey-green without numbers; numbers come after four seconds, because a warm start is over by then.
+- A start that only loads the models shows the turning ring and no line, also when it is slow: nothing is set up then.
 - The X also shows during the first setup, other than in the first picture, until the setup page of #2976 has its own
   way to stop.
 

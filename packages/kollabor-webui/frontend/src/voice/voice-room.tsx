@@ -117,27 +117,18 @@ async function allowMicrophone(controller: VoiceRoomController, again: () => Pro
   controller.denied();
 }
 
-const SLOW_START_MS = 4000;
-
-/** What went wrong, or what a long start is doing: one line above the message. Whoever types on is done with it. */
+/** What went wrong, or what a first start is setting up: one line above the message. Whoever types on is done with it. */
 export function VoiceNotice({ typed }: { typed: string }) {
   const { ctx, room } = useVoiceRoom();
   const controller = ctx?.controller;
-  const starting = !!room && microphoneLook(room) === "starting";
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    if (!starting) return;
-    const timer = setTimeout(() => setSlow(true), SLOW_START_MS);
-    return () => {
-      clearTimeout(timer);
-      setSlow(false);
-    };
-  }, [starting]);
   useEffect(() => {
     if (typed) controller?.forget();
   }, [typed, controller]);
   if (!ctx || !controller || !room || !REACHABLE) return null;
-  if (starting) return slow ? <VoiceNoticeLine line={setupLine(room)} /> : null;
+  if (microphoneLook(room) === "starting") {
+    const line = setupLine(room);
+    return line && <VoiceNoticeLine line={line} />;
+  }
   const notice = voiceNotice(room, inPhoneApp(window.location.pathname));
   if (!notice) return null;
   const start = () => controller.start(ctx.sessionId, null);
