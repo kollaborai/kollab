@@ -1549,7 +1549,6 @@
       "src/components/assistant-ui/thread.tsx:ReasoningRoot:1",
       "src/components/assistant-ui/thread.tsx:ReasoningText:1",
       "src/components/assistant-ui/thread.tsx:ReasoningTrigger:1",
-      "src/components/assistant-ui/thread.tsx:SendNowAllowedContext.Provider:1",
       "src/components/assistant-ui/thread.tsx:StopCircleFilled:1",
       "src/components/assistant-ui/thread.tsx:SystemMessageComponent:1",
       "src/components/assistant-ui/thread.tsx:TextMessagePartProvider:1",

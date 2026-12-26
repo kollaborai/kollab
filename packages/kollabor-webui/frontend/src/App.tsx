@@ -550,9 +550,8 @@ function RuntimeShell({
                 device={session.device ?? ""}
                 locked={locked}
 
-                harness={Boolean(session.harness)}
                 composerNotice={composerNotice}
-                queuePanel={<WebQueuePanelMount canSendNow={!Boolean(session.harness)} />}
+                queuePanel={<WebQueuePanelMount />}
               />
             ) : null}
             <SessionViews session={session} refreshSignal={refreshSignal} shown={shown} setView={setView}

@@ -844,7 +844,6 @@ class ACPOrchestrator:
             validate_batch = getattr(self._runner, "validate_queue_handoff_batch", None)
             if (
                 queue_handoff is None
-                or not getattr(queue_handoff, "force_send", False)
                 or not callable(validate_batch)
                 or validate_batch(queue_handoff_batch, request_id) is not True
             ):
@@ -1729,6 +1728,7 @@ class ACPOrchestrator:
         request_id: str | None = None,
         record_request_id: str | None = None,
         images: tuple[dict[str, str], ...] = (),
+        record: bool = True,
     ) -> dict[str, Any] | bool:
         runner = self._runner
         active = getattr(runner, "_active_context", None)
@@ -1761,27 +1761,28 @@ class ACPOrchestrator:
         # The row keeps the sender's id; the admission id names it when the
         # sender sent none. The steering- fallback is for callers with neither (#1371).
         return_joined = bool(request_id or record_request_id)
-        record_request_id = record_request_id or request_id or f"steering-{uuid.uuid4().hex}"
-        try:
-            self._record_user(
-                record_request_id,
-                text,
-                "steering",
-                thread_id,
-                hub_note=(origin or {}).get("hub_note"),
-                **(
-                    {
-                        "joined_request_id": active.request_id,
-                        "joined_turn_id": active.turn_id,
-                    }
-                    if owner_correlatable
-                    else {}
-                ),
-            )
-        except Exception as exc:
-            # Delivery already succeeded; reporting rejection would invite a duplicate.
-            logger.error("ACP steering history write failed (%s)", type(exc).__name__)
-        self._parents.pop(record_request_id, None)
+        if record:
+            record_request_id = record_request_id or request_id or f"steering-{uuid.uuid4().hex}"
+            try:
+                self._record_user(
+                    record_request_id,
+                    text,
+                    "steering",
+                    thread_id,
+                    hub_note=(origin or {}).get("hub_note"),
+                    **(
+                        {
+                            "joined_request_id": active.request_id,
+                            "joined_turn_id": active.turn_id,
+                        }
+                        if owner_correlatable
+                        else {}
+                    ),
+                )
+            except Exception as exc:
+                # Delivery already succeeded; reporting rejection would invite a duplicate.
+                logger.error("ACP steering history write failed (%s)", type(exc).__name__)
+            self._parents.pop(record_request_id, None)
         if owner_correlatable and return_joined:
             return {
                 "joined_request_id": active.request_id,
@@ -1789,6 +1790,41 @@ class ACPOrchestrator:
                 "joined_generation": generation,
             }
         return True
+
+    def record_queue_handoff_steering(
+        self,
+        request_id: str,
+        text: str,
+        source: str,
+        thread_id: str | None,
+        *,
+        queue_handoff: Any,
+        operator_inputs: tuple[dict[str, str], ...] = (),
+        joined_request_id: str | None = None,
+        joined_turn_id: int | None = None,
+    ) -> None:
+        """Mirror an already durable queue row after its steer was confirmed."""
+        self._record_user(
+            request_id,
+            text,
+            source,
+            thread_id,
+            operator_inputs=operator_inputs,
+            queue_handoff=queue_handoff,
+            durable_logged=True,
+        )
+        self._parents.pop(request_id, None)
+        if joined_request_id and joined_turn_id:
+            # The page shows the message as queued until it hears which turn it joined.
+            publish_semantic(
+                self.event_bus,
+                "hub_message",
+                message_id=request_id,
+                request_id=request_id,
+                input_source="steering",
+                joined_request_id=joined_request_id,
+                joined_turn_id=joined_turn_id,
+            )
 
     async def restore(self, conversation_id: str | None = None) -> None:
         profile = self._selected_profile
