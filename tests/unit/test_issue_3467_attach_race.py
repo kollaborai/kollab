@@ -13,7 +13,7 @@ class AttachRollbackRace(AssertionError):
     """A rollback changed state that a later agent action owns."""
 
 
-@pytest.mark.xfail(strict=True, raises=AttachRollbackRace, reason="Attach rollback loses a later disconnect")
+@pytest.mark.xfail(strict=True, raises=(AttributeError, AttachRollbackRace), reason="Owned attach is not implemented")
 @pytest.mark.asyncio
 async def test_failed_attach_preserves_later_direct_disconnect(monkeypatch, tmp_path):
     monkeypatch.setattr(MCPIntegration, "_load_mcp_config", lambda self: None)
@@ -23,19 +23,30 @@ async def test_failed_attach_preserves_later_direct_disconnect(monkeypatch, tmp_
     }
     state = LocalStateService(SimpleNamespace(config={}, mcp_integration=integration), None)
 
-    previous = await state.capture_mcp_overrides(["example"])
-    # Model the first successful step of an attach that later fails.
-    integration.session_servers["example"] = {"enabled": True}
-    await integration.disconnect_mcp_server("example")
-    assert integration.session_servers["example"]["enabled"] is False
+    class Connection:
+        initialized = True
 
-    await state.restore_mcp_overrides(previous)
+        def __init__(self):
+            self.close = AsyncMock()
 
-    if integration.session_servers.get("example", {}).get("enabled") is not False:
-        raise AttachRollbackRace("Rollback erased the later disconnect")
+    async def connect(name):
+        integration.server_connections[name] = Connection()
+
+    integration._connect_mcp_server_without_reload = connect
+    operation = await state.begin_mcp_attach(["example"])
+    try:
+        await state.attach_mcp_server(operation, "example")
+        await state.disconnect_mcp_server("example")
+        assert integration.session_servers["example"]["enabled"] is False
+        result = await state.rollback_mcp_attach(operation)
+        if (result != {"conflicts": ["example"]}
+                or integration.session_servers.get("example", {}).get("enabled") is not False):
+            raise AttachRollbackRace("Rollback erased or failed to report the later disconnect")
+    finally:
+        await integration.shutdown()
 
 
-@pytest.mark.xfail(strict=True, raises=AttachRollbackRace, reason="Attach rollback closes a later reconnect")
+@pytest.mark.xfail(strict=True, raises=(AttributeError, AttachRollbackRace), reason="Owned attach is not implemented")
 @pytest.mark.asyncio
 async def test_failed_attach_preserves_later_reconnect_with_same_setting(monkeypatch, tmp_path):
     monkeypatch.setattr(MCPIntegration, "_load_mcp_config", lambda self: None)
@@ -55,9 +66,9 @@ async def test_failed_attach_preserves_later_reconnect_with_same_setting(monkeyp
         integration.server_connections[name] = Connection()
 
     integration._connect_mcp_server_without_reload = connect
-    previous = await state.capture_mcp_overrides(["example"])
+    operation = await state.begin_mcp_attach(["example"])
     try:
-        await state.connect_mcp_server("example")
+        await state.attach_mcp_server(operation, "example")
         first = integration.server_connections["example"]
         await state.disconnect_mcp_server("example")
         await state.connect_mcp_server("example")
@@ -65,9 +76,9 @@ async def test_failed_attach_preserves_later_reconnect_with_same_setting(monkeyp
         assert later is not first
         assert integration.session_servers["example"]["enabled"] is True
 
-        await state.restore_mcp_overrides(previous)
+        result = await state.rollback_mcp_attach(operation)
 
-        if integration.server_connections.get("example") is not later:
+        if result != {"conflicts": ["example"]} or integration.server_connections.get("example") is not later:
             raise AttachRollbackRace("Rollback removed the later connection")
         later.close.assert_not_awaited()
     finally:
