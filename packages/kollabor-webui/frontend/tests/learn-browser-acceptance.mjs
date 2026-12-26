@@ -457,7 +457,7 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
       // Not through Chromium's network: it drops every file that waits for a connection when the computer gets or loses
       // a network address, also for a server on 127.0.0.1, and the page stays blank (#3675).
       try {
-        return await route.fulfill({ response: await route.fetch({ timeout: 0 }) });
+        return await route.fulfill({ response: await route.fetch({ timeout: 0, maxRetries: 3 }) });
       } catch (error) {
         // The test is over. While the browser closes, the page does not count as closed yet.
         if (page.isClosed() || /disposed|has been closed/.test(error.message)) return;
