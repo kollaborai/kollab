@@ -3,11 +3,17 @@
 // Stages a scripted steering-capable ACP turn in the browser chat stream.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "vite";
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-core");
+const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 import {
   harnessRequests,
   harnessValue,
-  openChatStoreHarness,
   publish,
   row,
   waitForHarnessValue,
@@ -27,6 +33,79 @@ const queuedMessage =
 const longReply = Array.from({ length: 18 }, (_, index) =>
   `Step ${index + 1}: the scripted harness is continuing its long-running task while it accepts direction in the active turn.`,
 ).join("\n");
+
+async function openChatStoreHarness() {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "kollab-1102-proof-"));
+  const siteRoot = path.join(tempRoot, "site");
+  const fixture = path.join(frontendRoot, "tests/acceptance/live-pending-input.html");
+  let server;
+  let browser;
+  const close = async () => {
+    try {
+      await browser?.close();
+    } finally {
+      try {
+        if (server?.listening) {
+          await new Promise((resolve, reject) => {
+            server.close((error) => error ? reject(error) : resolve());
+          });
+        }
+      } finally {
+        fs.rmSync(tempRoot, { recursive: true, force: true });
+      }
+    }
+  };
+  try {
+    await build({
+      root: frontendRoot,
+      configFile: path.join(frontendRoot, "vite.config.ts"),
+      logLevel: "error",
+      build: { outDir: siteRoot, emptyOutDir: true, rollupOptions: { input: fixture } },
+    });
+    const contentTypes = {
+      ".css": "text/css; charset=utf-8",
+      ".html": "text/html; charset=utf-8",
+      ".js": "text/javascript; charset=utf-8",
+      ".json": "application/json; charset=utf-8",
+      ".svg": "image/svg+xml",
+      ".woff2": "font/woff2",
+    };
+    server = http.createServer((request, response) => {
+      const pathname = decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname);
+      const file = path.resolve(siteRoot, `.${pathname}`);
+      const outsideSite = !file.startsWith(`${siteRoot}${path.sep}`) && file !== siteRoot;
+      if (outsideSite || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+        response.writeHead(404).end();
+        return;
+      }
+      response.writeHead(200, { "content-type": contentTypes[path.extname(file)] ?? "application/octet-stream" });
+      fs.createReadStream(file).pipe(response);
+    });
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.CHROME_PATH ?? chromium.executablePath(),
+    });
+    const page = await browser.newPage();
+    const pageErrors = [];
+    page.setDefaultTimeout(120_000);
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.goto(`http://127.0.0.1:${server.address().port}/tests/acceptance/live-pending-input.html`, {
+      waitUntil: "load",
+      timeout: 120_000,
+    });
+    await page.waitForFunction(() => document.getElementById("connection")?.textContent === "live");
+    await page.getByRole("textbox", { name: "Message input" }).waitFor();
+    await page.waitForFunction(() => (window.chatHarness?.threadMounts ?? 0) >= 1);
+    return { page, pageErrors, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
 
 async function checkResponsiveLayout(page, name) {
   for (const theme of ["dark", "light"]) {
@@ -50,10 +129,7 @@ async function checkResponsiveLayout(page, name) {
   }
 }
 
-const harness = await openChatStoreHarness("live-pending-input", {
-  readyTimeoutMs: 120_000,
-  navigationTimeoutMs: 120_000,
-});
+const harness = await openChatStoreHarness();
 const { page } = harness;
 try {
   // This stream is the browser-side contract for an ACP connector that advertises steering.
