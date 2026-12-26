@@ -1689,7 +1689,7 @@ class RelayClient:
                 and not knock_send_tracked
             ):
                 self._counts["unmatched_send_errors"] += 1
-        elif frame.get("type") in ("lookup_result", "links_result"):
+        elif frame.get("type") in ("lookup_result", "links_result", "push_result"):
             control = self._control
             echo = control[1] if control else None
             if (
@@ -1807,7 +1807,11 @@ class RelayClient:
             await asyncio.gather(task, return_exceptions=True)
 
     async def _control_request(
-        self, frame: dict, reply: str, echo: tuple[str, object]
+        self,
+        frame: dict,
+        reply: str,
+        echo: tuple[str, object],
+        timeout: float = CONTROL_TIMEOUT,
     ) -> dict:
         async with self._control_lock:
             if self._state != "online":
@@ -1816,11 +1820,31 @@ class RelayClient:
             self._control = (reply, echo, future)
             try:
                 await self._send_frame(frame)
-                return await asyncio.wait_for(future, timeout=CONTROL_TIMEOUT)
+                return await asyncio.wait_for(future, timeout=timeout)
             except TimeoutError:
                 return {"type": reply, "result": "busy"}
             finally:
                 self._control = None
+
+    async def push(self, *, platform: str, token: str, sealed: str, replace: str) -> str:
+        """Hand one sealed notification to the directory, which passes it to Apple or Google.
+
+        Returns its answer: `sent`, `gone` (the phone's token is dead), `limited`,
+        `unavailable`, `failed` or `busy` (no answer).
+        """
+        push_id = secrets.token_hex(16)
+        frame = {"type": "push", "id": push_id, "platform": platform, "token": token}
+        try:
+            reply = await self._control_request(
+                {**frame, "sealed": sealed, "replace": replace},
+                "push_result",
+                ("id", push_id),
+                # The directory gives Apple and Google ten seconds.
+                timeout=CONTROL_TIMEOUT + 5,
+            )
+        except RelayError:
+            return "busy"
+        return str(reply.get("result"))
 
     async def lookup(self, route: str) -> tuple[str, str]:
         """The key online under a contact route: (`found`, key), or (`unavailable`

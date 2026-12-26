@@ -1,7 +1,7 @@
 ---
 title: "PhoneLink"
 created: 2026-10-20
-modified: 2026-12-12
+modified: 2026-12-25
 status: active
 ---
 # PhoneLink
@@ -313,6 +313,48 @@ bundle, not the browser WebUI build.
 Store builds do not load web plugin parts (#1203), since those are executable
 code served by the computer. Data available through the existing engine API
 continues to work.
+
+### Notifications
+
+**Settings > Notifications** in the phone app asks the paired computer to tell
+this phone what its agents do while Kollab is closed (#3534). Only an app version
+that can receive notifications shows the page. No released version can yet: the
+iPhone part is #3536, the Android part is #3537. The relay must be able to reach
+Apple or Google (#3535); with any other relay the page says so.
+
+A notification comes in two cases:
+
+- An agent finished a turn that a person started on a phone. A turn that a person
+  started at the computer counts when nobody sent, approved or stopped anything
+  at the computer in the last two minutes. A turn that another agent, a goal, a
+  schedule or a voice call started never counts, and neither does one that was
+  stopped or ended with an error.
+- An agent asked for approval and nobody answered for ten seconds.
+
+A chat sends at most one in 30 seconds, and a newer one replaces one that still
+waits. With **Show What It Says** off, a notification has only the agent's name
+and `Finished` or `Needs approval`. Every paired phone has its own switches.
+
+The computer follows the chats its engine has open, which are all chats opened in
+the web UI or on a phone. It does not follow an agent that only runs in a
+terminal, and it says nothing about a turn that was running while the engine
+restarted.
+
+The page sends the phone's push token and a key of 32 random bytes to the computer
+inside the encrypted PhoneLink session (`PUT /phonelink/notifications`). The
+computer keeps them with the phone's pairing and deletes them with it. It seals
+each notification with that key, so the relay, Apple and Google cannot read it, and
+hands it to the relay on the connection it keeps for this phone. Without that
+connection a notification waits, for at most five minutes.
+
+The sealed text is AES-256-GCM without associated data: base64 of the 12-byte nonce,
+the ciphertext and its tag. An example for the two apps to test against, with the
+key `00` to `1f`, the nonce `00` to `0b` and the compact JSON
+`{"v":1,"title":"Lapis","body":"Finished: Fixed the login test.","session":"sess_1","kind":"finished"}`:
+
+```text
+AAECAwQFBgcICQoLPCCgOf/U7jn5KOPn1MtCT8+3912DWXNeWgiB/D9TIvRofsePx6R2olTiFpXt4whMhjxA4TWxyrQf409qbM3XwtJPowmguEkPPm6IHYr8fbcJqOVAHQo9DN/HvKoRntD+o509xNl7/vr94umPKRWDtKiNEVH9
+```
 
 ## Make the WebUI reachable on the home network
 
