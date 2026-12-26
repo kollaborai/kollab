@@ -41,7 +41,8 @@ progress: float | null, detail: str, retryable: bool}`.
 
 `CreateVoiceSessionRequest` and `VoiceSessionView` are the shared DTOs. Session
 creation is idempotent for `(owner_id, control_session_id, agent_id,
-selected_thread_id, voice_provider_profile_id)` while an existing session is ready. `Generation` is scoped
+selected_thread_id, voice_provider_profile_id)` while an existing session is starting or ready. A session that
+is stopping is not handed out again: a new one starts beside it (#3642). `Generation` is scoped
 to `VoiceSessionId`: a new ID starts at generation `1`; stop/switch increments
 the old ID's generation before teardown. Never compare generation numbers
 across different IDs. The join ticket contains a single-room participant JWT, URL, and exact
