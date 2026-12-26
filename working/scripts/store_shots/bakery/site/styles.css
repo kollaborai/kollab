@@ -1,0 +1,47 @@
+/* Crumb, the corner bakery */
+:root {
+  --cream: #fff4e0;
+  --crust: #c8742b;
+  --berry: #d6336c;
+  --leaf: #78be21;
+}
+
+.hero {
+  padding: 24px;
+  background: var(--cream);
+}
+
+.menu {
+  display: grid;
+  gap: 16px;
+  padding: 24px;
+}
+
+.pastry {
+  border-radius: 20px;
+  background: #ffffff;
+  color: #3b2314;
+}
+
+.pastry img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+
+.price {
+  font-weight: 700;
+  color: var(--berry);
+}
+
+@media (max-width: 480px) {
+  .menu { padding: 12px; }
+}
+
+@media (min-width: 900px) {
+  .menu { gap: 24px; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .menu { background: #2a1a10; }
+}
