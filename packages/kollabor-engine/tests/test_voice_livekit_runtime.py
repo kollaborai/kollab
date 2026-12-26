@@ -131,9 +131,9 @@ class FakeSession:
         self.queues = []
         self.sent = []
         self.script = []
-        self.cancels = []  # the voice turn each cancel was for
         self.revokes = []
-        self.interrupted = []
+        self.modes = []  # (on, style) of each voice mode call
+        self.running = set()
 
     def subscribe(self):
         q = asyncio.Queue()
@@ -160,19 +160,15 @@ class FakeSession:
     async def cancel_owned_turn(self, request_id):
         return {"cancelled": True}
 
-    def cancel_turn(self, voice_turn_id=None):
-        self.cancels.append(voice_turn_id)
-
     async def voice_admission(self, action, **params):
         self.revokes.append((action, params))
         return {"revoked": True}
 
-    async def record_interrupted_reply(self, turn_id, text):
-        # the daemon's answer: one interrupted reply per voice turn
-        if any(turn == turn_id for turn, _ in self.interrupted):
-            return {"recorded": False, "duplicate": True}
-        self.interrupted.append((turn_id, text))
-        return {"recorded": True}
+    async def voice_mode(self, on, style=""):
+        self.modes.append((on, style))
+
+    def running_turns(self):
+        return set(self.running)
 
 
 @pytest_asyncio.fixture
@@ -286,21 +282,6 @@ def test_jwt_is_hs256_with_grants():
 
 
 async def test_full_voice_turn(rig):
-    rig.session.script = [
-        {"type": "thinking"},
-        {"type": "token", "text": "<display_text>Sure thing, **done**. All good.</display_text>"},
-        {"type": "token", "text": "<spoken_text>Sure thing, done. "},
-        {"type": "token", "text": "All good now."},
-        {"type": "token", "text": "</spoken_text>"},
-        {
-            "type": "response",
-            "text": (
-                "<display_text>Sure thing, **done**. All good.</display_text>"
-                "<spoken_text>Sure thing, done. All good now.</spoken_text>"
-            ),
-        },
-        {"type": "turn_complete"},
-    ]
     async with client(rig.app) as http:
         view = await ready_session(rig, http)
         assert (
@@ -338,18 +319,12 @@ async def test_full_voice_turn(rig):
             f"/voice/sessions/{view['voice_session_id']}/turns", json=body
         )
         assert resp.status_code == 200
-        assert resp.headers["content-type"].startswith("application/x-ndjson")
-        lines = [json.loads(ln) for ln in resp.text.splitlines()]
-        assert lines == [
-            {"text": "Sure thing, done."},
-            {"text": "All good now."},
-            {"done": True, "turn_id": body["turn_id"]},
-        ]
-        # duplicate turn = idempotent, no second send and no second reply
+        assert resp.json() == {"accepted": True, "turn_id": body["turn_id"], "duplicate": False}
+        # duplicate turn = idempotent, no second send
         dup = await http.post(
             f"/voice/sessions/{view['voice_session_id']}/turns", json=body
         )
-        assert json.loads(dup.text)["duplicate"] is True and len(rig.session.sent) == 1
+        assert dup.json()["duplicate"] is True and len(rig.session.sent) == 1
         message, request_id, _thread, ctx = rig.session.sent[0]
         assert (
             message == "hello there"
@@ -357,39 +332,16 @@ async def test_full_voice_turn(rig):
             and ctx["source"] == "livekit_voice"
         )
 
-        await wait_for(
-            lambda: any(
-                e["event"] == "voice.transcript"
-                and e["payload"]["speaker"] == "assistant"
-                and e["payload"]["final"]
-                for e in events
-            )
-        )
-        assert not any(e["event"] == "voice.metrics" for e in events)  # the worker's
-        assistant = [
-            e["payload"]
-            for e in events
-            if e["event"] == "voice.transcript"
-            and e["payload"]["speaker"] == "assistant"
-        ]
-        finals = [p for p in assistant if p["final"]]
-        partials = [p for p in assistant if not p["final"]]
-        assert len(finals) == 1 and assistant[-1] is finals[0]
-        assert finals[0]["spoken_text_chunk"] == "Sure thing, done. All good now."
-        assert "**" in finals[0]["display_text_chunk"]
-        # a non-final revision per sentence, growing; the final comes after them all
-        assert [p["spoken_text_chunk"] for p in partials if p["spoken_text_chunk"]][
-            :2
-        ] == ["Sure thing, done.", "Sure thing, done. All good now."]
-        assert [p["revision"] for p in partials] == sorted(p["revision"] for p in partials)
-        assert finals[0]["transcript_id"] == partials[-1]["transcript_id"]
-        assert finals[0]["revision"] > max(p["revision"] for p in partials)
-        seqs = [e["sequence"] for e in events if e["event"] != "voice.state" or e["sequence"]]
-        assert seqs == sorted(seqs)
-        # past admission the worker reports states from LiveKit's own; the model's
-        # thinking event (late, maybe mid-speech) adds no second "thinking"
+        def heard():
+            return [e["payload"] for e in events if e["event"] == "voice.transcript"]
+
+        await wait_for(heard)
+        [words] = heard()  # once, though the turn came twice
+        assert (words["speaker"], words["display_text_chunk"]) == ("user", "hello there")
+        # metrics and the states past admission are the worker's to report
+        assert not any(e["event"] == "voice.metrics" for e in events)
         states = [e["payload"].get("state") for e in events if e["event"] == "voice.state"]
-        assert states.count("thinking") == 1 and "speaking" not in states
+        assert "thinking" not in states and "speaking" not in states
 
         stopped = await http.request(
             "DELETE",
@@ -426,10 +378,6 @@ def _gone(pid):
 
 
 async def test_late_events_after_stop_never_publish(rig):
-    rig.session.script = [
-        {"type": "response", "text": "late reply"},
-        {"type": "turn_complete"},
-    ]
     async with client(rig.app) as http:
         view = await ready_session(rig, http)
         sid = view["voice_session_id"]
@@ -810,21 +758,7 @@ def test_the_engine_waits_for_a_worker_longer_than_it_waits_for_its_models():
     assert voice_livekit.WORKER_READY_TIMEOUT_S > models_wait
 
 
-# --- /turns: progressive speech, greeting, barge-in -------------------------------
-
-
-def test_spoken_text_reads_an_open_channel_and_sentences_cut_on_whitespace():
-    from kollabor_engine.voice_control import cut_sentences, spoken_so_far
-
-    # split_response_channels(partial=True) says "" for this; the stream must not.
-    assert spoken_so_far("<display_text>a</display_text><spoken_text>Hi there. Wh") == "Hi there. Wh"
-    assert spoken_so_far("<spoken_text>Hi.</spo") == "Hi."  # closing tag still arriving
-    assert spoken_so_far("<spoken_text>Hi.</spoken_text>tail") == "Hi."
-    assert spoken_so_far("<display_text>only display so far") is None
-    assert spoken_so_far("plain words <displ") == "plain words "  # no channel: all speech
-    assert cut_sentences("One. Two! Thr", final=False) == (["One.", "Two!"], " Thr")
-    assert cut_sentences("version 3.5 is out", final=False) == ([], "version 3.5 is out")
-    assert cut_sentences("last words", final=True) == (["last words"], "")
+# --- /turns ----------------------------------------------------------------------
 
 
 async def test_latency_stage_names_map(rig):
@@ -839,7 +773,7 @@ async def test_latency_stage_names_map(rig):
     await rig.control.shutdown()
 
 
-async def test_turn_refusal_is_an_http_error_not_a_stream(rig):
+async def test_a_refused_turn_is_an_http_error(rig):
     async with client(rig.app) as http:
         view = await ready_session(rig, http)
         body = transcript(view)
@@ -850,356 +784,6 @@ async def test_turn_refusal_is_an_http_error_not_a_stream(rig):
         assert resp.status_code == 409 and resp.json()["code"] == "stale_generation"
         assert rig.session.sent == []
     await rig.control.shutdown()
-
-
-async def test_greeting_is_a_hidden_instruction_turn(rig):
-    from kollabor_engine.voice_control import GREETING_INSTRUCTION
-
-    rig.control.settings = None
-    rig.session.script = [
-        {"type": "response", "text": "Hey, what do you want to talk about?"},
-        {"type": "turn_complete"},
-    ]
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        body = {**transcript(view, text=""), "kind": "greeting"}
-        resp = await http.post(
-            f"/voice/sessions/{view['voice_session_id']}/turns", json=body
-        )
-        lines = [json.loads(ln) for ln in resp.text.splitlines()]
-        assert lines[0] == {"text": "Hey, what do you want to talk about?"}
-        assert lines[-1] == {"done": True, "turn_id": body["turn_id"]}
-        message, _rid, _thread, ctx = rig.session.sent[0]
-        assert message == GREETING_INSTRUCTION and ctx["voice_hidden"] is True
-        ring = rig.control.hub._streams[view["voice_session_id"]].ring
-        users = [
-            e
-            for e in ring
-            if e["event"] == "voice.transcript" and e["payload"]["speaker"] == "user"
-        ]
-        assert users == []  # no user bubble for an instruction
-    await rig.control.shutdown()
-
-
-SHOWN = {"type": "message", "message_type": "assistant"}  # the daemon's display event
-
-
-async def said(rig, http, view):
-    resp = await http.post(
-        f"/voice/sessions/{view['voice_session_id']}/turns", json=transcript(view)
-    )
-    lines = [json.loads(ln) for ln in resp.text.splitlines()]
-    assert lines[-1]["done"] is True
-    return [line["text"] for line in lines[:-1]]
-
-
-async def test_a_reply_says_its_last_sentence_once_it_is_shown(rig):
-    # What the daemon sends: its echo of the user, the reply's tokens, then the
-    # reply's display message. A last sentence has no space after it to cut on.
-    rig.session.script = [
-        {"type": "message", "message_type": "user", "content": "hello there"},
-        {"type": "token", "text": "Sure thing. "},
-        {"type": "token", "text": "All good now."},
-        {**SHOWN, "content": "Sure thing. All good now."},
-        {"type": "turn_complete"},
-    ]
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        assert await said(rig, http, view) == ["Sure thing.", "All good now."]
-    await rig.control.shutdown()
-
-
-async def test_a_turns_latency_outlives_its_reply_stream(rig):
-    # The worker reports the last audio after the turn's reply stream ended: that
-    # Total joins the turn's other stages, all of them the worker's own.
-    rig.session.script = [
-        {"type": "token", "text": "Done."},
-        {**SHOWN, "content": "Done."},
-        {"type": "turn_complete"},
-    ]
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        body = transcript(view)
-        rig.control._merge_latency(body["turn_id"], {"stage": "stt", "ms": 40})
-        resp = await http.post(
-            f"/voice/sessions/{view['voice_session_id']}/turns", json=body
-        )
-        assert json.loads(resp.text.splitlines()[-1])["done"] is True
-        merged = rig.control._merge_latency(
-            body["turn_id"], {"stage": "total_turn", "ms": 900}
-        )
-    assert merged == {
-        "stt_ms": 40,
-        "llm_first_token_ms": None,
-        "first_audio_ms": None,
-        "total_turn_ms": 900,
-    }
-    await rig.control.shutdown()
-
-
-async def test_another_turns_events_are_never_said_as_the_voice_turns(rig):
-    # The voice turn waits in the daemon's queue behind a hub wake or a typed turn,
-    # whose events (no request id) reach every subscriber first.
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        snapshot = voice_snapshot(view, "what is on my calendar")
-        turn = await rig.control.open_turn(view["voice_session_id"], snapshot)
-        queue = rig.session.queues[0]
-        for event in (
-            {"type": "token", "text": "Counting: one. Two. "},
-            {**SHOWN, "content": "Counting: one. Two."},
-            {"type": "turn_complete"},
-        ):
-            queue.put_nowait(event)
-        said = asyncio.ensure_future(anext(turn))
-        await asyncio.sleep(0.2)
-        assert not said.done()  # nothing said, and the stream is still open
-        for event in ({**SHOWN, "content": "You have two meetings."}, {"type": "turn_complete"}):
-            queue.put_nowait({**event, "request_id": snapshot.turn_id})
-        assert await asyncio.wait_for(said, 3) == {"text": "You have two meetings."}
-        assert (await anext(turn))["done"] is True
-    await rig.control.shutdown()
-
-
-async def test_a_reply_shown_without_its_turn_id_still_says_its_last_sentence(rig):
-    # An ACP agent: its tokens and turn_complete carry the turn id, its shown reply does not.
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        snapshot = voice_snapshot(view, "is it green")
-        turn = await rig.control.open_turn(view["voice_session_id"], snapshot)
-        queue = rig.session.queues[0]
-        stamp = {"request_id": snapshot.turn_id}
-        queue.put_nowait({"type": "token", "text": "Checking now. It is green", **stamp})
-        queue.put_nowait({**SHOWN, "content": "Checking now. It is green"})
-        queue.put_nowait({"type": "turn_complete", **stamp})
-        lines = [line async for line in turn]
-    assert [line["text"] for line in lines if "text" in line] == ["Checking now.", "It is green"]
-    assert lines[-1]["done"] is True
-    await rig.control.shutdown()
-
-
-async def test_a_reply_with_xml_tool_tags_is_said_once(rig):
-    # Its "response" (the clean text) comes before its display message.
-    rig.session.script = [
-        {"type": "token", "text": "Checking now."},
-        {"type": "response", "text": "Checking now."},
-        {**SHOWN, "content": "Checking now."},
-        {"type": "token", "text": "It is green."},
-        {**SHOWN, "content": "It is green."},
-        {"type": "turn_complete"},
-    ]
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        assert await said(rig, http, view) == ["Checking now.", "It is green."]
-    await rig.control.shutdown()
-
-
-async def test_a_reply_after_a_round_of_hub_tags_alone_is_still_said(rig):
-    # Such a round sends "response" with no text and nothing to display, then
-    # runs its tags; the next reply comes whole, from a provider that does not
-    # stream, as its display message alone.
-    rig.session.script = [
-        {"type": "response", "text": ""},
-        {"type": "tool_start", "tool_id": "h1", "tool_name": "hub_msg"},
-        {"type": "tool_result", "tool_id": "h1", "tool_name": "hub_msg", "success": True},
-        {**SHOWN, "content": "Sent it to lapis."},
-        {"type": "turn_complete"},
-    ]
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        assert await said(rig, http, view) == ["Sent it to lapis."]
-    await rig.control.shutdown()
-
-
-async def test_words_said_over_the_agent_ride_on_the_turn_context(rig):
-    rig.control.settings = None
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        rig.session.script = [{"type": "turn_complete"}]
-        url = f"/voice/sessions/{view['voice_session_id']}/turns"
-        await http.post(url, json={**transcript(view), "talk_over": True})
-        await http.post(url, json=transcript(view, text="and the tests"))
-        talked_over, clean = (sent[3] for sent in rig.session.sent)
-        assert talked_over["voice_talk_over"] is True  # its yes never counts
-        assert "voice_talk_over" not in clean
-    await rig.control.shutdown()
-
-
-async def test_voice_settings_ride_on_the_turn_context(rig):
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        rig.control.settings = SimpleNamespace(
-            overlay=lambda agent: f"overlay for {agent}", reasoning=lambda: "low"
-        )
-        rig.session.script = [{"type": "turn_complete"}]
-        await http.post(
-            f"/voice/sessions/{view['voice_session_id']}/turns", json=transcript(view)
-        )
-        ctx = rig.session.sent[0][3]
-        assert ctx["voice_prompt_overlay"] == "overlay for lapis"
-        assert ctx["voice_reasoning"] == "low" and "voice_hidden" not in ctx
-        # settings can add keys, never replace the identity fields
-        assert ctx["source"] == "livekit_voice"
-    rig.control.settings = None
-    await rig.control.shutdown()
-
-
-@pytest.mark.parametrize("how", ["aclose", "cancel"])
-async def test_disconnect_before_done_is_a_barge_in(rig, how):
-    from kollabor_agent.voice_admission import validate_voice_admission_context
-
-    rig.session.script = [{"type": "token", "text": "Sure thing. And then I"}]  # never finishes
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        sid = view["voice_session_id"]
-        snapshot = voice_snapshot(view, "tell me a long story")
-        turn = await rig.control.open_turn(sid, snapshot)
-        turn_queue, view_turn = rig.session.queues[0], snapshot.turn_id
-        first = asyncio.Event()
-
-        async def consume():
-            async for line in turn:
-                if "text" in line:
-                    first.set()
-
-        if how == "aclose":
-            assert await anext(turn) == {"text": "Sure thing."}
-            await turn.aclose()
-        else:
-            task = asyncio.create_task(consume())
-            await asyncio.wait_for(first.wait(), 3)
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-
-        ring = rig.control.hub._streams[sid].ring
-        await wait_for(
-            lambda: any(e["payload"].get("barge_in") for e in ring)
-        )
-        barge = [e for e in ring if e["payload"].get("barge_in")]
-        assert len(barge) == 1 and barge[0]["payload"]["state"] == "listening"
-        assert rig.session.cancels == [view_turn]  # the in-flight turn, once, by its id
-        assert not rig.session.queues  # nobody listens to the daemon any more
-        # the capability is gone here and in the daemon
-        assert validate_voice_admission_context(rig.session.sent[0][3]) is False
-        await wait_for(lambda: any(a == "revoke_turn" for a, _ in rig.session.revokes))
-        # whatever the cancelled turn says later is published nowhere
-        seen = len(ring)
-        turn_queue.put_nowait(
-            {"type": "response", "text": "late reply", "request_id": view_turn}
-        )
-        turn_queue.put_nowait({"type": "turn_complete", "request_id": view_turn})
-        await asyncio.sleep(0.2)
-        assert len(rig.control.hub._streams[sid].ring) == seen
-    await rig.control.shutdown()
-
-
-async def test_a_turn_the_daemon_refuses_answers_at_once(rig):
-    """A refused submission sends no turn_complete: no stream is left to wait one out."""
-    from kollabor_engine.voice_runtime_host import RuntimeHostError
-
-    async def refuse(message, *, request_id, thread_id, origin_context):
-        return {"accepted": False, "reason": "invalid voice admission capability"}
-
-    rig.session.send_message = refuse
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        with pytest.raises(RuntimeHostError) as refused:
-            await asyncio.wait_for(
-                rig.control.open_turn(view["voice_session_id"], voice_snapshot(view, "hi")), 1
-            )
-        assert refused.value.code == "session_busy"
-        assert not rig.session.queues  # nothing still subscribed to the daemon
-    await rig.control.shutdown()
-
-
-async def test_a_fault_in_the_reply_stream_stops_the_daemon_turn(rig):
-    from kollabor_agent.voice_admission import validate_voice_admission_context
-
-    rig.session.script = [{"type": "token", "text": "Sure thing. And then I"}]
-
-    def broken(sentence):
-        raise RuntimeError("speech policy fault")
-
-    rig.control.policy.sentence = broken
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        snapshot = voice_snapshot(view, "hi")
-        turn = await rig.control.open_turn(view["voice_session_id"], snapshot)
-        with pytest.raises(RuntimeError, match="speech policy fault"):
-            await anext(turn)
-        # it does not run on with nobody listening; a later typed turn is not its to stop
-        assert rig.session.cancels == [snapshot.turn_id]
-        assert validate_voice_admission_context(rig.session.sent[0][3]) is False
-        ring = rig.control.hub._streams[view["voice_session_id"]].ring
-        assert not any(e["payload"].get("barge_in") for e in ring)  # nobody talked over it
-    await rig.control.shutdown()
-
-
-async def test_disconnect_after_done_is_not_a_barge_in(rig):
-    rig.session.script = [{"type": "response", "text": "Done."}, {"type": "turn_complete"}]
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        turn = await rig.control.open_turn(view["voice_session_id"], voice_snapshot(view, "hi"))
-        seen = [line async for line in turn]
-        await turn.aclose()
-        assert seen[-1]["done"] is True
-        assert rig.session.cancels == []
-        ring = rig.control.hub._streams[view["voice_session_id"]].ring
-        assert not any(e["payload"].get("barge_in") for e in ring)
-    await rig.control.shutdown()
-
-
-async def test_a_talk_over_records_the_played_text_once(rig):
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        turn = str(uuid4())
-        url = f"/voice/sessions/{view['voice_session_id']}/turns/{turn}/interrupted"
-        first = await http.post(url, json={"text": "  So the build  "})
-        assert first.status_code == 200 and first.json() == {"recorded": True}
-        again = await http.post(url, json={"text": "So the build"})
-        assert again.json() == {"recorded": False, "duplicate": True}
-        assert rig.session.interrupted == [(turn, "So the build")]  # trimmed, once
-    await rig.control.shutdown()
-
-
-async def test_a_talk_over_before_any_audio_reaches_the_daemon(rig):
-    # Nothing was played: the daemon takes the unheard reply away.
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        turn = str(uuid4())
-        url = f"/voice/sessions/{view['voice_session_id']}/turns/{turn}/interrupted"
-        blank = await http.post(url, json={"text": " \n "})
-        assert blank.status_code == 200 and blank.json() == {"recorded": True}
-        assert rig.session.interrupted == [(turn, "")]
-    await rig.control.shutdown()
-
-
-async def test_the_interrupted_route_checks_session_turn_and_size(rig):
-    from kollabor_engine.voice_session_router import MAX_FINAL_TRANSCRIPT_BYTES
-
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        sid, text = view["voice_session_id"], {"text": "So the build"}
-        assert (
-            await http.post(f"/voice/sessions/{uuid4()}/turns/{uuid4()}/interrupted", json=text)
-        ).status_code == 404
-        assert (
-            await http.post(f"/voice/sessions/{sid}/turns/not-a-turn/interrupted", json=text)
-        ).status_code == 422
-        assert (
-            await http.post(f"/voice/sessions/{sid}/turns/{uuid4()}/interrupted", json={})
-        ).status_code == 422
-        big = {"text": "x" * (MAX_FINAL_TRANSCRIPT_BYTES + 1)}
-        refused = await http.post(f"/voice/sessions/{sid}/turns/{uuid4()}/interrupted", json=big)
-        assert refused.status_code == 413 and refused.json()["code"] == "transcript_too_large"
-        assert rig.session.interrupted == []
-    await rig.control.shutdown()
-
-
-def voice_snapshot(view, text):
-    from kollabor_engine.voice_types import VoiceTranscriptSnapshot
-
-    return VoiceTranscriptSnapshot(**transcript(view, text=text))
 
 
 def test_child_output_goes_to_the_log_dir_and_starts_over_when_big(tmp_path):
@@ -1215,57 +799,3 @@ def test_child_output_goes_to_the_log_dir_and_starts_over_when_big(tmp_path):
     # no log dir (tests, embedders): output goes nowhere, as before
     with LiveKitRuntime(engine_url=lambda: "", engine_token=lambda: "")._log("x") as log:
         assert log == asyncio.subprocess.DEVNULL
-
-
-async def test_an_aside_line_is_said_and_the_words_wait_for_their_own_turn(rig):
-    # Words said while a turn runs (#388): the daemon's Quick Model line is said at
-    # once, then the stream waits for the queued words' own reply, same turn id.
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        snapshot = voice_snapshot(view, "also run the linter")
-        turn = await rig.control.open_turn(view["voice_session_id"], snapshot)
-        queue = rig.session.queues[0]
-        aside = {"type": "voice_aside", "text": "Got it, I'll pass that on."}
-        queue.put_nowait({**aside, "request_id": snapshot.turn_id})
-        line = await asyncio.wait_for(anext(turn), 3)
-        assert line == {"text": "Got it, I'll pass that on."}
-        said = asyncio.ensure_future(anext(turn))
-        await asyncio.sleep(0.2)
-        assert not said.done()  # the words have not had their own turn yet
-        shown = {**SHOWN, "content": "The linter is clean."}
-        for event in (shown, {"type": "turn_complete"}):
-            queue.put_nowait({**event, "request_id": snapshot.turn_id})
-        assert await asyncio.wait_for(said, 3) == {"text": "The linter is clean."}
-        assert (await anext(turn))["done"] is True
-    await rig.control.shutdown()
-
-
-async def test_an_aside_answer_is_the_whole_reply_and_ends_the_turn(rig):
-    # The Quick Model answered (#388): its line is the voice turn's whole reply,
-    # and the stream ends with no turn_complete from the daemon.
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        snapshot = voice_snapshot(view, "what are you doing")
-        turn = await rig.control.open_turn(view["voice_session_id"], snapshot)
-        answer = {"type": "voice_aside", "text": "Running the tests.", "end_turn": True}
-        rig.session.queues[0].put_nowait({**answer, "request_id": snapshot.turn_id})
-        line = await asyncio.wait_for(anext(turn), 3)
-        assert line == {"text": "Running the tests."}
-        assert (await asyncio.wait_for(anext(turn), 3))["done"] is True
-        assert rig.session.cancels == []  # an answer that ran its course is no barge-in
-    await rig.control.shutdown()
-
-
-async def test_a_stop_asides_line_is_marked_for_the_worker(rig):
-    # A spoken stop (#388): the worker stops every other turn when it reads the mark.
-    async with client(rig.app) as http:
-        view = await ready_session(rig, http)
-        snapshot = voice_snapshot(view, "stop")
-        turn = await rig.control.open_turn(view["voice_session_id"], snapshot)
-        stop = {"type": "voice_aside", "text": "Okay, stopping.", "stop": True}
-        line = {**stop, "end_turn": True, "request_id": snapshot.turn_id}
-        rig.session.queues[0].put_nowait(line)
-        said = await asyncio.wait_for(anext(turn), 3)
-        assert said == {"text": "Okay, stopping.", "stop": True}
-        assert (await asyncio.wait_for(anext(turn), 3))["done"] is True
-    await rig.control.shutdown()

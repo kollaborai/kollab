@@ -1,0 +1,51 @@
+{
+  "name": "voice agent answers",
+  "description": "The agent answers spoken words itself: /voice config offers no model of its own (the Voice column in /profiles picks one)",
+  "config": {
+    "command": "sh -c 'R=$(pwd); cd \"$(mktemp -d)\" && KOLLAB_NO_HUB=1 exec \"$R/.venv/bin/python\" \"$R/main.py\" --no-daemon'",
+    "app_init_sleep": 3,
+    "show_captures": false
+  },
+  "steps": [
+    {
+      "action": "start_app"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "mic off",
+      "timeout": 30
+    },
+    {
+      "action": "section",
+      "title": "No row for a second model"
+    },
+    {
+      "action": "slash_command",
+      "command": "voice",
+      "subcommand": "config"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "Voice Configuration",
+      "timeout": 8
+    },
+    {
+      "action": "nav_mode"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "Transcript Context",
+      "timeout": 5
+    },
+    {
+      "action": "capture"
+    },
+    {
+      "action": "assert_not_contains",
+      "pattern": "Quick Model"
+    },
+    {
+      "action": "escape"
+    }
+  ]
+}

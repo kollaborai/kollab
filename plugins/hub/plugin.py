@@ -12723,6 +12723,10 @@ class HubPlugin(BasePlugin):
         if getattr(event, "source", None) in {"cli_initial", "agent"}:
             return data
 
+        # Nor is the hidden line that makes the agent say hello when voice goes on (#3506).
+        if (data.get("origin_context") or {}).get("voice_hidden") is True:
+            return data
+
         user_content = content_to_text(data.get("message") or "").strip()
         if not user_content:
             return data
@@ -19549,6 +19553,13 @@ class HubPlugin(BasePlugin):
             )
         if ROOM_INPUT.fullmatch(str(getattr(active, "request_id", ""))):
             return {"error": _ROOM_DENIAL}
+        if name == "speak":
+            from kollabor.llm.voice_mode import SAID
+
+            llm = self.event_bus.get_service("llm_service")
+            said = arguments if isinstance(arguments, dict) else {}
+            error = llm.voice_mode.say(said.get("text"), quiet=said.get("quiet"))
+            return {"error": error} if error else {"result": SAID}
         origin = getattr(active, "origin", None) or {}
         relay_token = None
         if relay is not None and origin.get("relay_turn_id"):

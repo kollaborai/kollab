@@ -52,7 +52,7 @@ def test_specific_beats_shared_beats_none():
 
 
 def test_responder_is_a_loadout_name_own_key_only():
-    # The voice quick model names a loadout (provider + model in one), so it
+    # The voice model names a loadout (provider + model in one), so it
     # never falls back to the shared fast-model id: that key is a bare model
     # id for compaction and dreaming, not a loadout name.
     assert responder_model(Cfg(**{SHARED_KEY: "haiku"})) is None

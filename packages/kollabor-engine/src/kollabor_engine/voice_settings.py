@@ -36,10 +36,8 @@ DEFAULTS: dict[str, Any] = {
     "tts_engine": "vibevoice",
     "personality": "max_gen_z",
 }
-DEFAULT_PROMPT = (
-    "You are speaking out loud. Answer in short natural sentences, no markdown, "
-    "no lists, no code blocks. Say what you did, not how you did it."
-)
+# The voice mode note holds the rules of speaking (kollabor/llm/voice_mode.py).
+DEFAULT_PROMPT = "Say what you did, not how you did it."
 PERSONALITY_LINES = {
     "max_gen_z": "Talk like a very online gen z friend: lowercase energy, slang, warm and fast.",
     "neutral": "Speak plainly and neutrally.",
@@ -317,7 +315,7 @@ class VoiceSettingsService:
         return self.get_prompt(agent_id)
 
     def overlay(self, agent_id: str | None) -> str:
-        """Additive text for voice turns only; the chat system prompt is never edited."""
+        """How the user wants the agent to talk, for the note that voice mode gives it."""
         prompt = self.get_prompt(agent_id)
         return f"{prompt['text']}\n{PERSONALITY_LINES[prompt['personality']]}"
 

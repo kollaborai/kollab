@@ -150,11 +150,14 @@ FinalTranscript = VoiceTranscriptSnapshot
 class VoiceTurnRequest(VoiceTranscriptSnapshot):
     """A /turns body: the final transcript, or kind "greeting" (a hidden instruction turn).
 
-    ``talk_over``: the user started it while the agent was still talking.
+    ``talk_over``: the user started it while the agent was still talking. ``heard`` and
+    ``missed``: that line of the agent, up to where the user cut it, and the rest.
     """
 
     kind: Literal["speech", "greeting"] = "speech"
     talk_over: bool = False
+    heard: str = ""
+    missed: str = ""
 
 
 class VoiceTurnContext(_FrozenModel):

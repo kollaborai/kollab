@@ -294,10 +294,8 @@ async def test_native_queue_drain_starts_the_admitted_turn_before_reply_events()
     processor.cancel_processing = False
     processor.turn_completed = False
     processor._last_tool_error_sig = None
-    processor._open_voice_turn = None
     processor.active_origin_context = None
     processor.active_request_ids = ()
-    processor._after_turn = []
     processor._turn_token = None
     processor._queue_handoffs = {}
     processor._drained_batch_messages = ()
@@ -401,10 +399,8 @@ async def test_native_batch_history_keeps_live_input_ids_and_original_text(
     processor.cancel_processing = False
     processor.turn_completed = False
     processor._last_tool_error_sig = None
-    processor._open_voice_turn = None
     processor.active_origin_context = None
     processor.active_request_ids = ()
-    processor._after_turn = []
     processor._turn_token = None
     processor._queue_handoffs = {}
     processor._drained_batch_messages = ()
@@ -1910,7 +1906,6 @@ def test_goal_continuation_responses_replace_only_current_segment():
 @pytest.mark.asyncio
 async def test_native_model_continuations_clean_only_their_own_reply_segment():
     import asyncio
-    from unittest.mock import AsyncMock
 
     from kollabor_agent.queue_processor import QueueProcessor
 
@@ -1921,7 +1916,6 @@ async def test_native_model_continuations_clean_only_their_own_reply_segment():
     processor = QueueProcessor.__new__(QueueProcessor)
     processor.renderer = state._event_bus
     processor._turn_lock = asyncio.Lock()
-    processor._run_after_turn = AsyncMock()
     processor._turn_token = None
     processor.active_request_ids = ()
     processor.turn_completed = False
@@ -1949,7 +1943,6 @@ async def test_native_model_continuations_clean_only_their_own_reply_segment():
 @pytest.mark.parametrize("goal", [False, True])
 async def test_native_reply_segments_keep_tool_order_in_replay_and_snapshot(goal):
     import asyncio
-    from unittest.mock import AsyncMock
 
     from kollabor_agent.queue_processor import QueueProcessor
 
@@ -1962,7 +1955,6 @@ async def test_native_reply_segments_keep_tool_order_in_replay_and_snapshot(goal
     processor = QueueProcessor.__new__(QueueProcessor)
     processor.renderer = state._event_bus
     processor._turn_lock = asyncio.Lock()
-    processor._run_after_turn = AsyncMock()
     processor._turn_token = None
     processor.active_request_ids = ()
     processor.turn_completed = False

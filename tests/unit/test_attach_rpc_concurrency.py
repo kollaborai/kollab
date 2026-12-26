@@ -14,14 +14,9 @@ import json
 import os
 import secrets
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from kollabor.state.handlers import register_state_handlers
-from kollabor.state.local import LocalStateService
-from kollabor_agent.queue_processor import QueueProcessor
-from kollabor_events.data_models import ConversationMessage
 from kollabor_rpc import RpcServer, current_rpc_caller_context
 from kollabor_tui.display_tap import DisplayTap
 from plugins.hub.messenger import AgentSocketServer
@@ -144,41 +139,3 @@ async def test_attached_transport_sets_authenticated_local_principal(socket_dir)
         "principal_id": f"uid:{os.getuid()}",
         "transport": "unix-peer-uid",
     }
-
-
-class Turns(SimpleNamespace):
-    """A queue processor's turn state with its real after_turn queue."""
-
-    after_turn = QueueProcessor.after_turn
-    _flush_after_turn = QueueProcessor._flush_after_turn
-    _run_after_turn = QueueProcessor._run_after_turn
-
-
-@pytest.mark.asyncio
-async def test_a_cut_on_an_unwinding_turn_never_holds_up_the_answer_behind_it(socket_dir):
-    turns = Turns(_turn_lock=asyncio.Lock(), _open_voice_turn="turn-1", _after_turn=[], _after_turn_flush=None)
-    reply = ConversationMessage(
-        role="assistant", content="Let me check the weather.", metadata={"voice_turn_id": "turn-1"}
-    )
-    llm = SimpleNamespace(
-        _queue_processor=turns, conversation_history=[reply],
-        conversation_logger=SimpleNamespace(), current_parent_uuid="parent",
-    )
-    rpc = RpcServer()
-    register_state_handlers(rpc, LocalStateService(llm, profile_manager=object(), event_bus=None))
-    rpc.register("permission.respond", lambda params: {"ok": True})  # the prompt's answer
-    await turns._turn_lock.acquire()  # the turn waits on a prompt or a slow tool
-    async with attached(rpc) as (reader, send):
-        await send(
-            request("r1", "state.voice_interrupted_reply", turn_id="turn-1", text="Let me"),
-            request("r2", "permission.respond", tool_id="t1", control="approve_once"),
-        )
-        first, second = await replies(reader, 2, timeout=1)
-    assert first["result"] == {"recorded": False, "pending": True}
-    assert second["result"] == {"ok": True}
-    assert reply.content == "Let me check the weather."  # nothing cut mid-turn
-    turns._open_voice_turn = None  # the turn unwinds; the next round starts
-    turns._turn_lock.release()
-    async with turns._turn_lock:
-        await turns._run_after_turn()
-    assert reply.content == "Let me"

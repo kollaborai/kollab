@@ -17,11 +17,19 @@ controls, status or decisions.
 ## In the web UI
 
 The microphone in the message box starts voice in the browser, with the browser's
-microphone. The agent greets you, hears you through Parakeet, and speaks its
-answer sentence by sentence with the selected speech engine (Kokoro or VibeVoice)
-while the rest is still being written. Talk over it to stop it: the voice pauses as you start, and once your words come through its turn is cancelled and your words become the next turn. A cough or a short noise only pauses it; after 2 s it carries on.
-The assistant transcript updates while it speaks, then the final text replaces that
-partial line. Responses before and after tool calls remain separate transcript lines.
+microphone. The agent greets you and hears you through Parakeet. You talk to the agent
+itself: it knows that you listen, and it says out loud, with the selected speech engine
+(Kokoro or VibeVoice), only what it chooses to say. The chat shows what it said and
+everything else it writes.
+
+Talk to it while it works. Your words reach it after the step it is on, and the work goes
+on. Before long work it says a short line, and when you have heard nothing for 20 seconds
+it is asked to say one, unless it told you that it will be quiet until it is done.
+
+Talk over it and it stops talking, not working. It is told what you heard of its line and
+what you did not. A cough or a short noise only pauses it; after 2 s it carries on. Say
+"stop" to end the work, and "bye" to end voice. When a line was not for it, such as the
+TV, it stays silent and nothing shows up in the chat.
 
 The buttons at the end of the message box are the whole voice screen. The
 microphone stays in its place and shows what voice does:
@@ -45,6 +53,14 @@ fixes it: **Start Again** after voice stopped, **Use It Here** when another chat
 voice (one chat at a time has it), **Allow Microphone** when the microphone is
 blocked. In Kollab.app that button opens the Mac's microphone settings. The line goes
 away when you start to type.
+
+Voice waits while you think: a pause ends your turn after 0.7 to 4 seconds, and it learns
+from how you talk where in that range to wait.
+
+Speech leaves out what nobody says aloud. A path is "a file" or "a folder", a web address is
+"a link", a commit id is "a commit", v0.36.1 is "version zero point thirty-six point one" and
+85% is "eighty-five percent". Code blocks, emoji and struck-out text are not said. The chat
+still shows the reply as it was written.
 
 Brief event-stream interruptions reconnect automatically, and healthy voice
 events reset the retry delay. PhoneLink calls stay active while the phone bridge
@@ -386,13 +402,12 @@ directories and custom voice prompts are user-owned files and are preserved.
 
 ## Voice Prompt settings
 
-Settings → Voice → Voice Prompt in the web UI, or `/voice config` in the terminal, holds three settings. They change
-spoken replies only; typed messages never see them.
+Settings → Voice → Voice Prompt in the web UI, or `/voice config` in the terminal, holds three settings. The agent
+gets them while you listen to it, and never otherwise.
 
-- **Instructions**: text added to the instructions of every spoken reply, up to 32 KiB. Clear it to go back to the
-  default: "You are speaking out loud. Answer in short natural sentences, no markdown, no lists, no code blocks. Say
-  what you did, not how you did it." It is saved as `~/.kollab/prompt-overrides/voice/default.md`, the file the
-  engine's `PUT /voice/settings/prompt` writes.
+- **Instructions**: how the agent should talk, up to 32 KiB. Clear it to go back to the default: "Say what you did, not
+  how you did it." It is saved as `~/.kollab/prompt-overrides/voice/default.md`, the file the engine's
+  `PUT /voice/settings/prompt` writes. How to use the speak tool is not part of it: Kollab tells the agent that itself.
 - **Personality**: Max Gen Z (the default), Neutral or Professional. Saved as `voice.livekit.personality` in
   `~/.kollab/config.json`.
 - **Reasoning**: Off (the default, and the fastest) or Low. Saved as `voice.livekit.reasoning` in

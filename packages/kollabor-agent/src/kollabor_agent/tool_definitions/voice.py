@@ -7,6 +7,38 @@ from ..tool_registry import get_registry
 def register_all():
     get_registry().register(
         ToolDefinition(
+            name="speak",
+            xml_tag="speak",
+            category="voice",
+            description=(
+                "Say something out loud to the user. They hear only what you say with this tool. "
+                "Everything else you write stays on the screen."
+            ),
+            parameters=[
+                ToolParameter(
+                    name="text",
+                    type="string",
+                    description=(
+                        "One or two short sentences, the way people talk. "
+                        "Never paths, links, code, ids or lists."
+                    ),
+                    required=True,
+                ),
+                ToolParameter(
+                    name="quiet",
+                    type="boolean",
+                    description="True when you will say nothing more until you are done.",
+                ),
+            ],
+            xml_form="mixed",
+            xml_attributes=["quiet"],
+            xml_body_param="text",
+            requires_permission=False,
+            expose_native=False,  # offered only while voice mode is on (QueueProcessor._native_tools_for_turn)
+        )
+    )
+    get_registry().register(
+        ToolDefinition(
             name="voice-out",
             xml_tag="voice_out",
             category="voice",

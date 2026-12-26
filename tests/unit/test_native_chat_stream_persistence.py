@@ -40,13 +40,11 @@ def _native_processor(history, conversation_logger, stop_reason):
     processor.api_service = SimpleNamespace(last_stop_reason="")
     processor.active_voice = None
     processor.active_origin_context = None
-    processor._open_voice_turn = None
     processor._stop_hook_continuations = 0
     processor._stop_hook_active = False
     processor._first_turn_nudge_budget = 0
     processor._last_tool_error_sig = None
     processor.active_request_ids = ()
-    processor._after_turn = []
     processor._turn_token = None
     processor.tool_executor = SimpleNamespace(yes_approvals=None)
     processor._add_message_fn = lambda message, **_: history.append(message)

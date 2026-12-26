@@ -15,7 +15,7 @@ import traceback
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Tuple
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from kollabor_agent.execution_context import remote_task_id
 from kollabor_agent.tool_executor import ToolExecutionResult
@@ -234,6 +234,18 @@ def first_turn_stall_signature(response_text: str) -> tuple[str, str] | None:
     return None
 
 
+def _same_live_room(older: Any, newer: Any) -> bool:
+    """Two grants that hold, from one LiveKit room: its user went on talking (#3506)."""
+    return (
+        validate_voice_admission_context(older)
+        and validate_voice_admission_context(newer)
+        and all(
+            older.get(key) == newer.get(key)
+            for key in ("voice_session_id", "generation", "voice_tool_policy")
+        )
+    )
+
+
 def merge_livekit_origin_contexts(messages: List[Any]) -> dict[str, Any] | None:
     contexts = [
         item.origin_context
@@ -256,19 +268,7 @@ def merge_livekit_origin_contexts(messages: List[Any]) -> dict[str, Any] | None:
     # authority for the combined LLM turn.
     if len(contexts) != len(messages):
         return fail_closed()
-    if any(not validate_voice_admission_context(context) for context in contexts):
-        return fail_closed()
-
-    signatures = {
-        (
-            context.get("voice_session_id"),
-            context.get("generation"),
-            context.get("turn_id"),
-            context.get("voice_tool_policy"),
-        )
-        for context in contexts
-    }
-    if len(signatures) != 1:
+    if not all(_same_live_room(contexts[0], context) for context in contexts):
         return fail_closed()
 
     selected_context = dict(contexts[-1])
@@ -682,6 +682,12 @@ class QueueProcessor:
     - All queue state owned by this class (accessed via properties on LLMService)
     """
 
+    # Set by the coordinator (#3506): whether the user listens to this agent right now.
+    voice_mode: Any = None
+    _unsaid_answer: str | None = None  # the next round's reminder to say the answer
+    _said_it_all: bool = False  # the last round ended on a spoken line, and no more was promised
+    _spoken_turn: bool | None = None  # the running turn began with the user's voice
+
     def __init__(
         self,
         conversation_history: List[ConversationMessage],
@@ -821,9 +827,6 @@ class QueueProcessor:
         self.active_origin_context: dict[str, Any] | None = None
         self._turn_token: Any = None  # current_turn stamp (_stamp_turn)
         self.active_request_ids: tuple[str, ...] = ()  # what the running batch answers (#551)
-        self._open_voice_turn: str | None = None  # a voice turn with rounds still to run
-        self._after_turn: list[tuple[str, Callable[[], Awaitable[Any]]]] = []  # see after_turn
-        self._after_turn_flush: asyncio.Task | None = None
         self._queued_terminal_tasks: set[asyncio.Task] = set()
         self._cancel_processing = False
         self._cancel_generation = 0
@@ -908,13 +911,17 @@ class QueueProcessor:
         return self._cancel_generation
 
     @property
-    def open_voice_turn(self) -> str | None:
-        """The voice turn with rounds still to run, if any."""
-        return self._open_voice_turn
-
-    @property
     def cancel_origin(self) -> CancellationOrigin | None:
         return self._cancel_origin
+
+    @property
+    def voice_model_origin(self) -> dict[str, Any] | None:
+        """The origin context whose voice settings pick the running turn's model.
+
+        Only a turn that began with the user's voice has one: spoken words that join a
+        typed turn never change its model halfway (#3506).
+        """
+        return self.active_origin_context if self._spoken_turn else None
 
     def request_cancellation(
         self, *, origin: CancellationOrigin, preserve_queued: bool = False
@@ -1566,6 +1573,7 @@ class QueueProcessor:
                 await self._end_dropped_persisted(message)
                 raise asyncio.QueueFull
             self.processing_queue.put_nowait(message)
+            self._list_waiting_words(message)
             return True
         self._queue_metrics["total_enqueue_attempts"] += 1
 
@@ -1618,6 +1626,29 @@ class QueueProcessor:
             return False
         await self._publish_plugin_stream_input(message)
         return True
+
+    def _list_waiting_words(self, item: QueuedInput) -> None:
+        """While a turn runs, the chat lists spoken words that wait for its next step (#3506)."""
+        origin = item.origin_context
+        if (
+            not self.is_processing
+            or len(item.request_ids) != 1
+            or not isinstance(origin, dict)
+            or not is_voice_origin(origin)
+            or origin.get("voice_hidden") is True
+        ):
+            return
+        words = content_to_text(item.content)
+        publish_semantic(
+            self.renderer,
+            "user_message",
+            role="user",
+            text=words,
+            display_text=words,
+            request_id=item.request_ids[0],
+            input_id=item.request_ids[0],
+            chat_stream_trigger_llm=True,
+        )
 
     async def _publish_plugin_stream_input(self, item: Any) -> None:
         """Publish a triggered plugin row only after its queue outcome is known."""
@@ -1753,8 +1784,8 @@ class QueueProcessor:
             ),
         }
 
-    def _queued_plugin_input(self, request_id: str) -> TaggedInput | None:
-        """Find one exact plugin input still held by the native queue."""
+    def _queued_plugin_input(self, request_id: str) -> TaggedInput | QueuedInput | None:
+        """Find one exact input the chat lists as queued: a plugin's, or spoken words."""
         queue = getattr(self, "processing_queue", None)
         entries = getattr(queue, "_queue", None)
         if entries is None:
@@ -1763,16 +1794,15 @@ class QueueProcessor:
             (
                 item
                 for item in entries
-                if isinstance(item, TaggedInput)
+                if getattr(item, "request_ids", None) == (request_id,)
                 and not isinstance(item, QueueHandoffInput)
-                and item.stream_origin == "plugin"
-                and item.request_ids == (request_id,)
+                and (isinstance(item, QueuedInput) or item.stream_origin == "plugin")
             ),
             None,
         )
 
     async def cancel_queued_plugin_input(self, request_id: str) -> bool:
-        """Cancel one exact, queued plugin input and persist its outcome."""
+        """Cancel one exact, queued input (_queued_plugin_input) and persist its outcome."""
         if not isinstance(request_id, str) or not request_id:
             return False
         item = self._queued_plugin_input(request_id)
@@ -1782,6 +1812,8 @@ class QueueProcessor:
         queue._queue.remove(item)
         queue.task_done()
         queue._wakeup_next(queue._putters)
+        if isinstance(item, QueuedInput):
+            revoke_voice_admission_context(item.origin_context)
         await self._persist_native_input_outcomes((request_id,), "cancelled")
         return True
 
@@ -2071,6 +2103,7 @@ class QueueProcessor:
         if self.cancel_processing:
             self.clear_stale_cancellation(self.cancel_generation)
         self._active_drain_cancellation = None
+        self._spoken_turn = None
         self.is_processing = True
         self.current_processing_tokens = 0
         self.processing_start_time = time.time()
@@ -2315,16 +2348,11 @@ class QueueProcessor:
                         await self._end_requests(self.last_turn_error)
                         break
 
-                # Done, cancelled or cut off by new input: no round of it is left.
-                self._open_voice_turn = None
                 if self.turn_completed or self.cancel_processing:
                     # Its grant ends with it. Only a turn cut off by new input
                     # carries on, merged fail-closed in process_message_batch.
                     revoke_voice_admission_context(self.active_origin_context)
                     self.active_origin_context = None
-                if self._after_turn:
-                    async with self._turn_lock:
-                        await self._run_after_turn()
 
                 if self.turn_completed or self.cancel_processing:
                     clear_native_turn_context()
@@ -2350,9 +2378,6 @@ class QueueProcessor:
             self._drained_handoff_items = ()
             self._drained_handoff_started = False
             self.is_processing = False  # ends the chain (note_chain_end)
-            self._open_voice_turn = None
-            if self._after_turn:  # a drain that died: its turn's cut lands once the lock is free
-                self._after_turn_flush = asyncio.create_task(self._flush_after_turn())
             self.current_processing_tokens = 0
             self.processing_start_time = None
 
@@ -2520,18 +2545,20 @@ class QueueProcessor:
                     != previous_origin_context.get("admission_capability")
                 )
             ):
+                carries_on = _same_live_room(previous_origin_context, merged_origin_context)
                 revoke_voice_admission_context(previous_origin_context)
-                if isinstance(merged_origin_context, dict):
-                    revoke_voice_admission_context(merged_origin_context)
-                # Its reply goes to the voice turn in it, else to the one it cut off.
-                turn_id = _voice_turn_id(merged_origin_context) or _voice_turn_id(previous_origin_context)
-                merged_origin_context = (
-                    _invalid_voice_context(turn_id)
-                    if turn_id or previous_origin_context.get("source") != DEVICE_VOICE_SOURCE
-                    else _invalid_device_voice_context()
-                )
+                if not carries_on:
+                    if isinstance(merged_origin_context, dict):
+                        revoke_voice_admission_context(merged_origin_context)
+                    turn_id = _voice_turn_id(merged_origin_context) or _voice_turn_id(previous_origin_context)
+                    merged_origin_context = (
+                        _invalid_voice_context(turn_id)
+                        if turn_id or previous_origin_context.get("source") != DEVICE_VOICE_SOURCE
+                        else _invalid_device_voice_context()
+                    )
             self.active_origin_context = merged_origin_context
-            self._open_voice_turn = _voice_turn_id(merged_origin_context)
+            if self._spoken_turn is None:
+                self._spoken_turn = _voice_turn_id(merged_origin_context) is not None
             combined_message = combine_message_contents(
                 [m.content if isinstance(m, (QueuedInput, TaggedInput)) else m for m in messages]
             )
@@ -2939,7 +2966,6 @@ class QueueProcessor:
         # The lock serializes turns; the second caller waits for the first
         # to finish rather than running concurrently.
         async with self._turn_lock:
-            await self._run_after_turn()  # a talk-over's cut of an earlier turn lands first
             self.last_turn_error = None
             self.last_turn_error_code = None
             self.last_turn_error_class = None
@@ -2997,8 +3023,6 @@ class QueueProcessor:
                     )
                     self.active_request_ids = ()
                     self._stamp_turn(None)
-                if self._after_turn:  # queued while this round ran: lands once the lock is free
-                    self._after_turn_flush = asyncio.create_task(self._flush_after_turn())
                 raise
             if (
                 getattr(self, "turn_completed", False)
@@ -3030,7 +3054,6 @@ class QueueProcessor:
                         "Could not persist completed model history (%s)",
                         type(exc).__name__,
                     )
-            await self._run_after_turn()  # and what was queued while this round ran
             return parent_uuid
 
     def _mark_unsupported_model_if_needed(self, error: BaseException) -> None:
@@ -3057,10 +3080,17 @@ class QueueProcessor:
             )
 
     def _native_tools_for_turn(self) -> list[dict[str, Any]] | None:
-        """Overlay the room schema on this invitation, never on the cached role."""
+        """Overlay the room schema on this invitation, never on the cached role.
+
+        While the user listens, the speak tool comes along (#3506).
+        """
         tools = self._native_tools_handler.tools
         ids = self.active_request_ids
-        if tools is None or len(ids) != 1 or not ROOM_INPUT.fullmatch(ids[0]):
+        if tools is None:
+            return None
+        if len(ids) != 1 or not ROOM_INPUT.fullmatch(ids[0]):
+            if self.voice_mode is not None and self.voice_mode.on:
+                tools = [*tools, self.voice_mode.tool()]
             return tools or None
         if any(tool["name"] == "room_reply" for tool in tools):
             return tools
@@ -3079,6 +3109,16 @@ class QueueProcessor:
         # Whether any of this turn's provider calls showed part of its reply:
         # the model fallback never asks a new model for a reply seen in part (#548).
         self._reply_streamed = False
+
+        # The last reply answered spoken words only in writing (#3506). Words that
+        # came since take its place: the agent answers those.
+        unsaid, self._unsaid_answer = self._unsaid_answer, None
+        if unsaid and not user_message_provided:
+            self._add_message_fn(
+                ConversationMessage(role="user", content=unsaid, metadata={"hidden": True}),
+                parent_uuid=current_parent_uuid,
+            )
+        said_it_all, self._said_it_all = self._said_it_all and not user_message_provided, False
 
         # Context service: signal new turn for curator throttling
         context_svc = None
@@ -3214,6 +3254,17 @@ class QueueProcessor:
 
                 self._attach_context(injections)
 
+            if self.voice_mode is not None:
+                started = self.processing_start_time
+                self._attach_context([
+                    ("voice", self.voice_mode.state_note(
+                        native_tools=self._native_tools_handler.tools is not None
+                    )),
+                    *(("", note) for note in self.voice_mode.once_notes(
+                        working_for=time.time() - started if started else 0.0
+                    )),
+                ])
+
             # Call LLM API via streaming handler (with auto-continuation on truncation)
             MAX_CONTINUATIONS = 3
             continuation_count = 0
@@ -3274,6 +3325,7 @@ class QueueProcessor:
                 is_cancelled_fn=lambda: self.cancel_processing,
                 native_tools_provider=tool_provider,
                 turn_id=root_turn_id,
+                **({"may_be_empty": True} if said_it_all else {}),
             )
             # Auto-continue if response was truncated (stop_reason=length)
             continuation_msg_count = 0
@@ -3574,6 +3626,8 @@ class QueueProcessor:
                 # execute tools whose result would require another model call.
                 has_native_tools = False
                 raw_tool_calls = []
+            if said_it_all and not has_native_tools and not (response or "").strip():
+                response = "."  # as a model that was asked for a period ends its turn (SAID)
 
             # Step 2: Parse ALL tags from response text (always runs)
             thinking_duration = time.time() - thinking_start
@@ -3669,6 +3723,17 @@ class QueueProcessor:
             if turn_complete:
                 self.turn_completed = True
                 logger.debug("Plugin requested turn completion")
+            elif (
+                self.voice_mode is not None
+                and self.turn_completed
+                and not self.cancel_processing
+                and not self.pipe_turn_limit_reached
+                and clean_response.strip(" .\n")
+                and self.processing_queue.empty()  # their next words come first
+            ):
+                self._unsaid_answer = self.voice_mode.unsaid_answer()
+                if self._unsaid_answer:
+                    self.turn_completed = False  # one more round, to say it
 
             # A reply with XML tool tags: its streamed tokens carried the raw
             # tags, so non-terminal clients get its clean text too. The engine
@@ -3691,7 +3756,7 @@ class QueueProcessor:
             if suppress_display:
                 logger.info("Hub consumed response, display suppressed")
             elif (
-                getattr(self, "active_voice", None)
+                (getattr(self, "active_voice", None) or (self.voice_mode is not None and self.voice_mode.on))
                 and clean_response.strip() == "."
                 and not tool_execution_pending
             ):
@@ -3846,6 +3911,7 @@ class QueueProcessor:
             # entered history, the provider guard can only trim whole messages
             # and may lose the native call owner.
             all_tool_results = [*native_results, *xml_tool_results]
+            self._said_it_all = self.voice_mode is not None and self.voice_mode.said_it_all(all_tool_results)
             history_limit = self._tool_history_limit_chars(
                 response=response,
                 raw_tool_calls=raw_tool_calls,
@@ -4207,7 +4273,7 @@ class QueueProcessor:
                             "context_window_exceeded": context_window_exceeded,
                             "message": error_msg,
                             "streamed": streamed,
-                            "job": "default",
+                            "job": "voice" if self.voice_model_origin else "default",
                         },
                         "llm_service",
                     )
@@ -4241,6 +4307,7 @@ class QueueProcessor:
             self.active_voice = None
             revoke_voice_admission_context(self.active_origin_context)
             self.active_origin_context = None
+            self._spoken_turn = None
             self._error_retried = False
             stop_reason = self._terminal_stop_reason()
             await self._persist_native_input_outcomes(
@@ -4273,11 +4340,8 @@ class QueueProcessor:
     def _stamp_turn(self, turn_id: str | None, request_ids: tuple[str, ...] = ()) -> None:
         """Every event of a turn carries the ids it answers, its turn_complete last.
 
-        The Engine streams a voice turn's reply by its id (request_id): the
-        next turn's stream starts before a talked-over turn's late events are
-        out, and its turn_complete would end that stream before the reply. A
-        chat message sent while another turn runs is followed the same way by
-        its request id (request_ids, #551).
+        A client follows its message by its id: a voice turn's is request_id, a
+        chat message's sent while another turn runs is in request_ids (#551).
         """
         token, self._turn_token = self._turn_token, None
         if token is not None:
@@ -4293,9 +4357,10 @@ class QueueProcessor:
             self._turn_token = current_turn.set({**current_turn.get(), **fields})
 
     def _voice_turn_metadata(self) -> dict[str, Any]:
-        """Which voice turn a reply belongs to: a talk-over after it finished cuts
-        it to the part that was heard (LocalStateService.record_interrupted_voice_reply)."""
+        """Marks a reply to a user who listens: its lone "." is never shown (turn_display_texts)."""
         turn_id = _voice_turn_id(self.active_origin_context)
+        if turn_id is None and self.voice_mode is not None and self.voice_mode.on:
+            turn_id = "voice-mode"  # typed words, or a hub message
         return {"voice_turn_id": turn_id} if turn_id else {}
 
     @staticmethod
@@ -4320,44 +4385,12 @@ class QueueProcessor:
             return "end_turn"
         return reason
 
-    def after_turn(self, voice_turn: str, work: Callable[[], Awaitable[Any]]) -> None:
-        """Run `work` under the turn lock once `voice_turn` has no round left to run.
-
-        A turn writes its tool calls and their results under the lock, so a
-        history edit made in `work` never lands between them. Never waits: the
-        work is queued, holding nothing, and runs as the round holding the lock
-        ends (one that raised leaves it to a task, once the lock is free), as its
-        own turn ends, or first thing in the next round; with no round running,
-        right after this returns. No later round starts before it.
-        """
-        self._after_turn.append((voice_turn, work))
-        if self._open_voice_turn != voice_turn and not self._turn_lock.locked():
-            self._after_turn_flush = asyncio.create_task(self._flush_after_turn())
-
-    async def _flush_after_turn(self) -> None:
-        async with self._turn_lock:
-            await self._run_after_turn()
-
-    async def _run_after_turn(self) -> None:
-        """The queued work whose turn has no round left (under the turn lock),
-        with what is queued while it runs: nothing starts a flush meanwhile."""
-        while due := [work for turn, work in self._after_turn if turn != self._open_voice_turn]:
-            self._after_turn = [item for item in self._after_turn if item[0] == self._open_voice_turn]
-            for work in due:
-                try:
-                    await work()
-                except Exception:
-                    logger.exception("work queued after a turn failed")
-
     async def _keep_interrupted_reply(self, parent_uuid: str, shown: str = "") -> None:
         """Keep the reply text a Stop cut off, marked interrupted.
 
         The user watched it stream; without it the next turn answers a question
-        the model no longer remembers asking. A voice turn keeps it too, under
-        its voice turn id: the worker then cuts it to the part that was played
-        (LocalStateService.record_interrupted_voice_reply). A Stop during the
-        call cuts its stream; one while tools run leaves `shown`, the reply on
-        screen.
+        the model no longer remembers asking. A Stop during the call cuts its
+        stream; one while tools run leaves `shown`, the reply on screen.
         """
         take = getattr(self._streaming_handler, "take_interrupted_text", None)
         text = take() if callable(take) else ""

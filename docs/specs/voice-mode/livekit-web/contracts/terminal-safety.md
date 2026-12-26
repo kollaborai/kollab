@@ -3,6 +3,11 @@
 Status: FROZEN FOR IMPLEMENTATION per Marco's locked decisions in
 [#295 comment](https://github.com/kollaborai/kollab/issues/295#issuecomment-6348343853).
 
+The spoken confirmation below was built differently: the agent asks in its own words
+and the user's yes runs the call ("Approvals by voice" in
+`docs/specs/issue-301-livekit-voice-cutover.md`). There is no `voice.permission`
+event (#3506). The deny gate and its order stand.
+
 ## PURPOSE
 
 Expose one repository-rooted terminal capability through ordinary Kollab agent

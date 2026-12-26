@@ -190,6 +190,8 @@ class VoiceToolExecutionGuard:
         """``approved``: the user's yes OK'd this call; it still passes every hard block."""
         if not is_voice_origin(execution_context):
             return VoiceToolDecision(allowed=True)
+        if tool_data.get("type") == "speak":  # it only talks, in a room the user opened
+            return VoiceToolDecision(allowed=True)
         if not validate_voice_origin(execution_context):
             return self._deny("command_blocked", "Voice origin lacks a valid server admission capability.")
         if not self._has_valid_binding_context(execution_context):

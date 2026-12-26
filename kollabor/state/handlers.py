@@ -792,8 +792,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
 
     async def _cancel_current_request(params: dict[str, Any]) -> dict[str, Any]:
         try:
-            turn = params.get("voice_turn_id")
-            return await state_service.cancel_current_request(voice_turn_id=str(turn) if turn else None)
+            return await state_service.cancel_current_request()
         except Exception as e:
             return _error_result(e)
 
@@ -1082,15 +1081,13 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
 
     handlers["state.voice_admission"] = _voice_admission
 
-    async def _voice_interrupted_reply(params):
+    async def _voice_mode(params):
         try:
-            return await state_service.record_interrupted_voice_reply(
-                str(params.get("turn_id") or ""), str(params.get("text") or "")
-            )
+            return await state_service.set_voice_mode(params.get("on"), str(params.get("style") or ""))
         except Exception as e:
             return {"error": str(e)}
 
-    handlers["state.voice_interrupted_reply"] = _voice_interrupted_reply
+    handlers["state.voice_mode"] = _voice_mode
     async def _acp_configure_mcp(params):
         return await state_service.configure_client_mcp(params.get("servers") or [])
     handlers["state.acp_configure_mcp"] = _acp_configure_mcp
