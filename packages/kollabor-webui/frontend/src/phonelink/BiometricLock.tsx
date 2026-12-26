@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { KollabLogo } from "@/components/icons/kollab-logo";
 import { inStoreDemo } from "@/utils/page-route";
@@ -96,7 +97,8 @@ function PhoneAppSecurityBoundaryContent({ children }: { children: ReactNode }) 
       <div className="contents" aria-hidden={locked || undefined} inert={locked || undefined}>
         {children}
       </div>
-      {locked ? <BiometricLockScreen busy={busy} error={error} onUnlock={() => void unlock()} /> : null}
+      {/* Next to the app, where dialogs and drawers open too: from inside the app the lock can not cover them (#3630). */}
+      {locked ? createPortal(<BiometricLockScreen busy={busy} error={error} onUnlock={() => void unlock()} />, document.body) : null}
     </>
   );
 }
@@ -115,7 +117,11 @@ export function BiometricLockScreen({
       role="dialog"
       aria-modal="true"
       aria-labelledby="phone-biometric-lock-title"
-      className="fixed inset-0 z-[2147483646] flex min-h-dvh items-center justify-center bg-background px-6 pt-[calc(1.5rem+var(--safe-top))] pb-[calc(1.5rem+var(--safe-bottom))] text-center"
+      data-app-lock
+      // An open dialog hides the page beside it from screen readers, switches off touches there, and closes on one.
+      data-radix-aria-hidden-exclude
+      onPointerDown={(event) => event.stopPropagation()}
+      className="pointer-events-auto fixed inset-0 z-[2147483646] flex min-h-dvh items-center justify-center bg-background px-6 pt-[calc(1.5rem+var(--safe-top))] pb-[calc(1.5rem+var(--safe-bottom))] text-center"
     >
       <div className="flex w-full max-w-sm flex-col items-center gap-6">
         <KollabLogo className="h-16 w-28 text-highlight" />
