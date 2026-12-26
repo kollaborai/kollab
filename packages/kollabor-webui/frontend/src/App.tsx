@@ -1693,8 +1693,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setSessions(nextSessions);
       // The error notice describes the chat that was open when it happened; opening another clears it.
       setActiveId(sessionId);
-      setNotificationNotice(null);
       setError(null);
+      setNotificationNotice(null);
       setOpening(null);
       return true;
     } catch (reason) {
