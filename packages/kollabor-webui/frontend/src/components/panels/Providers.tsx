@@ -428,8 +428,8 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
         {loadouts.length ? (
           <div className="lg:hidden">
             <Tabs value={mobileJob} onValueChange={(value) => setMobileJob(value as JobName)} className="mb-2">
-              <TabsList aria-label="Profile Job" className="w-full justify-start rounded-none border-b bg-transparent p-0 text-foreground">
-                {JOBS.map((job) => <TabsTrigger key={job.id} value={job.id} className="flex-none rounded-none px-2.5 data-[state=active]:border-b-2 data-[state=active]:border-highlight data-[state=active]:bg-transparent data-[state=active]:shadow-none">{job.label}</TabsTrigger>)}
+              <TabsList aria-label="Profile Job" className="w-full justify-start border-b">
+                {JOBS.map((job) => <TabsTrigger key={job.id} value={job.id} className="flex-none px-2.5">{job.label}</TabsTrigger>)}
               </TabsList>
             </Tabs>
             <div className="flex flex-col gap-1.5">

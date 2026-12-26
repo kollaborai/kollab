@@ -162,10 +162,15 @@ class LoginCommandHandler(BaseCommandHandler):
             make_default = bool(getattr(altview, "result_make_default", False))
 
             profile_name = "openai-oauth"
+            not_saved = ""
             if self.profile_manager:
                 from kollabor_ai.oauth.profile import save_openai_oauth_profile
 
-                save_openai_oauth_profile(self.profile_manager, tokens, model)
+                try:
+                    save_openai_oauth_profile(self.profile_manager, tokens, model)
+                except RuntimeError as exc:
+                    # The login view has stored the sign-in, so it counts; only its model is not saved.
+                    not_saved = f"\n  saved:   no ({exc}; the next launch can use another model)"
 
                 # Switch through StateService when available. In attach mode
                 # this is an RPC to the daemon, which owns the real provider,
@@ -178,7 +183,7 @@ class LoginCommandHandler(BaseCommandHandler):
                     state_service, "set_active_profile"
                 ):
                     await state_service.set_active_profile(
-                        profile_name, persist=make_default
+                        profile_name, persist=make_default, model=model
                     )
                 else:
                     llm = self.llm_service
@@ -215,6 +220,7 @@ class LoginCommandHandler(BaseCommandHandler):
                     f"  endpoint: chatgpt.com/backend-api/codex\n"
                     f"  expires: {expires_str}\n"
                     f"{default_note}"
+                    f"{not_saved}"
                     f"{models_note}"
                 ),
                 display_type="success",

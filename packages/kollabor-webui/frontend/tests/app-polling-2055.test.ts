@@ -13,28 +13,25 @@ function between(start: string, end: string): string {
 describe("App session polling (#2055)", () => {
   it("keeps profile fetching out of the session list and routine polling", () => {
     const sessions = between("const loadSessions = useCallback", "const loadProfiles =");
-    const polling = between("const pollTimerRef = { current: null as number | null };", "// A page served from an older");
+    const polling = between("= startBackgroundPoll(", "// A page served from an older");
 
     expect(sessions).toContain("api.listSessions(signal)");
     expect(sessions).not.toContain("listProfiles");
     expect(polling).not.toContain("listProfiles");
   });
 
-  it("delays the first poll, skips hidden tabs, and backs off after failures", () => {
-    const polling = between("const pollTimerRef = { current: null as number | null };", "// A page served from an older");
+  it("reads the sessions in the background poll, less often in the phone app", () => {
+    // When it asks is checked in background-poll-2161.test.ts.
+    const polling = between("const every = ", "// A page served from an older");
 
-    expect(polling.indexOf("await waitPollDelay(delayMs)")).toBeLessThan(
-      polling.indexOf("while (!controller.signal.aborted)"),
-    );
-    expect(polling).toContain('document.visibilityState !== "hidden"');
-    expect(polling).toContain("Math.min(delayMs * 2, 30_000)");
-    expect(polling).toContain("loadSessions(controller.signal)");
+    expect(polling).toContain("await loadSessions(signal)");
+    expect(polling).toContain("inPhoneApp(location.pathname) ? 15_000 : 3_000");
   });
 
   it("coalesces a burst of session events into one refresh", () => {
     const events = between(
       "// The trajectory view reloads on refreshSignal",
-      "const poll = async () => {",
+      "= startBackgroundPoll(",
     );
 
     expect(events).toContain("refreshTimer !== null");
