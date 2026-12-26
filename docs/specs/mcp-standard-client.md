@@ -1081,8 +1081,14 @@ streams, or a real provider; the keyring in the process fixture is simulated.
   The internal guard now accepts a stop callback under the identity gate and
   waits for it even when the caller is cancelled. Offline fixtures exercise
   cancellation, failed stops, remaining connections and unrelated identities.
-  The engine does not yet supply the callback or verify session identities,
-  so the experimental removal route remains disabled.
+  The agent can now compare a live connection's existing credential identity
+  and OAuth-directory device/inode against a requested owner before stopping it;
+  it refuses mixed or unidentifiable work. Offline fixtures cover same-name
+  endpoint shadows, separate storage roots and failed stops. This check is not
+  exposed over daemon RPC yet. RPC timeouts can leave a stop request in flight,
+  so a durable operation fence and confirmed cleanup are needed before the
+  engine can safely supply the callback. The experimental removal route remains
+  disabled.
 - Delete only the inventoried generations and their legacy records. Keep the
   inventory and active pointer until all corresponding secret removals have been
   confirmed in every applicable store; an unavailable keyring, locked vault,

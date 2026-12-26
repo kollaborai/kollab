@@ -808,6 +808,57 @@ class MCPIntegration:
                 if server_name in getattr(self, "_pending_mcp_cleanup", {}):
                     raise ValueError("MCP server did not stop")
 
+    async def disconnect_mcp_identity(self, server_name: str, identity: str, scope: str) -> str:
+        """Stop only live work belonging to one credential identity and owner."""
+        if (not isinstance(server_name, str) or not server_name or len(server_name) > 64
+                or not isinstance(identity, str) or re.fullmatch(r"mcp-oauth-[0-9a-f]{64}", identity) is None
+                or not isinstance(scope, str) or re.fullmatch(r"[0-9]{1,32}:[0-9]{1,32}", scope) is None):
+            raise ValueError("MCP connection identity is unavailable")
+        async with self._mcp_reload_lock():
+            attempts = [(attempt_id, attempt) for attempt_id, attempt in self._oauth_attempts.items()
+                        if attempt[0] == server_name]
+            candidates = [connection for connection in (
+                self.server_connections.get(server_name), self._pending_mcp_cleanup.get(server_name),
+                *(getattr(attempt[2], "_kollab_mcp_connection", None) for _, attempt in attempts),
+            ) if connection is not None]
+            if attempts and any(getattr(attempt[2], "_kollab_mcp_connection", None) is None for _, attempt in attempts):
+                raise ValueError("MCP server stop is unconfirmed")
+            known = {id(connection) for connection in candidates}
+            if any(getattr(connection, "server_name", None) == server_name and id(connection) not in known
+                   for connection in self._active_connections):
+                raise ValueError("MCP server stop is unconfirmed")
+            if not candidates:
+                return "unrelated"
+            matches = []
+            for connection in candidates:
+                if isinstance(connection, MCPServerConnection):
+                    matches.append(False)
+                    continue
+                url = getattr(connection, "url", None)
+                if not isinstance(url, str) or not url:
+                    raise ValueError("MCP connection identity is unavailable")
+                matches.append(secrets.compare_digest(MCPTokenStorage._identity(server_name, url), identity))
+            if not any(matches):
+                return "unrelated"
+            if not all(matches):
+                raise ValueError("MCP server identity changed")
+
+            root = get_config_directory() / "oauth"
+            registry = MCPConnectionRegistry(root, server_name, candidates[0].url)
+            await asyncio.to_thread(registry.ensure_ownership)
+            info = await asyncio.to_thread(root.lstat)
+            if not stat.S_ISDIR(info.st_mode) or not info.st_ino:
+                raise ValueError("MCP credential ownership is unavailable")
+            if not secrets.compare_digest(f"{info.st_dev}:{info.st_ino}", scope):
+                return "unrelated"
+            for attempt_id, _attempt in attempts:
+                await self.cancel_mcp_authorization(attempt_id)
+            async with self._server_connection_lock(server_name):
+                await self._disconnect_mcp_server_unlocked(server_name, allow_missing=True)
+                if server_name in self._pending_mcp_cleanup:
+                    raise ValueError("MCP server did not stop")
+            return "stopped"
+
     async def _disconnect_mcp_server_unlocked(self, server_name: str, *, allow_missing: bool = False) -> None:
         """Disconnect one server for this integration without changing config."""
         server_config = self.mcp_servers.get(server_name)
