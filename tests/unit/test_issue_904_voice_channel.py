@@ -17,6 +17,7 @@ from plugins.hub.network_attach import ATTACH_DATA, ATTACH_VOICE, AttachRefused,
 from plugins.hub.relay_agent import RelayAgentBridge
 from plugins.hub.relay_state import RelayError
 from plugins.hub.secure_conversation import MAX_WIRE_PACKET_BYTES
+from tests.unit.test_network_attach import Pair, _opened
 from tests.unit.test_relay_agent_bridge import handle
 
 
@@ -135,6 +136,18 @@ async def test_a_talk_ends_when_trust_is_taken_back(devices):
     writer.write(b"still there?\n")
     assert await asyncio.wait_for(reader.read(), 10) == b""
     writer.close()
+
+
+@pytest.mark.asyncio
+async def test_both_ends_may_close_at_once():
+    """A talk ends on both ends. Each one waited until the other had heard of it, and all else between the two waited too."""
+    pair = Pair(latency=0.05)
+    await pair.start_agent()
+    await _opened(pair)
+    ends = [(side, *side._channels.values()) for side in (pair.mac, pair.server)]
+    await asyncio.wait_for(asyncio.gather(*(side._close(channel, tell_peer=True) for side, channel in ends)), 3)
+    assert not pair.mac._channels and not pair.server._channels
+    await pair.stop()
 
 
 @pytest.mark.asyncio

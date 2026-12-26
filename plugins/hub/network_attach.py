@@ -371,7 +371,9 @@ class NetworkAttach:
             return await self._accept(peer, channel_id, payload, voice=method == ATTACH_VOICE)
         channel = self._channels.get((peer, channel_id))
         if method == ATTACH_CLOSE:
-            if channel is not None:
+            # An end that closes too waits for the peer to hear of it. If it
+            # waited for its own close here, both would wait for each other.
+            if channel is not None and channel.close_task is None:
                 await self._close(channel, tell_peer=False)
             return {"closed": True}
         if method != ATTACH_DATA:
