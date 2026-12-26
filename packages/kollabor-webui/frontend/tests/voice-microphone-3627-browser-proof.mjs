@@ -68,8 +68,9 @@ try {
   })[path.extname(file)] ?? "application/octet-stream";
   const sendFile = async (response, file) => {
     try {
+      const body = await readFile(file);
       response.writeHead(200, { "Content-Type": contentType(file) });
-      response.end(await readFile(file));
+      response.end(body);
     } catch {
       response.writeHead(404);
       response.end();
@@ -119,12 +120,12 @@ try {
   for (const group of [sizes.filter((size) => !size.touch), sizes.filter((size) => size.touch)]) {
     const firstSize = group[0];
     const context = await browser.newContext({
-        viewport: { width: firstSize.width, height: firstSize.height },
-        deviceScaleFactor: 1,
-        reducedMotion: "reduce",
-        isMobile: firstSize.touch,
-        hasTouch: firstSize.touch,
-      });
+      viewport: { width: firstSize.width, height: firstSize.height },
+      deviceScaleFactor: 1,
+      reducedMotion: "reduce",
+      isMobile: firstSize.touch,
+      hasTouch: firstSize.touch,
+    });
     try {
       const page = await context.newPage();
       const pageErrors = [];
