@@ -192,6 +192,7 @@ class Engine:
                         tokenizer=self.processor.tokenizer,
                         generation_config={"do_sample": False},
                         verbose=False,
+                        show_progress_bar=False,
                         all_prefilled_outputs=copy.deepcopy(self.prompt),
                         audio_streamer=streamer,
                         return_speech=False,
