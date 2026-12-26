@@ -31,8 +31,10 @@ from kollabor_ai.profile_manager import (
 from kollabor_ai.providers import (
     AuthenticationError,
     ProviderError,
+    ProviderRegistry,
     ProviderType,
     RateLimitError,
+    create_config_from_profile,
 )
 
 from ..workspace_folder import folder_or_400
@@ -424,15 +426,45 @@ def _remember_sign_in(name: str, profile: LLMProfile, result: Dict[str, Any]) ->
         _HARNESS_SIGN_IN.pop(name, None)
 
 
+def _can_start(fields: Dict[str, Any]) -> bool:
+    """Whether this provider can start: its own start says so (#3353).
+
+    The model is left to the caller, who knows whether a Profile names one for a
+    provider that has none. Call it in a thread: with no event loop there, a start
+    makes its HTTP client, from the key, the address and this computer's proxies and
+    certificates, and does nothing on the network.
+    """
+    try:
+        config = create_config_from_profile({**fields, "model": fields.get("model") or "any"})
+        ProviderRegistry.get_provider_class(config.provider)(config).initialize().send(None)
+    except StopIteration:  # it ran to its end
+        return True
+    except Exception:  # noqa: BLE001 - a start fails on the same error
+        pass
+    return False
+
+
+def _harness_is_here(profile: LLMProfile) -> bool:
+    from kollabor.llm import acp_discovery
+
+    return acp_discovery.can_launch(profile)
+
+
 def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
-    """Return profile metadata safe for list/get/create/update API responses."""
+    """Return profile metadata safe for list/get/create/update API responses.
+
+    Call it in a thread: it can ask the login shell for a harness's program.
+    """
     result = profile.to_dict()
-    if str(getattr(profile, "provider", "")).lower() == "acp":
+    # The provider that runs: the environment can name another one than the saved one.
+    provider = str(result.get("provider", "")).lower()
+    harness = provider == "acp"
+    if harness:
         result["choices_fingerprint"] = _launch_digest(profile)
         checked = _HARNESS_SIGN_IN.get(profile.name)
         if checked and checked[0] == result["choices_fingerprint"]:
             result["sign_in_status"] = checked[1]
-    elif str(getattr(profile, "auth_type", "")).lower() == "oauth":
+    elif provider in ("openai", "openai_responses") and str(getattr(profile, "auth_type", "")).lower() == "oauth":
         from kollabor_ai.oauth.token_storage import stored_login_mark
 
         login_name = None if profile.name == "openai-oauth" else profile.name
@@ -441,6 +473,11 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
             result["sign_in_status"] = "signed_in" if login_mark else "not_signed_in"
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
+    # A harness brings its own sign-in, so only a check that found none speaks against it. It starts by the rule
+    # of ACPOrchestrator.start: saved as one, with a program that is here. The environment alone does not make it one.
+    result["ready"] = result.get("sign_in_status") != "not_signed_in" and (
+        profile.provider == "acp" and _harness_is_here(profile) if harness else _can_start(result)
+    )
     for key in (
         "api_key",
         "api_token",
@@ -469,7 +506,7 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
         )
 
     command = result.pop("command", None)
-    if str(result.get("provider", "")).lower() == "acp":
+    if harness:
         result["acp_command"] = _redacted_acp_command(command)
         result["acp_adapter"] = _safe_acp_adapter(command)
 
@@ -642,11 +679,14 @@ async def list_profiles(workspace: _Workspace = "", session: _Session = ""):
         getattr(pm, "get_invalid_profiles", lambda: {})
     )
     default_loadout = await asyncio.to_thread(_default_loadout, pm, workspace)
+    rows = await asyncio.gather(
+        *(asyncio.to_thread(_redacted_profile_dict, profile) for profile in profiles)
+    )
 
     return {
         "profiles": [
             {
-                **_redacted_profile_dict(profile),
+                **row,
                 "is_builtin": (
                     profile.name in pm.DEFAULT_PROFILES
                     or (
@@ -665,7 +705,7 @@ async def list_profiles(workspace: _Workspace = "", session: _Session = ""):
                 ),
                 "unavailable_models": list(unavailable or []),
             }
-            for profile, unavailable in zip(profiles, unavailable_models)
+            for profile, row, unavailable in zip(profiles, rows, unavailable_models)
         ],
         "active": pm.active_profile_name,
         "count": len(profiles),
@@ -1038,7 +1078,7 @@ async def get_profile(name: str):
     if not profile:
         raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
 
-    result = _redacted_profile_dict(profile)
+    result = await asyncio.to_thread(_redacted_profile_dict, profile)
     result["env_var_hints"] = {
         k: {"name": v.name, "is_set": v.is_set}
         for k, v in profile.get_env_var_hints().items()
@@ -1150,7 +1190,7 @@ async def create_profile(body: CreateProfileRequest):
                 detail=f"Profile {name!r} could not be saved to config",
             )
 
-    result = _redacted_profile_dict(profile)
+    result = await asyncio.to_thread(_redacted_profile_dict, profile)
     result["created"] = True
     return result
 
@@ -1284,7 +1324,7 @@ async def update_profile(name: str, body: UpdateProfileRequest):
     updated_profile = pm.get_profile(updated_name)
     assert updated_profile is not None
 
-    result = _redacted_profile_dict(updated_profile)
+    result = await asyncio.to_thread(_redacted_profile_dict, updated_profile)
     result["updated"] = True
 
     return result

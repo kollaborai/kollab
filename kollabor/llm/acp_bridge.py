@@ -254,18 +254,46 @@ class ACPProfile:
                 and _adapter_package_identity(command[0]) in
                 self._RESUMABLE_ADAPTERS.get(self._builtin_name(), ()))
 
-    def resolve(
-        self, *, persist_cache: bool = True
-    ) -> tuple[tuple[str, ...], dict[str, str], str]:
-        """Resolve the executable and environment, optionally without writing local state."""
-        cache_path = self._cache_path(create_parent=persist_cache)
-        cache: dict[str, Any] = {}
+    def can_launch(self) -> bool:
+        """Whether ``resolve`` finds the program, its Node and the folder. It runs no harness.
+
+        Every list of providers asks this, and the login shell can take seconds. With Node here any program will do,
+        so the usual places are enough. Without it, the one that ``resolve`` takes has to be known.
+        """
+        folder = self.cwd or self.workspace
+        if folder and not Path(folder).expanduser().is_dir():
+            return False
+        node, usual = find_node(), (shutil.which(self.command[0]) or "", self._managed_adapter_path())
+        if node and any(map(self._is_executable_file, usual)):
+            return True
+        program = self._find_program(self._read_cache())
+        return bool(program) and (not self._needs_node(program) or bool(node or self._find_node()))
+
+    @staticmethod
+    def _needs_node(executable: str) -> bool:
+        """Whether the program is a script that Node runs."""
         try:
-            cache = json.loads(cache_path.read_text())
+            with Path(executable).open("rb") as executable_file:
+                first_line = executable_file.readline(4096).decode(errors="ignore")
+        except OSError:
+            return False
+        return first_line.startswith("#!") and "env node" in first_line
+
+    def _find_node(self) -> str:
+        """The login shell's Node, else one that Kollab finds: with nvm the shell can name a function."""
+        node = self._login_shell_node()
+        return node if self._is_executable_file(node) else find_node()
+
+    def _read_cache(self) -> dict[str, Any]:
+        """The programs that earlier starts found, by profile name."""
+        try:
+            cache = json.loads(self._cache_path(create_parent=False).read_text())
         except (OSError, ValueError):
-            pass
-        if not isinstance(cache, dict):
-            cache = {}
+            return {}
+        return cache if isinstance(cache, dict) else {}
+
+    def _find_program(self, cache: dict[str, Any]) -> str:
+        """The program that a start runs, or "" when it is in none of the places."""
         cached = cache.get(self.name)
         executable = str(cached.get("path", "")) if isinstance(cached, dict) else ""
         cached_command = cached.get("command") if isinstance(cached, dict) else None
@@ -315,6 +343,15 @@ class ACPProfile:
                     ),
                     "",
                 )
+        return executable
+
+    def resolve(
+        self, *, persist_cache: bool = True
+    ) -> tuple[tuple[str, ...], dict[str, str], str]:
+        """Resolve the executable and environment, optionally without writing local state."""
+        cache_path = self._cache_path(create_parent=persist_cache)
+        cache = self._read_cache()
+        executable = self._find_program(cache)
         if not executable:
             raise ACPError(f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}")
         executable = os.path.abspath(executable)
@@ -323,19 +360,12 @@ class ACPProfile:
             raise ACPError(f"ACP working directory does not exist: {cwd}")
         resolved_dir = os.path.dirname(executable)
         node_path = ""
-        try:
-            with Path(executable).open("rb") as executable_file:
-                first_line = executable_file.readline(4096).decode(errors="ignore")
-            if first_line.startswith("#!") and "env node" in first_line:
-                node_path = self._login_shell_node() or find_node()
-                node_file = Path(node_path)
-                if not node_path or not node_file.is_file() or not os.access(node_file, os.X_OK):
-                    raise ACPError(
-                        f"Node executable for ACP adapter is unavailable: {node_path or 'node'}. "
-                        f"{self.install_guidance}"
-                    )
-        except (OSError, IndexError):
-            pass
+        if self._needs_node(executable):
+            node_path = self._find_node()
+            if not node_path:
+                raise ACPError(
+                    f"Node executable for ACP adapter is unavailable: node. {self.install_guidance}"
+                )
         cache[self.name] = {
             "command": self.command[0],
             "path": executable,
