@@ -66,6 +66,24 @@ async def test_a_detached_agent_still_draws_when_something_asks_for_it(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_a_request_that_comes_while_it_draws_is_not_lost(monkeypatch):
+    chat = app(detached=True)
+    loop = chat._create_render_loop()
+
+    async def draw(*_args, **_kwargs) -> None:
+        if chat.renderer.render_active_area.await_count == 2:
+            loop.request_render()  # such as a permission question
+
+    chat.renderer.render_active_area.side_effect = draw
+
+    await turns(
+        monkeypatch, loop, 50, lambda turn: turn == 20 and loop.request_render()
+    )
+
+    assert chat.renderer.render_active_area.await_count == 3
+
+
+@pytest.mark.asyncio
 async def test_an_agent_on_a_screen_keeps_drawing_on_a_timer(monkeypatch):
     chat = app(detached=False)
 
