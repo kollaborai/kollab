@@ -118,12 +118,12 @@ try {
       await page.locator('[data-slot="knock-notice"]').getByRole("button", { name: "View", exact: true }).click();
       const once = page.getByRole("button", { name: "Let In Once", exact: true });
       await once.waitFor();
-      await page.getByText("Let In Once lets it hold one conversation with lapis, up to one hour, without adding it.").waitFor();
+      await page.getByText("Let In Once lets it message lapis for one hour without adding it.").waitFor();
       await shot("let-in-once");
       await fits("ringing knock");
 
       await once.click();
-      await page.getByText("In For This Conversation", { exact: true }).waitFor();
+      await page.getByText("In For An Hour", { exact: true }).waitFor();
       await page.getByText("lapis · 59 min left", { exact: true }).waitFor();
       await page.locator("[data-full-text$='send me the result?']").first().waitFor(); // read whole before the owner answers
       await page.getByText("Waiting for you", { exact: true }).waitFor();

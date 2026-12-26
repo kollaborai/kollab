@@ -93,7 +93,7 @@ You choose who sees a contact's messages first, on the Knocks card in the web UI
 - **Always Allow** (`open`): any of your agents, and nobody is asked. She still cannot open an agent, approve its tools or change a setting. When your network's trust is `manual`, that wins and only the agents you allow count.
 - **Ask Me** (`ask`): each message to an agent you allowed waits for you on the Knocks card and the knock screen, until you accept or decline it or its 10 minutes are over. Ana is not told which. Answers to something your own agent asked her are not held.
 
-**Let In Once** answers a knock for one conversation with one agent: the agent whose session you answer from. It saves no contact and ends when the conversation ends, after an hour, or when you choose End Now. To let her stay, accept her next knock.
+**Let In Once** answers a knock for one hour and one agent: the agent whose session you answer from. It saves no contact, ends by itself, and End Now ends it sooner. To let her stay, accept her next knock.
 
 **Recent**, on the Knocks card, lists what your contacts sent in the last day and what became of each message.
 
