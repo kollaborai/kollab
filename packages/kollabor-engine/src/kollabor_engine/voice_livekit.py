@@ -14,8 +14,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import hashlib
-import hmac
 import json
 import logging
 import os
@@ -29,6 +27,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
+
+from kollabor_voice.livekit_token import sign
 
 from kollabor_config.proc_ctl import pid_alive
 
@@ -71,10 +71,6 @@ _SUPERVISE = (
 )
 
 
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
 def mint_livekit_jwt(
     api_key: str,
     api_secret: str,
@@ -86,21 +82,8 @@ def mint_livekit_jwt(
 ) -> str:
     """HS256 LiveKit access token (iss=key, sub=identity, video grants)."""
     now = int(time.time()) if now_s is None else now_s
-    header = _b64(
-        json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode()
-    )
-    claims = {
-        "iss": api_key,
-        "sub": identity,
-        "nbf": now,
-        "exp": expires_at_s,
-        "video": video,
-    }
-    body = _b64(json.dumps(claims, separators=(",", ":")).encode())
-    signature = hmac.new(
-        api_secret.encode(), f"{header}.{body}".encode(), hashlib.sha256
-    ).digest()
-    return f"{header}.{body}.{_b64(signature)}"
+    claims = {"sub": identity, "nbf": now, "exp": expires_at_s, "video": video}
+    return sign(api_key, api_secret, claims)
 
 
 def room_name_for(binding: VoiceSessionBinding) -> str:
