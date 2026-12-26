@@ -117,10 +117,19 @@ async function startAssetServer(jsPath, cssPath) {
       },
     },
     cacheDir: path.join(temporary, "vite-cache"),
-    optimizeDeps: { entries: ["tests/builtin-plugin-screen-1673.fixture.tsx"] },
+    optimizeDeps: {
+      noDiscovery: true,
+      include: ["react", "react-dom/client", "react/jsx-runtime"],
+    },
     server: { host: "127.0.0.1", port: 0, strictPort: false, fs: { allow: [frontendRoot, temporary] } },
   });
   await vite.listen();
+  const fixtureEntry = "/tests/builtin-plugin-screen-1673.fixture.tsx";
+  assert.ok(await vite.transformRequest(fixtureEntry), "Vite transforms the built-in plugin screen fixture");
+  await vite.waitForRequestsIdle(fixtureEntry);
+  const pluginModuleUrl = `/@fs${jsPath}`;
+  assert.ok(await vite.transformRequest(pluginModuleUrl), "Vite transforms the staged built-in plugin module");
+  await vite.waitForRequestsIdle(pluginModuleUrl);
   const address = vite.httpServer?.address();
   assert.ok(address && typeof address !== "string", "Vite test server has a TCP address");
   return `http://127.0.0.1:${address.port}`;
