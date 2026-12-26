@@ -5,12 +5,10 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { chromium } from "playwright-core";
 import { makeFixtures, openPage, openVite, streamSnapshot } from "./learn-browser-acceptance.mjs";
 
-const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const screenshotDir = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), "kollab-issue-3693-browser-proof"));
 const screenshot = path.join(screenshotDir, "3693-held-touch-chat-390.png");
 const targetSessionId = "slow-tap-target";
