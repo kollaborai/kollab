@@ -1,4 +1,4 @@
-"""The computer's one voice setup, for every page that shows it (#2976).
+"""The computer's one voice setup, for every page that shows it (#2976), and each model that comes later (#3638).
 
 It belongs to the engine, not to a chat: it goes on when a chat closes, a page reloads, or the engine starts again.
 The disk says what is here (bootstrap.Setup), and `asked` in the voice folder says what the person wants.
@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
+import os
 import shutil
+import signal
 import socket
 import time
 import urllib.error
@@ -23,6 +26,7 @@ from kollabor_voice.assets import DISK_FULL, DROPPED
 from kollabor_voice.bootstrap import Setup
 from kollabor_voice.client import VoiceClient, waiting_for_setup
 from kollabor_voice.control import manifest, prepare_root, service_root, stop_setup
+from kollabor_voice.parts import model_parts, setup_parts
 from kollabor_voice.speech_adapter import map_readiness
 from kollabor_voice.speech_settings import apple_silicon, load_speech_preferences, save_speech_preferences
 
@@ -34,6 +38,10 @@ RETRY_S = 30.0  # after the internet dropped, the setup tries again by itself
 SPEED_WINDOW_S = 60.0  # the time left follows the speed of the last minute
 SPEED_LEAST_S = 4.0
 SERVICE_SILENT = 30  # seconds without an answer from the voice service while it loads its models
+
+
+def computer_name() -> str:
+    return socket.gethostname().split(".")[0]
 
 
 def offline() -> bool:
@@ -49,10 +57,12 @@ def offline() -> bool:
 
 
 class VoiceSetup:
+    asked = "asked"  # the file in the voice folder with what the person wants
+
     def __init__(self, ensure_runtime: Callable[[Callable[[str], None]], Awaitable[None]], root: Path | None = None):
         self._ensure_runtime = ensure_runtime
         self.root = root or service_root()
-        self._asked = self.root / "asked"
+        self._asked = self.root / self.asked
         self._client = VoiceClient(self.root)
         self._task: asyncio.Task | None = None
         self._again = asyncio.Event()
@@ -75,10 +85,13 @@ class VoiceSetup:
 
     # --- what the page asks for ---
 
+    def _parts(self, preferences: dict) -> dict:
+        return setup_parts(preferences)
+
     def _disk(self) -> tuple[dict, dict, int]:
         """The voice settings, what is here of each part, and the disk space that the rest needs."""
         preferences = load_speech_preferences(self.root)
-        setup = Setup(self.root, preferences)
+        setup = Setup(self.root, self._parts(preferences))
         return preferences, setup.step(set()), setup.space
 
     async def status(self) -> dict[str, Any]:
@@ -95,7 +108,7 @@ class VoiceSetup:
                 name: {"downloaded": part["downloaded"], "total": part["total"]}
                 for name, part in everything["parts"].items()
             },
-            "computer": socket.gethostname().split(".")[0],
+            "computer": computer_name(),
             "voice": preferences["vibevoice_voice"] if preferences["tts_engine"] == "vibevoice" else None,
         }
 
@@ -110,8 +123,12 @@ class VoiceSetup:
             return "ready"
         if self._wish() == "paused":
             return "paused"
-        step = self._client.setup_status()  # a chat in the terminal may wait for the same setup
-        return "running" if "pid" in step and step.get("state") != "error" else "needed"
+        return "running" if self._elsewhere() else "needed"
+
+    def _elsewhere(self) -> bool:
+        """A chat in the terminal may wait for the same setup."""
+        step = self._client.setup_status()
+        return "pid" in step and step.get("state") != "error"
 
     def _seconds_left(self, here: int, total: int) -> int | None:
         now, speed = time.monotonic(), self._speed
@@ -123,11 +140,11 @@ class VoiceSetup:
             return None
         return round((total - here) * (now - since) / (here - before))
 
-    async def start(self) -> dict[str, Any]:
+    async def start(self, wish: str = "yes") -> dict[str, Any]:
         """Bring what is missing, or go on where it stopped."""
         if not apple_silicon():
             raise RuntimeHostError("voice_unsupported", 409, "Voice cannot run on this computer.")
-        await asyncio.to_thread(self._ask, "yes")
+        await asyncio.to_thread(self._ask, wish)
         self._problem = None
         self._again.set()
         if self._task is None or self._task.done():
@@ -156,8 +173,9 @@ class VoiceSetup:
 
     async def resume(self) -> None:
         """The engine starts: go on with a setup that it was busy with when it ended."""
-        if apple_silicon() and await asyncio.to_thread(self._wish) == "yes":
-            await self.start()
+        wish = await asyncio.to_thread(self._wish)
+        if apple_silicon() and wish and wish != "paused":
+            await self.start(wish)
 
     async def close(self) -> None:
         """End the task. The setup's own process ends a few seconds later, when nobody waits for it any more."""
@@ -186,6 +204,9 @@ class VoiceSetup:
         needed, free = await asyncio.to_thread(self._space)
         if free < needed:
             raise RuntimeError(DISK_FULL)
+        await self._get()
+
+    async def _get(self) -> None:
         async with waiting_for_setup(self.root):
             await self._ensure_runtime(lambda _detail: None)
             await self._models_loaded()
@@ -223,3 +244,64 @@ class VoiceSetup:
             return {"kind": "space", "detail": detail, "needed": needed, "free": free}
         dropped = DROPPED in detail or await asyncio.to_thread(offline)
         return {"kind": "internet" if dropped else "other", "detail": detail}
+
+
+class ModelSetup(VoiceSetup):
+    """One more model, for Settings > Voice (#3638). Voice goes on as it is until the model is here."""
+
+    USED_AS = {"parakeet": "stt_engine", "whisper": "stt_engine", "vibevoice": "tts_engine", "kokoro": "tts_engine"}
+    NAMES = (*USED_AS, "match")
+
+    def __init__(self, model: str, root: Path | None = None):
+        self.asked = f"asked-{model}"
+        super().__init__(lambda _: None, root)
+        self.model, self.used_as = model, self.USED_AS.get(model)
+
+    def _parts(self, preferences: dict) -> dict:
+        return {self.model: model_parts(preferences)[self.model]}
+
+    def _elsewhere(self) -> bool:
+        return False
+
+    async def status(self) -> dict[str, Any]:
+        """`use`: voice switches over to it as soon as it is here."""
+        whole = await super().status()
+        return {key: whole[key] for key in ("state", "problem", "downloaded", "total")} | {"use": self._wish() == "use"}
+
+    async def start(self, wish: str = "yes") -> dict[str, Any]:
+        """Bring it. With the wish "use", voice switches over to it: now, or when it is here."""
+        if (await self.status())["state"] != "ready":
+            return await super().start(wish)
+        await asyncio.to_thread(self._ask, None)
+        if wish == "use":
+            await asyncio.to_thread(self._use)
+        return await self.status()
+
+    async def leave_unused(self) -> None:
+        """Another model was picked for the same job: this one may still come, and voice stays with the other."""
+        if await asyncio.to_thread(self._wish) == "use":
+            await asyncio.to_thread(self._ask, "yes")
+
+    def _use(self) -> None:
+        if self.used_as:
+            save_speech_preferences({self.used_as: self.model}, self.root)
+
+    async def _get(self) -> None:
+        process = await asyncio.to_thread(self._client.bring, self.model)
+        try:
+            said, _ = await asyncio.to_thread(process.communicate)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)  # its installer is in the same group
+        if process.returncode:
+            raise RuntimeError(_reason(said))
+        if await asyncio.to_thread(self._wish) == "use":
+            await asyncio.to_thread(self._use)
+
+
+def _reason(said: bytes) -> str:
+    """What failed, from the last line of bootstrap.bring."""
+    try:
+        return json.loads(said.splitlines()[-1])["error"]
+    except IndexError, KeyError, TypeError, ValueError:
+        return "The download stopped."

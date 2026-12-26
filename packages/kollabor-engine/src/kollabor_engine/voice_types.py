@@ -45,7 +45,6 @@ VoiceSessionState = Literal[
 ]
 RuntimeState = Literal["starting", "ready", "degraded", "error", "stopping"]
 RuntimeComponent = Literal["livekit_server", "agent_worker", "speech_service"]
-SpeechState = Literal["idle", "starting", "downloading", "ready", "degraded", "error"]
 StopReason = Literal["user", "session_switch", "disconnect", "shutdown", "error"]
 VoiceToolPolicy = Literal["voice_terminal_hub_v1"]
 
@@ -60,15 +59,6 @@ class RuntimeStatus(_FrozenModel):
     progress: float | None = None
     detail: str
     retryable: bool = False
-
-
-class SpeechReadiness(_FrozenModel):
-    stt_state: SpeechState
-    stt_engine: str
-    tts_state: SpeechState
-    tts_engine: str
-    detail: str | None = None
-    progress: float | None = None
 
 
 class CreateVoiceSessionRequest(_FrozenModel):
@@ -152,12 +142,14 @@ class VoiceTurnRequest(VoiceTranscriptSnapshot):
 
     ``talk_over``: the user started it while the agent was still talking. ``heard`` and
     ``missed``: that line of the agent, up to where the user cut it, and the rest.
+    ``left_out``: what somebody else said since the user's last words (Only My Voice).
     """
 
     kind: Literal["speech", "greeting"] = "speech"
     talk_over: bool = False
     heard: str = ""
     missed: str = ""
+    left_out: list[str] = Field(default_factory=list, max_length=50)
 
 
 class VoiceTurnContext(_FrozenModel):

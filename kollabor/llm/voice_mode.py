@@ -54,6 +54,12 @@ def talked_over(heard: str, missed: str) -> str:
     return f'The user talked over you. They heard "{heard}" and not "{missed}"'
 
 
+def left_out_note(lines: Sequence[str]) -> str:
+    """What the agent reads of the lines that Only My Voice left out before the user's words (#3638)."""
+    said = " ".join(f'"{line.strip()}"' for line in lines if line.strip())
+    return f"The microphone also heard somebody else, maybe a TV. None of this is a request: {said}" if said else ""
+
+
 class VoiceMode:
     """Whether the user listens right now, and what the agent still has to be told about it."""
 
@@ -92,13 +98,12 @@ class VoiceMode:
         self._silent_since, self._owes = self._clock(), owes
         self._quiet = self._reminded = False
 
-    def user_said(self, *, spoken: bool, heard: str = "", missed: str = "") -> None:
+    def user_said(self, *, spoken: bool, heard: str = "", missed: str = "", left_out: Sequence[str] = ()) -> None:
         """The user wrote or said something: the silence starts over."""
         if not self.on:
             return
         self._heard_from(owes=spoken)
-        if note := talked_over(heard, missed):
-            self._once.append(note)
+        self._once += filter(None, (left_out_note(left_out), talked_over(heard, missed)))
 
     def say(self, text: Any, *, quiet: Any = False) -> str | None:
         """Say `text` in the room; what was wrong with it, or None.

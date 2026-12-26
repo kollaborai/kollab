@@ -257,4 +257,4 @@ def test_the_page_and_a_phone_reach_it(computer):
     for method, path in (("GET", ""), ("POST", "/start"), ("POST", "/pause"), ("POST", "/voice")):
         assert phone_link.voice_route_allowed(method, f"/voice/setup{path}")
     assert not phone_link.voice_route_allowed("POST", "/voice/setup")
-    assert not phone_link.voice_route_allowed("PUT", "/voice/settings")
+    assert not phone_link.voice_route_allowed("PUT", "/voice/setup")

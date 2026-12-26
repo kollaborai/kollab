@@ -17,7 +17,7 @@ import logging
 import re
 import time
 from collections import deque
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -159,15 +159,11 @@ class RegistryTargetResolver:
         daemon = getattr(session, "daemon", None)
         agent_id = session.agent or getattr(daemon, "agent_name", "") or "default"
         profile = getattr(session, "profile", None)
-        session_profile = str(getattr(profile, "name", "") or "default")
         settings = self._settings
         return ResolvedVoiceTarget(
             agent_id=agent_id,
             thread_id=selected_thread_id,
-            # The voice profile and prompt overlay ride on voice turns only.
-            voice_provider_profile_id=(
-                settings.voice_profile_id(session_profile) if settings else session_profile
-            ),
+            voice_provider_profile_id=str(getattr(profile, "name", "") or "default"),
             voice_prompt_revision=(
                 settings.prompt_revision(agent_id) if settings else "default"
             ),
@@ -558,8 +554,9 @@ class VoiceControl:
         if view.voice_session_id not in self._disclosure:
             session = self._registry().get(control_session_id)
             profile = getattr(session, "profile", None)
-            if self.settings is not None:
-                profile = self.settings.disclosure_profile(profile)
+            # An agent on another computer answers with what is picked there, not with this computer's picks.
+            if self.settings is not None and not getattr(session, "device", ""):
+                profile = await asyncio.to_thread(self.settings.answering_profile, profile)
             self._disclosure[view.voice_session_id] = llm_disclosure(profile)
         return self._decorate(view)
 
@@ -584,6 +581,14 @@ class VoiceControl:
         return self._decorate(
             await self.host.stop_session(OWNER_ID, voice_session_id, request)
         )
+
+    async def stop_all(self) -> None:
+        """End every talk: the person's voice is needed for something else."""
+        for view in await self.host.running():
+            with suppress(RuntimeHostError):  # it just ended by itself
+                await self.stop(
+                    view.voice_session_id, StopVoiceSessionRequest(generation=view.generation, reason="user")
+                )
 
     async def status(self, voice_session_id: str) -> VoiceSessionView:
         view = await self.host.get_status(OWNER_ID, voice_session_id)
@@ -644,12 +649,14 @@ class VoiceControl:
         talk_over: bool = False,
         heard: str = "",
         missed: str = "",
+        left_out: Sequence[str] = (),
     ) -> dict[str, Any]:
         """Hand the user's words to the agent; what it says back comes out of `speech`.
 
-        `heard` and `missed`: the user talked over a line, up to where they heard it. A
-        greeting is a hidden instruction turn, and none is due while the agent works. A
-        goodbye turns voice off and never reaches the agent.
+        `heard` and `missed`: the user talked over a line, up to where they heard it.
+        `left_out`: what somebody else said since the user's last words. A greeting is a
+        hidden instruction turn, and none is due while the agent works. A goodbye turns
+        voice off and never reaches the agent.
         """
         from kollabor_voice.responder import is_goodbye
 
@@ -677,6 +684,8 @@ class VoiceControl:
             extra["voice_talk_over"] = True  # a yes in it never answers the agent's ask
         if missed:
             extra |= {"voice_heard": heard[-MAX_NOTE_CHARS:], "voice_missed": missed[:MAX_NOTE_CHARS]}
+        if left_out:
+            extra["voice_left_out"] = [line[:MAX_NOTE_CHARS] for line in left_out]
         receipt = await self.router.admit_final(binding, snapshot, extra_context=extra)
         if receipt.accepted and not receipt.duplicate and kind != "greeting":
             await self._emit(

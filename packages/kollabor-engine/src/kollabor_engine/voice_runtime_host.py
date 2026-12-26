@@ -485,6 +485,14 @@ class EngineRuntimeHost:
                 self._active_by_key.pop(record.idempotency_key, None)
             return True
 
+    async def running(self) -> list[VoiceSessionView]:
+        async with self._lock:
+            return [
+                _to_view(record)
+                for record in self._sessions.values()
+                if record.state not in {"stopping", "stopped"}
+            ]
+
     async def shutdown(self) -> None:
         """Fence all session generations, stop ready handles, and drain starts/stops."""
         async with self._lock:

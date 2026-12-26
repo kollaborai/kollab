@@ -34,7 +34,8 @@ async def voice_provider(
     may name another provider, whose own profile and credentials carry the
     call (an OpenRouter fast model while the chat runs elsewhere). Without
     one, the profile switches only when the turn's voice profile differs from
-    the active one. Reasoning runs at the lowest level the model takes.
+    the active one. The model thinks as long as it does in a chat, unless the
+    settings say low, or off: the lowest level the model takes.
     """
     active = getattr(api_service, "_profile", None)
     loadout = _voice_loadout(api_service, profile_manager)
@@ -106,12 +107,16 @@ async def voice_provider(
         config = getattr(getattr(api_service, "_provider", None), "config", None)
         has_effort = config is not None and hasattr(config, "effort")
         previous = config.effort if has_effort else None
-        if has_effort:
+        thinks = settings.get("voice_reasoning", "chat")
+        if has_effort and thinks != "chat":
             # No effort field means the model's own default (often medium), not
             # off, so "off" asks for the lowest level whenever chat already sends
             # an effort (the model takes one) and sends none otherwise.
-            low = settings.get("voice_reasoning") == "low" or previous
-            config.effort = "low" if low else None
+            config.effort = "low" if thinks == "low" or previous else None
+        elif has_effort and loadout is not None:
+            from kollabor_ai.loadout_manager import loadout_sendable_effort
+
+            config.effort = loadout_sendable_effort(profile_manager, loadout) or previous
         held = _holding(api_service)
         yield
     finally:

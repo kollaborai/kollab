@@ -3947,6 +3947,7 @@ class LLMService:
                 spoken=spoken,
                 heard=str(said.get("voice_heard") or ""),
                 missed=str(said.get("voice_missed") or ""),
+                left_out=said.get("voice_left_out") or (),
             )
         return None
 
