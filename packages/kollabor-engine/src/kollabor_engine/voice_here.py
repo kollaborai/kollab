@@ -52,7 +52,7 @@ NO_VOICE = "Kollab could not get this voice. Check the internet connection, then
 WAKE_S = 5.0  # another computer asks again when the voice service takes longer to start
 
 # What another computer may ask, each with what it sends along. A change also needs this computer's consent to those.
-READS: dict[str, tuple[str, ...]] = {"status": (), "settings": (), "wake": ()}
+READS: dict[str, tuple[str, ...]] = {"status": (), "settings": (), "wake": (), "load": ()}
 CHANGES: dict[str, tuple[str, ...]] = {
     "start": (),
     "pause": (),
@@ -78,7 +78,7 @@ class HereVoice:
         self.models = {name: ModelSetup(name, self.root) for name in ModelSetup.NAMES}
         self._client = VoiceClient(self.root)
         self._reading_since = 0.0
-        self._waking: asyncio.Task[None] | None = None
+        self._waking: dict[str, asyncio.Task[None]] = {}
 
     async def ask(self, what: str, **data: Any) -> dict[str, Any]:
         """One of READS or CHANGES. FarVoice has the same for the voice of another computer."""
@@ -110,14 +110,22 @@ class HereVoice:
 
     async def wake(self) -> dict[str, bool]:
         """Start the voice service for a talk whose room is elsewhere. Downloads nothing."""
+        return await self._on("wake", lambda: self._ensure_runtime(lambda _detail: None))
+
+    async def load(self) -> dict[str, bool]:
+        """The same, but it counts as on when its models are loaded. For a talk that is still to come."""
+        return await self._on("load", self.setup.get_ready)
+
+    async def _on(self, what: str, start: Callable[[], Awaitable[None]]) -> dict[str, bool]:
         if (await self.setup.status())["state"] != "ready":
             raise RuntimeHostError("voice_missing", 409, f"Voice is not set up on {computer_name()} yet.")
-        if self._waking is None or self._waking.done():
-            self._waking = asyncio.create_task(self._ensure_runtime(lambda _detail: None), name="voice-wake")
-        await asyncio.wait({self._waking}, timeout=WAKE_S)
-        if self._waking.done():
-            self._waking.result()  # raises what went wrong
-        return {"on": self._waking.done()}
+        task = self._waking.get(what)
+        if task is None or task.done():
+            task = self._waking[what] = asyncio.create_task(start(), name=f"voice-{what}")
+        await asyncio.wait({task}, timeout=WAKE_S)
+        if task.done():
+            task.result()  # raises what went wrong
+        return {"on": task.done()}
 
     # --- settings ---
 

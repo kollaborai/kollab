@@ -78,10 +78,10 @@ class FarVoice:
                 return said
         raise problem
 
-    async def awake(self) -> None:
-        """Wait until its voice service runs and has its models loaded."""
+    async def awake(self, how: str = "wake") -> None:
+        """Wait until its voice service runs, or with "load" until that has its models loaded."""
         patience = time.monotonic() + WAKE_S
-        while not (await self.ask("wake"))["on"]:
+        while not (await self.ask(how))["on"]:
             if time.monotonic() > patience:
                 raise RuntimeHostError("voice_silent", 503, f"Voice does not start on {self.name}.", retryable=True)
             await asyncio.sleep(WAKE_AGAIN_S)
@@ -102,19 +102,27 @@ class FarVoice:
         return RuntimeHostError("voice_refused", exc.status_code, str(exc.detail))
 
     async def link(self) -> str:
-        """The local socket of a new link to the voice service there."""
+        """The local socket of a new link to the voice service there. Most of the time that runs already."""
+        if path := await self._link():
+            return path
         if not (await self.ask("wake"))["on"]:
             raise RuntimeHostError(VOICE_STARTING, 503, f"Voice starts on {self.name}.", retryable=True)
-        socket, handle = self.routes[0]
+        if path := await self._link():
+            return path
+        raise self._away()  # it answered a moment ago, so this passes, or the next question says what is wrong
+
+    async def _link(self) -> str | None:
+        if not self.routes:
+            return None
+        socket, handle = self.routes[0]  # the one that answered last
         question = {"engine_token": get_token() or read_token_from_disk(), "handle": handle}
         try:
             said = await local_relay_rpc(socket, "relay.voice_link", question, timeout=60)
-        except RelayOwnerError:
-            raise self._away() from None
-        if path := said.get("socket_path"):
-            return path
-        logger.info("%s refused a voice link: %s", self.name, said.get("refused"))
-        raise self._away()  # it answered a moment ago, so this passes, or the next question says what is wrong
+        except RelayOwnerError as exc:
+            said = {"refused": str(exc)}
+        if "socket_path" not in said:
+            logger.info("%s gives no voice link: %s", self.name, said.get("refused"))
+        return said.get("socket_path")
 
 
 class VoiceComputers:
@@ -343,7 +351,7 @@ class VoiceComputers:
     async def _warm(self, voice: FarVoice) -> None:
         """Its models load while this computer's part comes, so that the first talk does not wait for them."""
         try:
-            await voice.awake()
+            await voice.awake("load")
         except RuntimeHostError as exc:  # the talk says it, if it is still so
             logger.info("Voice does not start on %s: %s", voice.name, exc.detail)
         finally:

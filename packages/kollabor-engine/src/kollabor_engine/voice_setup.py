@@ -212,9 +212,9 @@ class VoiceSetup:
         needed, free = await asyncio.to_thread(self._space)
         if free < needed:
             raise RuntimeError(DISK_FULL)
-        await self._get()
+        await self.get_ready()
 
-    async def _get(self) -> None:
+    async def get_ready(self) -> None:
         async with waiting_for_setup(self.root):
             await self._ensure_runtime(lambda _detail: None)
             await self._models_loaded()
@@ -294,7 +294,7 @@ class ModelSetup(VoiceSetup):
         if self.used_as:
             save_speech_preferences({self.used_as: self.model}, self.root)
 
-    async def _get(self) -> None:
+    async def get_ready(self) -> None:
         process = await asyncio.to_thread(self._client.bring, self.model)
         try:
             said, _ = await asyncio.to_thread(process.communicate)
@@ -323,9 +323,9 @@ class RoomSetup(ModelSetup):
     async def status(self) -> dict[str, Any]:
         return await VoiceSetup.status(self)
 
-    async def _get(self) -> None:
+    async def get_ready(self) -> None:
         await self._bring_server(lambda _detail: None)
-        await super()._get()
+        await super().get_ready()
 
 
 def _reason(said: bytes) -> str:

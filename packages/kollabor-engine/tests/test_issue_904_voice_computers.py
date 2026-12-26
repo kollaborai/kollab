@@ -22,6 +22,7 @@ from kollabor_voice.control import prepare_root
 
 from kollabor_ai.prompt_overrides import PromptOverrideStore
 from kollabor_config.managed_config import ManagedConfig
+from plugins.hub.relay_owner import RelayOwnerError
 
 GB = 1_000_000_000
 ME, STUDIO, ATTIC = "a" * 32, "b" * 32, "c" * 32
@@ -71,7 +72,7 @@ class Voice:
             raise HTTPException(*self.refuse[what])
         if what == "status":
             return await self.status()
-        if what == "wake":
+        if what in ("wake", "load"):
             return {"on": self.on}
         if what == "start":
             self.state = "running"
@@ -126,6 +127,8 @@ class World:
         return await voice.ask(data["ask"], **data["with"])
 
     async def rpc(self, socket, method, question, timeout):
+        if question["handle"] not in {row["handle"] for row in self.rows}:
+            raise RelayOwnerError("no such agent")
         self.links.append((socket, method, question["handle"]))
         return self.link
 
@@ -376,7 +379,7 @@ async def test_the_other_computer_loads_its_models_meanwhile(linux):
     await linux.computers.start()
     assert len(linux.computers._warming) == 1
     linux.room.state = "ready"
-    while linux.studio.asked.count("wake") < 3:  # asked until it is on
+    while linux.studio.asked.count("load") < 3:  # asked until it is on
         await asyncio.sleep(0)
     assert (await linux.computers.setup())["state"] == "running"
     linux.studio.on = True
@@ -387,7 +390,7 @@ async def test_the_other_computer_loads_its_models_meanwhile(linux):
 async def test_a_voice_that_does_not_start_there_holds_no_setup_up(linux, monkeypatch):
     linux.studio.state, linux.studio.on = "ready", False
     monkeypatch.setattr(voice_computers, "WAKE_S", 0)
-    for refuse in ({"wake": (503, "Voice setup failed.")}, None):  # it fails, or it takes too long
+    for refuse in ({"load": (503, "Voice setup failed.")}, None):  # it fails, or it takes too long
         linux.studio.refuse = refuse
         await linux.computers.start()
         while linux.computers._warming:
@@ -412,14 +415,20 @@ async def test_a_talk_needs_a_room_here(linux):
 # --- the link of a talk ---
 
 
+NO_LINK = {"refused": "voice is not running here any more"}
+
+
 async def test_a_link_starts_the_voice_service_first(linux):
     linux.studio.state, linux.studio.on, computer = "ready", False, Computer(id=STUDIO, name="studio")
+    linux.link = NO_LINK
     with pytest.raises(RuntimeHostError) as starting:
         await linux.computers.link(computer)
-    assert (starting.value.code, starting.value.retryable) == ("voice_starting", True) and not linux.links
+    assert (starting.value.code, starting.value.retryable) == ("voice_starting", True)
     linux.studio.on, linux.link = True, {"socket_path": "/tmp/one.sock"}
+    linux.studio.asked.clear()
     assert await linux.computers.link(computer) == "/tmp/one.sock"
-    assert linux.links == [("/tmp/lapis.sock", "relay.voice_link", "onyx@studio-home")]
+    assert linux.links[-1] == ("/tmp/lapis.sock", "relay.voice_link", "onyx@studio-home")
+    assert "wake" not in linux.studio.asked, "it runs, and a question to it takes time"
 
 
 async def test_a_lost_link_looks_for_another_agent_there(linux):
@@ -439,7 +448,7 @@ async def test_a_lost_link_looks_for_another_agent_there(linux):
                                                   (409, "Voice is not set up on studio yet.", False),
                                                   (503, "studio is off", True)])  # fmt: skip
 async def test_why_there_is_no_link(linux, status, words, again):
-    linux.studio.state = "ready"
+    linux.studio.state, linux.link = "ready", NO_LINK
     linux.studio.refuse = {"wake": (status, "Voice is not set up on studio yet.")}
     with pytest.raises(RuntimeHostError, match=words) as refused:
         await linux.computers.link(Computer(id=STUDIO, name="studio"))
@@ -569,7 +578,7 @@ async def test_words_for_the_person_get_through(asked):
 
 
 async def test_a_wake_downloads_nothing(monkeypatch, tmp_path):
-    started, go = [], asyncio.Event()
+    started, go, loaded = [], asyncio.Event(), asyncio.Event()
 
     async def ensure(_progress):
         started.append(1)
@@ -582,14 +591,18 @@ async def test_a_wake_downloads_nothing(monkeypatch, tmp_path):
     async def status():
         return state
 
-    here.setup = SimpleNamespace(status=status)
+    here.setup = SimpleNamespace(status=status, get_ready=loaded.wait)
     with pytest.raises(RuntimeHostError, match="Voice is not set up"):
         await here.wake()
     state["state"] = "ready"
     assert not started and await here.wake() == {"on": False} == await here.wake()
     go.set()
-    await asyncio.sleep(0.01)
+    await here._waking["wake"]
     assert (await here.wake())["on"] and len(started) <= 2
+    assert await here.load() == {"on": False}, "it runs, and its models are not loaded yet"
+    loaded.set()
+    await here._waking["load"]
+    assert (await here.load())["on"]
 
 
 async def test_only_open_trust_asks_about_voice(asked):
