@@ -63,6 +63,16 @@ def handler(api, origin, profiles=None):
     )
 
 
+def pick(api, profiles, model):
+    """The Voice column names a Profile that runs `model` on the provider "fast-voice"."""
+    config = {
+        "kollabor.llm.loadouts": {"quick": {"provider_profile": "fast-voice", "model": model}},
+        "kollabor.llm.jobs": {"voice": {"use": "quick"}},
+    }
+    api.config = SimpleNamespace(get=lambda key, default=None: config.get(key, default))
+    profiles.list_profiles = lambda: []
+
+
 async def call(streaming, history):
     event = asyncio.Event()
     event.set()
@@ -126,28 +136,6 @@ async def test_normal_chat_is_untouched():
     assert api.reinitialized == []
 
 
-@pytest.mark.asyncio
-async def test_voice_profile_applies_to_the_voice_call_and_chat_profile_returns():
-    api = FakeApi()
-    # the voice profile is part of the capability's identity, so it is bound to it
-    origin = make_voice_origin_context(voice_provider_profile_id="fast-voice")
-    try:
-        await call(handler(api, origin), history())
-        assert api.calls[0]["profile"] == "fast-voice"
-        assert api.reinitialized == ["fast-voice", "chat"]
-        assert api._profile.name == "chat"
-    finally:
-        revoke_voice_admission_context(origin)
-
-
-@pytest.mark.asyncio
-async def test_voice_profile_equal_to_the_active_one_switches_nothing():
-    api = FakeApi()
-    async with voice_provider(api, None, {"voice_provider_profile_id": "chat"}):
-        pass
-    assert api.reinitialized == []
-
-
 # --- the hidden greeting turn ------------------------------------------------------
 
 
@@ -195,9 +183,10 @@ async def test_request_identity_is_captured_inside_voice_provider_and_survives_r
     chat, voice = stored_profile("chat"), stored_profile("fast-voice")
     api = real_api_service(tmp_path, chat, monkeypatch)
     profiles = SimpleNamespace(get_profile=lambda name: {"fast-voice": voice}.get(name))
+    pick(api, profiles, "fast-voice")
     api._call_llm = AsyncMock(return_value="ok")
 
-    async with voice_provider(api, profiles, {"voice_provider_profile_id": "fast-voice"}):
+    async with voice_provider(api, profiles, {}):
         await api.call_llm(conversation_history=[])
         captured = api.last_call_identity
 
@@ -366,9 +355,9 @@ async def test_voice_cleanup_does_not_restore_over_a_model_choice_made_mid_turn(
     in_turn, resume = asyncio.Event(), asyncio.Event()
 
     async def voice_turn() -> None:
-        voice = {"voice_provider_profile_id": "fast-voice"}
         pm = SimpleNamespace(get_profile=lambda name: ModelProfile(name, "voice-model"))
-        async with voice_provider(api, pm, voice):
+        pick(api, pm, "voice-model")
+        async with voice_provider(api, pm, {}):
             in_turn.set()
             await resume.wait()  # paused before cleanup
 
@@ -391,7 +380,8 @@ async def test_voice_cleanup_still_restores_chat_when_nothing_changed_mid_turn()
     api = ModelApi()
     original = api._profile
     pm = SimpleNamespace(get_profile=lambda name: ModelProfile(name, "voice-model"))
-    async with voice_provider(api, pm, {"voice_provider_profile_id": "fast-voice"}):
+    pick(api, pm, "voice-model")
+    async with voice_provider(api, pm, {}):
         assert api._provider.model == "voice-model"
     assert api._profile is original
     assert api._provider.model == "original"
@@ -448,10 +438,11 @@ async def test_voice_cleanup_keeps_a_switch_to_the_profile_the_turn_runs_on(tmp_
     chat, fast = stored_profile("chat"), stored_profile("fast-voice")
     api = real_api_service(tmp_path, chat, monkeypatch)
     profiles = SimpleNamespace(get_profile=lambda name: {"fast-voice": fast}.get(name))
+    pick(api, profiles, "fast-voice")
     in_turn, resume = asyncio.Event(), asyncio.Event()
 
     async def voice_turn() -> None:
-        async with voice_provider(api, profiles, {"voice_provider_profile_id": "fast-voice"}):
+        async with voice_provider(api, profiles, {}):
             in_turn.set()
             await resume.wait()
 
@@ -496,8 +487,9 @@ async def test_voice_cleanup_restores_chat_after_an_oauth_rebuild_mid_turn(tmp_p
 
     monkeypatch.setattr(api, "_refresh_oauth_token", refresh)
     profiles = SimpleNamespace(get_profile=lambda name: {"fast-voice": fast}.get(name))
+    pick(api, profiles, "rebuilt")
 
-    async with voice_provider(api, profiles, {"voice_provider_profile_id": "fast-voice"}):
+    async with voice_provider(api, profiles, {}):
         assert api._profile is fast
         built.clear()
         rejected = fast.api_key

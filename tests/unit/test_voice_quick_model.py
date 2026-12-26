@@ -113,7 +113,6 @@ async def test_voice_model_runs_on_its_own_provider_and_model():
         seen["provider"] = api._provider.provider_name
         seen["model"] = api._provider.model
         seen["profile"] = api._profile.name
-        # The voice-origin profile id never overrides the voice model.
         seen["reinits"] = list(api.reinits)
     assert seen == {
         "provider": "openrouter",
@@ -142,18 +141,12 @@ async def test_same_provider_voice_model_swaps_model_only():
 
 
 @pytest.mark.asyncio
-async def test_unset_keeps_today_behavior_and_voice_profile_flow():
+async def test_unset_runs_on_the_chats_own_profile():
     api, pm = make_world()
-    async with voice_provider(api, pm, {"voice_provider_profile_id": "orr"}):
-        assert api._profile.name == "orr"  # the engine per-turn profile still works
-        assert api._provider.model == "old-or-model"
-    assert api._profile.name == "main"
-
-    api2, pm2 = make_world()
-    async with voice_provider(api2, pm2, {}):
-        assert api2._profile.name == "main"
-        assert api2._provider.model == "big-chat"
-    assert api2.reinits == []
+    async with voice_provider(api, pm, {}):
+        assert api._profile.name == "main"
+        assert api._provider.model == "big-chat"
+    assert api.reinits == []
 
 
 @pytest.mark.asyncio
