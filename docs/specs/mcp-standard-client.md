@@ -222,6 +222,13 @@ and interrupted calls, no-replay behavior, reconnect, diagnostics, cancellation,
 and process cleanup. Invalid UTF-8 is rejected instead of being replaced. The
 Windows-specific launcher and cleanup paths still require Windows CI evidence.
 
+A loopback TCP fixture runs the engine's MCP settings router and a separate
+SDK server listener. It saves a remote server, loads it into an MCP integration,
+discovers and invokes a registered tool, refuses configuration removal while
+connected, and permits removal after disconnect. Both listeners run in the test
+process. This does not exercise a full installed daemon, browser sign-in, or
+an authenticated provider.
+
 ## Interactive server requests
 
 The [current elicitation specification](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation)
