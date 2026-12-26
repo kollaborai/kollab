@@ -118,11 +118,12 @@ async function runReconnectRecovery(browser, baseUrl, screenshots) {
       .waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(catalogRequests, 2, "the command catalog must reload automatically after the stream reconnects");
     assert.ok(streamRequests >= 2, "the browser must stage a failed stream and its successful reconnect");
-    fs.mkdirSync(screenshots, { recursive: true });
-    await view.page.screenshot({ path: path.join(screenshots, "slash-command-catalog-reconnected.png"), animations: "disabled" });
-
     await input.fill("/");
     await view.page.getByText("Start and stop voice mode", { exact: true }).waitFor({ state: "visible" });
+    assert.equal(await view.page.getByRole("button", { name: "Start voice mode", exact: true }).isVisible(), true,
+      "the recovered voice button must remain visible with the slash command suggestions open");
+    fs.mkdirSync(screenshots, { recursive: true });
+    await view.page.screenshot({ path: path.join(screenshots, "slash-command-catalog-reconnected.png"), animations: "disabled" });
     assert.deepEqual(view.pageErrors, []);
     console.log("PASS: a failed command catalog reloads after the chat stream reconnects");
   } finally {
