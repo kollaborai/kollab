@@ -23,6 +23,7 @@ from kollabor_voice.spoken_form import spoken_form
         ("Use v2.05", "Use version two point zero five"),
         ("Use 1.02.3", "Use one point zero two point three"),
         ("Version 2.5 is out", "Version two point five is out"),
+        ("Versions 2.4, 2.5 and 3.0 work", "Versions two point four, two point five and three point zero work"),
         (
             "Use v1.2.3-rc.1 now",
             "Use version one point two point three rc one now",
@@ -45,6 +46,7 @@ from kollabor_voice.spoken_form import spoken_form
         ("Look in src/components/ first.", "Look in a folder first."),
         ("Look in src/.", "Look in a folder."),
         ("Run tests/**/*.py", "Run a file"),
+        ("Run ~/a.sh, then build src/app/.", "Run a file, then build a folder."),
         ("The Makefile is in /opt/shop/Makefile.", "The Makefile is in a file."),
         ("Edit .env now", "Edit .env now"),
         ("In ~/shop ~/a.py is new", "In a folder a file is new"),
