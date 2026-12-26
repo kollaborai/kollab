@@ -1277,12 +1277,18 @@ def _last_activity(path: Path) -> Optional[float]:
             return cached[2]
         result = None
         with path.open("rb") as stream:
-            for window in (1 << 16, 1 << 23):  # one record can hold a picture or a long tool result
-                start = max(0, stat.st_size - window)
+            position = stat.st_size
+            pending = b""
+            while position:
+                start = max(0, position - (1 << 16))
                 stream.seek(start)
+                lines = (stream.read(position - start) + pending).splitlines()
+                position = start
                 if start:
-                    stream.readline()
-                for line in reversed(stream.read().splitlines()):
+                    pending = lines.pop(0) if lines else b""
+                else:
+                    pending = b""
+                for line in reversed(lines):
                     try:
                         record = json.loads(line)
                         if isinstance(record, dict) and _counts_as_activity(record):
@@ -1291,7 +1297,7 @@ def _last_activity(path: Path) -> Optional[float]:
                             break
                     except (ValueError, TypeError, KeyError):
                         continue
-                if result is not None or not start:
+                if result is not None:
                     break
         _activity_cache[path] = (*key, result)
         return result
