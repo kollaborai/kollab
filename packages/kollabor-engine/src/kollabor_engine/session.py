@@ -286,6 +286,7 @@ class EngineSession:
         self.last_turn_error: Optional[Dict[str, Any]] = None
         self.acp_waiting = False
         self.acp_plan: Dict[str, Any] = {}
+        self.acp_protocol = "ACP protocol: unknown"
         self.acp_usage: Dict[str, Any] = {}
         self.acp_turn_usage: Dict[str, Any] = {}
         self._acp_usage_display_turn: tuple[str, int] | None = None
@@ -1779,6 +1780,8 @@ class EngineSession:
                     self.acp_turn_usage = {}
                     self._acp_usage_display_turn = None
                     self.acp_waiting = False
+                    protocol = event.get("protocol")
+                    self.acp_protocol = protocol if isinstance(protocol, str) else "ACP protocol: unknown"
                     if isinstance(self.profile, ProfileSnapshot) and self.profile.provider == "acp":
                         self.profile.supports_vision = event.get("supports_vision") is True
                 elif etype == "profile_changed":
@@ -1820,6 +1823,7 @@ class EngineSession:
         return {
             "harness": harness,
             "provider": provider,
+            "protocol": self.acp_protocol if provider == "acp" else None,
             "acp_waiting": self.acp_waiting,
             "acp_usage": self.acp_usage,
             "acp_turn_usage": self.acp_turn_usage,
