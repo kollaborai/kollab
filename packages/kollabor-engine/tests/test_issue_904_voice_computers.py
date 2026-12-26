@@ -140,6 +140,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(voice_computers, "get_config_directory", lambda: tmp_path)
     monkeypatch.setattr(voice_computers, "read_managed_config", lambda: world.main)
     monkeypatch.setattr(voice_computers, "AWAY_FRESH_S", -1)  # each question looks again
+    monkeypatch.setattr(voice_computers, "WAKE_AGAIN_S", 0)
     world.main, world.config = None, Config()
     world.settings = VoiceSettingsService(
         config=world.config,
@@ -366,6 +367,40 @@ async def test_a_computer_that_only_needs_the_room_changes_nothing_there(linux):
     linux.studio.state = "needed"
     with pytest.raises(RuntimeHostError, match="studio lets nobody change its voice from another computer"):
         await linux.computers.start()
+
+
+async def test_the_other_computer_loads_its_models_meanwhile(linux):
+    """Or the first talk waits for them, after the page said that voice is ready."""
+    linux.studio.state, linux.studio.on = "ready", False
+    assert (await linux.computers.start())["state"] == "running"
+    await linux.computers.start()
+    assert len(linux.computers._warming) == 1
+    linux.room.state = "ready"
+    while linux.studio.asked.count("wake") < 3:  # asked until it is on
+        await asyncio.sleep(0)
+    assert (await linux.computers.setup())["state"] == "running"
+    linux.studio.on = True
+    await linux.computers._warming[STUDIO]
+    assert (await linux.computers.setup())["state"] == "ready"
+
+
+async def test_a_voice_that_does_not_start_there_holds_no_setup_up(linux, monkeypatch):
+    linux.studio.state, linux.studio.on = "ready", False
+    monkeypatch.setattr(voice_computers, "WAKE_S", 0)
+    for refuse in ({"wake": (503, "Voice setup failed.")}, None):  # it fails, or it takes too long
+        linux.studio.refuse = refuse
+        await linux.computers.start()
+        while linux.computers._warming:
+            await asyncio.sleep(0)
+        linux.room.state = "ready"
+        assert (await linux.computers.setup())["state"] == "ready"
+
+
+async def test_nothing_waits_for_the_other_computer_once_kollab_ends(linux):
+    linux.studio.state, linux.studio.on = "ready", False
+    await linux.computers.start()
+    await linux.computers.close()
+    assert not linux.computers._warming
 
 
 async def test_a_talk_needs_a_room_here(linux):

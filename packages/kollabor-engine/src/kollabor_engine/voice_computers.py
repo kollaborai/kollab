@@ -42,6 +42,7 @@ FRESH_S = 15.0  # what the other computers said counts for this long
 AWAY_FRESH_S = 3.0  # and this long while the one that is wanted is not among them
 ANSWER_S = 6.0  # a computer that needs longer to say how its voice is counts as off
 WAKE_S = 60.0  # for the voice service there to start
+WAKE_AGAIN_S = 1.0
 KNOWN_S = 30 * 86400.0  # one that is off stays on the list for this long
 # Two setups as one: the first of these that either is in.
 STATES = ("unsupported", "error", "running", "paused", "needed", "ready")
@@ -62,11 +63,7 @@ class FarVoice:
         if what == "read":
             data = {"sound": base64.b64encode(adpcm.pack(data["sound"])).decode()}
         elif what == "record":
-            patience = time.monotonic() + WAKE_S
-            while not (await self.ask("wake"))["on"]:
-                if time.monotonic() > patience:
-                    raise RuntimeHostError("voice_silent", 503, f"Voice does not start on {self.name}.", retryable=True)
-                await asyncio.sleep(1)
+            await self.awake()
         problem = self._away()
         for route in list(self.routes):  # each folder there is a member of the network with a trust of its own
             try:
@@ -80,6 +77,14 @@ class FarVoice:
                 self.routes.insert(0, route)
                 return said
         raise problem
+
+    async def awake(self) -> None:
+        """Wait until its voice service runs and has its models loaded."""
+        patience = time.monotonic() + WAKE_S
+        while not (await self.ask("wake"))["on"]:
+            if time.monotonic() > patience:
+                raise RuntimeHostError("voice_silent", 503, f"Voice does not start on {self.name}.", retryable=True)
+            await asyncio.sleep(WAKE_AGAIN_S)
 
     def _away(self) -> RuntimeHostError:
         return RuntimeHostError("computer_away", 503, f"{self.name} is off. Voice runs there.", retryable=True)
@@ -124,12 +129,17 @@ class VoiceComputers:
         self._others: dict[str, FarVoice] = {}  # those that are on, by id
         self._rows: list[dict[str, Any]] = []  # and what they said about their voice
         self._looked, self._looking = float("-inf"), asyncio.Lock()
+        self._warming: dict[str, asyncio.Task[None]] = {}  # those that load their models for a setup here, by id
 
     async def resume(self) -> None:
         await self.here.resume()
         await self.room.resume()
 
     async def close(self) -> None:
+        warming = list(self._warming.values())
+        for task in warming:
+            task.cancel()
+        await asyncio.gather(*warming, return_exceptions=True)
         await self.here.close()
         await self.room.close()
 
@@ -313,7 +323,10 @@ class VoiceComputers:
         except RuntimeHostError as exc:
             problem = {"kind": AWAY.get(exc.code, "off"), "detail": exc.detail}
             return {**room, "state": "away", "problem": problem, "computer": voice.name, "voice": None, "here": False}
-        return _together(room, there)
+        both = _together(room, there)
+        if both["state"] == "ready" and voice.id in self._warming:
+            both["state"] = "running"
+        return both
 
     async def start(self) -> dict[str, Any]:
         voice = await self.now()
@@ -322,8 +335,19 @@ class VoiceComputers:
         else:
             if (await voice.ask("status"))["state"] != "ready":
                 await voice.ask("start")
+            elif voice.id not in self._warming:
+                self._warming[voice.id] = asyncio.create_task(self._warm(voice), name="voice-warm")
             await self.room.start()
         return await self.setup()
+
+    async def _warm(self, voice: FarVoice) -> None:
+        """Its models load while this computer's part comes, so that the first talk does not wait for them."""
+        try:
+            await voice.awake()
+        except RuntimeHostError as exc:  # the talk says it, if it is still so
+            logger.info("Voice does not start on %s: %s", voice.name, exc.detail)
+        finally:
+            del self._warming[voice.id]
 
     async def pause(self) -> dict[str, Any]:
         voice = await self.now()

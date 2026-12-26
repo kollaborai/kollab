@@ -31,7 +31,7 @@ from .speech_link import BEAT_S, NUMBER
 
 log = logging.getLogger(__name__)
 
-HEAR_BITS = 24_000
+HEAR_BITS = 16_000  # enough for Parakeet and for the match of a voice, and four seconds cross in one piece
 SPEAK_RATE = 24_000
 AWAY_S = 2.0  # the person reads nothing about a shorter break
 GONE_S = 20.0  # that computer does not come back: the talk ends

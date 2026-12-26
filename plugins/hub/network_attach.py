@@ -79,12 +79,14 @@ REQUEST_SECONDS = 30.0
 CLOSE_SECONDS = 5.0
 WRITE_SECONDS = 30.0
 # The relay allows a client 10 frames a second (burst 20) and the client keeps
-# itself to 8 for all its traffic. A secure request costs a frame per 4 KiB
-# chunk each way: this device's own sends, and its replies to the peer's.
-# Tunnels take 6 of the 8.
+# itself to 8 for all its traffic. A secure request costs a frame per chunk each
+# way: this device's own sends, and its replies to the peer's. Tunnels take 6 of
+# the 8.
 PACE_RATE = 6.0
 PACE_BURST = 12.0
-CHUNK_BYTES = 4 * 1024
+# Each chunk waits for its answer, and the relay counts frames, not bytes. So a
+# chunk is as large as the peer takes (12 KiB, sealed).
+CHUNK_BYTES = 11 * 1024
 
 
 class AttachRefused(Exception):

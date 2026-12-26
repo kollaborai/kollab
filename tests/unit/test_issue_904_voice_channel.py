@@ -4,6 +4,7 @@ Two bridges on the fake relay from test_relay_agent_bridge.py. The right device 
 """
 
 import asyncio
+import base64
 import dataclasses
 import shutil
 import tempfile
@@ -12,9 +13,10 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from plugins.hub.network_attach import ATTACH_VOICE, AttachRefused, NetworkAttach
+from plugins.hub.network_attach import ATTACH_DATA, ATTACH_VOICE, AttachRefused, NetworkAttach
 from plugins.hub.relay_agent import RelayAgentBridge
 from plugins.hub.relay_state import RelayError
+from plugins.hub.secure_conversation import MAX_WIRE_PACKET_BYTES
 from tests.unit.test_relay_agent_bridge import handle
 
 
@@ -80,6 +82,29 @@ async def test_a_computer_with_open_trust_reaches_the_voice_service(devices):
     writer.write(b"a line\n")
     assert await reader.readline() == b"A LINE\n"
     writer.close()
+
+
+@pytest.mark.asyncio
+async def test_a_line_of_four_seconds_crosses_in_one_piece(devices, monkeypatch):
+    """Each piece waits for its answer, and somebody waits for all of them."""
+    left, right, _ = devices
+    transport, pieces = left.secure_transport, []
+    send = transport._transport_request
+
+    async def counted(peer, method, payload, **rest):
+        pieces.append(len(base64.b64decode(payload["data"])))
+        return await send(peer, method, payload, **rest)
+
+    async def pieces_for(size):
+        pieces.clear()
+        request = {"channel": "0" * 32, "seq": 0, "data": base64.b64encode(bytes(size)).decode()}
+        assert await transport.request(right.commands.client.public_key, ATTACH_DATA, request) == {"closed": True}
+        return len(pieces)
+
+    await pieces_for(1)  # the two ends greet each other first
+    monkeypatch.setattr(transport, "_transport_request", counted)
+    assert await pieces_for(8_200) == 1
+    assert await pieces_for(45_000) == 6 and max(pieces) <= MAX_WIRE_PACKET_BYTES
 
 
 @pytest.mark.asyncio

@@ -24,7 +24,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Awaitable, Callable, Protocol
 
-from .network_attach import ATTACH_METHODS
+from .network_attach import ATTACH_METHODS, CHUNK_BYTES
 from .relay_client import PeerSessionEvent, RelayClient
 from .relay_state import RelayError, SendGuardRevoked, failure_text, strict_json, validate_key
 from .secure_session import (
@@ -43,7 +43,7 @@ MAX_SECURE_SESSIONS = 64
 MAX_SECURE_SESSIONS_PER_PEER = 8
 MAX_SECURE_IDLE_SECONDS = 300
 MAX_SECURE_HANDSHAKE_SECONDS = 30
-MAX_SECURE_CHUNK_BYTES = 4 * 1024
+MAX_SECURE_CHUNK_BYTES = CHUNK_BYTES
 MAX_SECURE_MESSAGE_BYTES = MAX_PLAINTEXT_BYTES
 MAX_WIRE_PACKET_BYTES = 12 * 1024
 MAX_FRAMED_BYTES = MAX_SECURE_MESSAGE_BYTES + 4

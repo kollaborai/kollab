@@ -113,8 +113,8 @@ is back; after 20 seconds the talk ends. Your computers must trust each other: T
 Open, which is the default. A computer that lets nobody in shows **Closed to other computers**. One whose settings cannot be
 changed from other computers can still hear you and speak, but download or pick nothing.
 
-The first talk takes some seconds longer, because the other computer loads its models then. The terminal's `/voice` always
-uses the computer that it runs on.
+The other computer loads its models while this one is set up, so the first talk starts at once. After a restart of that
+computer the next talk waits until they are loaded again. The terminal's `/voice` always uses the computer that it runs on.
 
 Synthesized audio is clipped to the playable PCM range before it is sent to the
 voice worker. Non-finite samples still fail the speech stream.

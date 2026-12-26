@@ -55,7 +55,8 @@ else this one if it can run voice, else another one that can.
 On a computer without an Apple chip, with a Mac on the same network:
 
 1. You press the microphone. Set Up Voice opens, as on the Mac, and brings 0.1 GB instead of 5 GB.
-2. The ring fills in a minute. The Mac brings its models if it does not have them yet, and the ring counts both.
+2. The ring fills in a minute. The Mac brings its models if it does not have them yet, and the ring counts both. If it has
+   them, it loads them in the meantime, and voice is ready when both are.
 3. You talk. The Mac hears you and speaks, and the agent answers wherever it lives.
 
 To choose a computer: Settings > Voice > Runs On.
@@ -111,13 +112,16 @@ The room of a talk stays on the computer whose web UI or phone app is used. Only
 said, and speaking a sentence. A room asks for them in one place (`SpeechAdapter`), one spoken line or one sentence at a time.
 
 - `kollabor_voice/far_speech.py`, class `FarSpeech`: the same methods as `SpeechAdapter`, for a computer that is not this one.
-  One WebSocket for the whole talk. Its sound is Opus, about 3 KB a second, and only spoken lines travel.
+  One WebSocket for the whole talk. Its sound is Opus, 2 KB a second to the computer that hears and 5 KB a second back, and
+  only spoken lines travel.
 - `kollabor_voice/speech_link.py`, class `SpeechLink`: the other end, in the voice service, on `link.sock` in the voice folder.
   It holds the service's lease for the talk, so one talk at a time hears and speaks there, as before.
 - `kollabor_voice/opus.py`: packs and unpacks the sound with the libraries that LiveKit brings along.
 - `plugins/hub/network_attach.py`: a channel may lead to the voice service of a computer (`attach_voice`) instead of one of its
   agents (`attach_open`). It is the tunnel that opens an agent on another computer: sealed, ordered, paced, checked again on
   every frame. The engine asks its own network process for one with `relay.voice_link`, and gets a local socket.
+- `plugins/hub/secure_conversation.py`: a sealed message crosses in pieces, and each waits for its answer. A piece is now 11 KiB,
+  as much as every Kollab takes, and was 4. A line of four seconds is one piece.
 - `relay.agent_settings`, operation `voice`, data `{"ask": "status", "with": {}}`: asks another computer about its voice, and
   changes it. It runs in that computer's own network process, so no web UI has to be open there. Questions that only read are
   `status`, `settings` and `wake`. Those that change something are `start`, `pause`, `pick_voice`, `save`, `bring`,
