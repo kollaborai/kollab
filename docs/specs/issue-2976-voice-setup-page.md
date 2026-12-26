@@ -106,6 +106,8 @@ computer."
   is `internet`, `space`, `memory` or `other`, with `detail`, and `needed` and `free` for the disk), `downloaded`,
   `total`, `seconds_left`, `parts` (`support`, `hearing`, `speaking`), `computer` and `voice`.
   `POST /voice/setup/start`, `/pause` and `/voice` (`{"voice": "Emma"}`) answer the same. A phone may call all four.
+- `kollabor_voice/control.py`, `stop_setup`: ends the setup's own process within seconds, unless somebody else still waits
+  for it, such as the terminal's `/voice`. The ten seconds of #2975 stay for a chat that went away without a word.
 - `src/voice/voice-setup.ts`: `VoiceSetup`, the page's copy of that state, what is open, and the words. No React.
 - `src/voice/setup-ring.tsx`: the ring and its card. Each header has one, and only the one on the screen opens its card.
 - `src/components/panels/VoiceSetupPage.tsx`: the page, loaded when it is needed. A voice is one file in
@@ -132,7 +134,8 @@ errors the engine asks pypi.org for a page, which it downloads from anyway.
 - If voice is not on the computer and the microphone is pressed, then the page opens and the download runs.
 - If somebody opens Settings > Voice without pressing the microphone, then nothing downloads until Set Up Voice is pressed.
 - If the page is closed, then the card shows for 4 seconds; if the pointer is on it, then it stays.
-- If the setup is paused, then nothing starts it again by itself: no press of the microphone, no reload, no restart.
+- If the setup is paused, then the download ends within three seconds, and nothing starts it again by itself: no press of
+  the microphone, no reload, no restart.
 - If the internet drops, then the ring says so and the setup tries again; if it is back, then it goes on.
 - If the setup gets ready while the page is open, then the page says so and no card covers it.
 - If it gets ready while Settings shows something else, then the card opens when Settings closes.
@@ -166,6 +169,7 @@ the headers and the microphone.
 
 - `packages/kollabor-engine/tests/test_issue_2976_voice_setup.py`: states, pause, going on after a restart, every kind of
   problem, the routes.
+- `packages/kollabor-voice/tests/test_issue_2976_pause.py`: a stopped setup ends soon, and goes on for whoever still waits.
 - `tests/voice-setup-2976.test.tsx`: the first press, polling, the card, the page, the words.
 - `tests/acceptance/voice-setup-2976.browser.mjs`: the whole app at 1280, 820 and 390 px with a pretend engine.
 - Live: a real first setup with an empty voice folder: press, pause, reload, another chat, no page at all, a new engine,
