@@ -31,7 +31,7 @@
     },
     {
       "action": "type",
-      "text": "/how sure",
+      "text": "/speaker",
       "delay": 0.2
     },
     {
@@ -85,7 +85,7 @@
     },
     {
       "action": "type",
-      "text": "/only my",
+      "text": "/ignore the tv",
       "delay": 0.2
     },
     {
@@ -112,7 +112,7 @@
     {
       "action": "shell",
       "description": "the gate is saved for the device and the microphone never started",
-      "command": "cat \"$HOME/.kollab/voice/preferences.json\"; echo; test ! -e \"$HOME/.kollab/voice/service.sock\" && echo no-voice-service",
+      "command": "cat \"$HOME/.kollab-dev/.kollab/voice/preferences.json\"; echo; test ! -e \"$HOME/.kollab-dev/.kollab/voice/service.sock\" && echo no-voice-service",
       "assert_contains": "\"speaker_gate\": true"
     },
     {

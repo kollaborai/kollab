@@ -189,8 +189,8 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     ),
                     value=prompt["text"],
                     help=(
-                        "Added to the instructions of every spoken reply. Typed "
-                        "messages never see it. Clear it to go back to the default."
+                        "The agent gets this once, when you turn voice on. Clear it to go "
+                        "back to the default."
                     ),
                 ),
                 make_field(
