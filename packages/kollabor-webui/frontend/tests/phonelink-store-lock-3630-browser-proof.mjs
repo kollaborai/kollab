@@ -4,30 +4,48 @@
 // The app lock of the packaged store app (#3630): it covers whatever is open, takes a tap, and gives back what was open.
 // This file plays the phone's Face ID and the time away. The sample chat stands in for a paired computer.
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { copyFileSync } from "node:fs";
+import { mkdtemp, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const mobileRoot = path.resolve(frontendRoot, "../../../desktop/mobile");
-const shots = path.resolve(process.argv[2] ?? path.join(frontendRoot, "dist/phonelink-store-proof"));
+const mobileSource = path.resolve(frontendRoot, "../../../desktop/mobile");
+const storeRoot = await mkdtemp(path.join(os.tmpdir(), "kollab-store-lock-3630-"));
+const shots = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), "kollab-store-lock-3630-proof"));
 const types = { ".css": "text/css", ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".png": "image/png" };
-const server = createServer(async (request, response) => {
-  const file = path.join(mobileRoot, new URL(request.url, "http://127.0.0.1").pathname);
-  const body = await readFile(file).catch(() => null);
-  response.writeHead(body ? 200 : 404, { "Content-Type": types[path.extname(file)] ?? "application/octet-stream" });
-  response.end(body ?? undefined);
-});
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-await mkdir(shots, { recursive: true });
-const browser = await chromium.launch({
-  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
-  args: process.platform === "linux" ? ["--no-sandbox"] : [],
-});
+let server;
+let browser;
 
 try {
+  const buildArgs = ["--outDir", storeRoot];
+  const build = spawnSync(process.execPath, ["scripts/build-store.mjs", ...buildArgs], {
+    cwd: frontendRoot,
+    encoding: "utf8",
+  });
+  assert.equal(build.status, 0, `PhoneLink store proof build failed (${build.status})\n${build.stdout}\n${build.stderr}`);
+  const appRoot = path.join(storeRoot, "dist/phonelink/app");
+  assert.ok((await readdir(appRoot)).includes("phone-app.js"), "the packaged phone app was not staged");
+  for (const name of ["index.html", "app.js", "invite.js"])
+    copyFileSync(path.join(mobileSource, name), path.join(storeRoot, name));
+
+  server = createServer(async (request, response) => {
+    const file = path.join(storeRoot, new URL(request.url, "http://127.0.0.1").pathname);
+    const body = await readFile(file).catch(() => null);
+    response.writeHead(body ? 200 : 404, { "Content-Type": types[path.extname(file)] ?? "application/octet-stream" });
+    response.end(body ?? undefined);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await mkdir(shots, { recursive: true });
+  browser = await chromium.launch({
+    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
+    args: process.platform === "linux" ? ["--no-sandbox"] : [],
+  });
+
   for (const viewport of [{ width: 390, height: 844 }, { width: 820, height: 1180 }]) {
     const context = await browser.newContext({ viewport, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
     const page = await context.newPage();
@@ -113,6 +131,7 @@ try {
     await context.close();
   }
 } finally {
-  await browser.close();
-  server.close();
+  await browser?.close();
+  if (server) await new Promise((resolve) => server.close(resolve));
+  await rm(storeRoot, { recursive: true, force: true });
 }
