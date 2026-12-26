@@ -81,7 +81,7 @@ async def test_what_the_agent_says_comes_down_the_stream_and_nothing_else_does(r
 
 
 def test_a_line_is_cut_into_sentences_and_a_line_of_marks_is_none():
-    assert spoken_sentences("One. Two! Version 3.5 is out") == ["One.", "Two!", "Version 3.5 is out"]
+    assert spoken_sentences("One. Two! Version 3.5 is out") == ["One.", "Two!", "Version three point five is out"]
     assert spoken_sentences("...") == spoken_sentences("  ") == spoken_sentences("**") == []
 
 
