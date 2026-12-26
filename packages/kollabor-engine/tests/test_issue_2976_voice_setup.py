@@ -107,9 +107,8 @@ async def test_pause_ends_the_download_and_start_goes_on(computer):
     Disk.here = 2 * GB
     paused = await setup.pause()
     assert (paused["state"], paused["downloaded"]) == ("paused", 2 * GB)
-    mark = (computer.root / "wanted").stat().st_mtime_ns if (computer.root / "wanted").exists() else None
     await asyncio.sleep(0.05)
-    assert mark == ((computer.root / "wanted").stat().st_mtime_ns if mark else None)  # nobody waits for it any more
+    assert not (computer.root / "wanted").exists(), "the setup's own process sees at once that nobody waits"
     assert (await setup.start())["state"] == "running"
     downloads.ends.put_nowait(None)
     await until(setup, "ready")

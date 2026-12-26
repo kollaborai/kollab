@@ -22,7 +22,7 @@ from typing import Any
 from kollabor_voice.assets import DISK_FULL, DROPPED
 from kollabor_voice.bootstrap import Setup
 from kollabor_voice.client import VoiceClient, waiting_for_setup
-from kollabor_voice.control import manifest, prepare_root, service_root
+from kollabor_voice.control import manifest, prepare_root, service_root, stop_setup
 from kollabor_voice.speech_adapter import map_readiness
 from kollabor_voice.speech_settings import apple_silicon, load_speech_preferences, save_speech_preferences
 
@@ -139,6 +139,7 @@ class VoiceSetup:
         """Stop, and keep what is here."""
         await asyncio.to_thread(self._ask, "paused")
         await self.close()
+        await asyncio.to_thread(stop_setup, self.root)
         self._problem = None
         return await self.status()
 
