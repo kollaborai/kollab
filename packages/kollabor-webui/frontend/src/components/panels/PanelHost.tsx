@@ -1119,7 +1119,7 @@ export function PanelHost({
   ) : selectedAppArea === "voice" && hasVoice ? (
     <Suspense fallback={null}>
       {setsUpVoice ? <VoiceSetupPage face={face} onClose={() => handleOpenChange(false)} />
-        : <VoiceSettingsPage api={engineApi} models={voiceModels} onModels={() => setVoiceModels(true)} onProviders={() => changeTab("providers")} />}
+        : <VoiceSettingsPage api={engineApi} models={voiceModels} onModels={() => setVoiceModels(true)} onProviders={session.device ? null : () => changeTab("providers")} />}
     </Suspense>
   ) : selectedAppArea === "providers" ? (
     <Suspense fallback={null}><Providers api={api} remote={!!session.device} readOnly={remoteReadOnly} onProfilesChanged={onProfilesChanged} addProviderRequest={!session.device && intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>

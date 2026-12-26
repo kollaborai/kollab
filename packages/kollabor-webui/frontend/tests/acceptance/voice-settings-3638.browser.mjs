@@ -131,7 +131,12 @@ try {
     await view.context.addInitScript(pretend, { snapshot: streamSnapshot(SESSION.session_id, HISTORY), setup: SETUP, settings: SETTINGS });
     const button = (name, within = page) => within.getByRole("button", { name, exact: true });
     const setting = (name) => page.getByRole("region", { name, exact: true });
-    const calls = () => page.evaluate(() => window.__voice.calls.splice(0));
+    /** What the page asked of the engine since the last look: these, in this order, and nothing else. */
+    const asked = async (...expected) => {
+      await page.waitForFunction((count) => window.__voice.calls.length >= count, expected.length)
+        .catch(() => undefined); // the comparison says what is missing
+      assert.deepEqual(await page.evaluate(() => window.__voice.calls.splice(0)), expected, where);
+    };
     const engine = (now) => page.evaluate((next) => { window.__voice.now = { ...window.__voice.now, ...next }; }, now);
     const still = () => page.evaluate(() => Promise.all(document.getAnimations()
       .filter((one) => one.effect?.getComputedTiming().endTime !== Infinity).map((one) => one.finished.catch(() => null))));
@@ -164,7 +169,7 @@ try {
       // A name is heard and picked with one press.
       await button("Emma").click();
       assert.equal(await pressed("Emma"), "true");
-      assert.deepEqual(await calls(), ['PUT settings {"vibevoice_voice":"Emma"}']);
+      await asked('PUT settings {"vibevoice_voice":"Emma"}');
 
       // More for the voice: a number is saved when the person leaves it, and only one that fits.
       await button("More for Agent Voice").click();
@@ -172,23 +177,21 @@ try {
       await steps.fill("90");
       await steps.press("Enter");
       assert.equal(await steps.getAttribute("aria-invalid"), "true");
-      assert.deepEqual(await calls(), []);
       await steps.fill("8");
       await steps.blur();
-      assert.deepEqual(await calls(), ['PUT settings {"vibevoice_steps":8}']);
+      await asked('PUT settings {"vibevoice_steps":8}');
       await shoot("2-more-voice", steps);
 
       // Kokoro is not here: it is offered, it comes with its progress, and then it speaks.
       const voice = setting("Agent Voice");
       await button("Kokoro", voice).click();
       await page.getByText("Kokoro Is Not Downloaded").waitFor();
-      assert.deepEqual(await calls(), []);
       await shoot("3-kokoro-offer", page.getByText("Kokoro Is Not Downloaded"));
       await button("Download Kokoro").click();
       await page.getByText("Downloading Kokoro").waitFor();
       await page.getByRole("progressbar", { name: "Download Kokoro" }).waitFor();
       await page.getByText("62%").waitFor();
-      assert.deepEqual(await calls(), ['POST models/kokoro {"use":true}']);
+      await asked('POST models/kokoro {"use":true}');
       await engine({ models: { ...SETTINGS.models, kokoro: here(142e6) }, preferences: { ...SETTINGS.preferences, tts_engine: "kokoro" } });
       await button("Heart").waitFor();
       assert.equal(await pressed("Heart"), "true");
@@ -197,7 +200,7 @@ try {
       await button("Nova").click();
       await button("VibeVoice", voice).click();
       await button("Carter").waitFor();
-      assert.deepEqual(await calls(), ['PUT settings {"kokoro_voice":"af_nova"}', 'POST models/vibevoice {"use":true}']);
+      await asked('PUT settings {"kokoro_voice":"af_nova"}', 'POST models/vibevoice {"use":true}');
 
       // A voice of one's own takes the place of the seven, until it is removed.
       await page.getByLabel("Your Own Voice").setInputFiles({ name: "studio.pt", mimeType: "application/octet-stream", buffer: Buffer.from("voice") });
@@ -205,7 +208,7 @@ try {
       assert.equal(await pressed("Carter"), "false");
       await button("Remove").click();
       await button("Choose File").waitFor();
-      assert.deepEqual(await calls(), ["POST own-voicestudio.pt", "DELETE own-voice"]);
+      await asked("POST own-voicestudio.pt", "DELETE own-voice");
       await button("More for Agent Voice").click();
 
       // The microphone: a browser says the names after the first Test. The pick is this device's own.
@@ -222,7 +225,7 @@ try {
       await microphone.getByText("only on this computer").waitFor();
       await button("Test").click();
       await button("Stop").click();
-      assert.deepEqual(await calls(), ["listens own", "listens pods"]);
+      await asked("listens own", "listens pods");
       await page.evaluate(() => window.__voice.unplug());
       await microphone.getByText("AirPods Pro is not connected").waitFor();
       await shoot("6-microphone-away", microphone.getByText("AirPods Pro is not connected"));
@@ -235,7 +238,7 @@ try {
       await page.evaluate(() => { window.__voice.blocked = false; });
       await button(/Same as This Mac/).or(page.getByRole("button", { name: /^Same as This Mac/ })).first().click();
       await button("More for Microphone").click();
-      await calls();
+      await asked("listens pods");
 
       // How it talks, and what the agent is told.
       await button("Professional").click();
@@ -245,9 +248,7 @@ try {
       const told = page.getByLabel("Instructions");
       await told.fill("Talk like a pilot.");
       await told.blur();
-      assert.deepEqual(await calls(), [
-        'PUT settings {"personality":"professional"}', 'PUT settings {"reasoning":"low"}', 'PUT settings {"instructions":"Talk like a pilot."}',
-      ]);
+      await asked('PUT settings {"personality":"professional"}', 'PUT settings {"reasoning":"low"}', 'PUT settings {"instructions":"Talk like a pilot."}');
       await shoot("8-more-talks", told);
       await button("More for How It Talks").click();
 
@@ -263,7 +264,7 @@ try {
       await page.waitForFunction(() => window.__voice.sound > 32_000); // more than a second of 16-bit sound at 16000 a second
       await button("Cancel").click();
       await button("Record Your Voice").waitFor();
-      assert.deepEqual(await calls(), ['PUT settings {"speaker_gate":true}', "listens own", "POST voiceprint", "DELETE voiceprint/reading"]);
+      await asked('PUT settings {"speaker_gate":true}', "listens own", "POST voiceprint", "DELETE voiceprint/reading");
       await button("Record Your Voice").click();
       await page.getByText("Read This Out Loud").waitFor();
       await engine({ voiceprint: true });
@@ -274,7 +275,7 @@ try {
       assert.equal(await sure.inputValue(), "35");
       await sure.fill("45");
       await sure.press("Enter");
-      await calls().then((all) => assert.equal(all.at(-1), 'PUT settings {"speaker_threshold":0.45}'));
+      await asked("listens own", "POST voiceprint", 'PUT settings {"speaker_threshold":0.45}');
       await shoot("10-only-my-voice", sure);
 
       // The models of this computer, on a page of their own.

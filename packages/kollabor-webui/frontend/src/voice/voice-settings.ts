@@ -42,7 +42,7 @@ export type VoiceChanges = Partial<
 export type Reading = { state: "preparing" | "reading" | "done" | "stopped" | "error"; detail: string; seconds?: number; target?: number };
 
 /** One setting of the page. What goes wrong with it shows right there. */
-export type Place = "voice" | "microphone" | "talk" | "me" | "models";
+export type Place = "voice" | "talk" | "me" | "models";
 
 const POLL_MS = 1000;
 const PATH = "/voice/settings";
@@ -68,9 +68,9 @@ export function useVoiceSettings(api: Pick<EngineApi, "json">) {
       let next: VoiceSettings | null = null;
       try {
         next = await api.json<VoiceSettings>(path, init);
-        if (!at) setWrong((now) => (now?.at ? now : null));
       } catch (error) {
-        setWrong({ at, line: reasonOf(error) });
+        // A look that failed does not take the place of what went wrong with a change.
+        setWrong((now) => (!at && now?.at ? now : { at, line: reasonOf(error) }));
         // The page showed the change at once. Show what is really saved.
         if (at && waiting.current === 1) next = await api.json<VoiceSettings>(PATH).catch(() => null);
       }
@@ -104,7 +104,6 @@ export function useVoiceSettings(api: Pick<EngineApi, "json">) {
       setWrong(null);
       return ask(at, path, { method, body, ...(body instanceof Blob ? { headers: SOUND } : null) });
     }, [ask]),
-    fail: useCallback((at: Place, line: string) => setWrong({ at, line }), []),
   };
 }
 

@@ -106,6 +106,15 @@ function Segments<T extends string>({ name, options, value, onPick }: {
   );
 }
 
+/** What the person typed and did not save yet. `done` saves it, and so does closing the page. */
+function useTyped(save: (typed: string) => void) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const last = useRef(() => {});
+  last.current = () => { if (typed !== null) save(typed); };
+  useEffect(() => () => last.current(), []);
+  return { typed, setTyped, done: useCallback(() => last.current(), []) };
+}
+
 /** Saved when the person is done with it. What does not fit stays as it was typed and is not saved. */
 function NumberField({ name, help, unit, value, min, max, whole, onSave }: {
   name: string;
@@ -118,14 +127,16 @@ function NumberField({ name, help, unit, value, min, max, whole, onSave }: {
   onSave: (value: number) => void;
 }) {
   const id = useId();
-  const [typed, setTyped] = useState<string | null>(null);
-  const number = Number((typed ?? "").trim().replace(",", ".") || NaN);
-  const fits = typed === null || (number >= min && number <= max && (!whole || Number.isInteger(number)));
-  const save = () => {
-    if (typed === null || !fits) return;
+  const numberOf = (text: string) => {
+    const number = Number(text.trim().replace(",", ".") || NaN);
+    return number >= min && number <= max && (!whole || Number.isInteger(number)) ? number : null;
+  };
+  const { typed, setTyped, done } = useTyped((text) => {
+    const number = numberOf(text);
+    if (number === null) return;
     setTyped(null);
     if (number !== value) onSave(number);
-  };
+  });
   return (
     <Detail name={name} id={id} help={help}>
       <span className="flex items-center gap-2 text-[13px]">
@@ -134,10 +145,10 @@ function NumberField({ name, help, unit, value, min, max, whole, onSave }: {
           inputMode={whole ? "numeric" : "decimal"}
           autoComplete="off"
           value={typed ?? String(value)}
-          aria-invalid={!fits || undefined}
+          aria-invalid={(typed !== null && numberOf(typed) === null) || undefined}
           onChange={(event) => setTyped(event.target.value)}
-          onBlur={save}
-          onKeyDown={(event) => { if (event.key === "Enter") save(); }}
+          onBlur={done}
+          onKeyDown={(event) => { if (event.key === "Enter") done(); }}
           className="h-8.5 w-20 pointer-coarse:h-11"
         />
         {unit}
@@ -183,13 +194,12 @@ function SpeaksWith({ page }: { page: Page }) {
   const { preferences, models, own_voice } = page.settings;
   const speaks = preferences.tts_engine;
   const other: Speaker = speaks === "kokoro" ? "vibevoice" : "kokoro";
-  const [looksAt, setLooksAt] = useState<Speaker | null>(null); // pressed, and not on the computer yet
-  const shown = looksAt ?? (models[other].use ? other : speaks);
+  const [pressed, setPressed] = useState<Speaker | null>(null); // it does not speak yet
+  const shown = pressed ?? (models[other].use ? other : speaks);
   const file = useRef<HTMLInputElement>(null);
   const pick = (next: Speaker) => {
-    const here = models[next].state === "ready";
-    setLooksAt(here ? null : next);
-    if (here) void page.send("voice", `/voice/models/${next}`, "POST", JSON.stringify({ use: true }));
+    setPressed(next);
+    if (models[next].state === "ready") void page.send("voice", `/voice/models/${next}`, "POST", JSON.stringify({ use: true })).then(() => setPressed(null));
   };
   const nameOf = (id: Speaker) => SPEAKERS.find(([it]) => it === id)![1];
   return (
@@ -197,7 +207,7 @@ function SpeaksWith({ page }: { page: Page }) {
       <Detail name="Speaks With" help={SPEAKERS.find(([id]) => id === shown)![2]}>
         <Segments name="Speaks With" options={SPEAKERS} value={shown} onPick={pick} />
       </Detail>
-      {shown !== speaks ? (
+      {models[shown].state !== "ready" ? (
         <Detail name={moves(models[shown]) ? `Downloading ${nameOf(shown)}` : `${nameOf(shown)} Is Not Downloaded`} help={`${nameOf(speaks)} speaks until it is here.`}>
           <Stopped page={page} model={shown} />
           <ModelDownload page={page} model={shown} use button={`Download, ${size(models[shown].total)}`} label={`Download ${nameOf(shown)}`} />
@@ -369,15 +379,12 @@ const SAVE_MS = 800;
 /** Saved while the person types, and when they leave. */
 function Instructions({ value, onSave }: { value: string; onSave: (text: string) => void }) {
   const id = useId();
-  const [typed, setTyped] = useState<string | null>(null);
-  const save = useRef(() => {});
-  save.current = () => { if (typed !== null && typed !== value) onSave(typed); };
+  const { typed, setTyped, done } = useTyped((text) => { if (text !== value) onSave(text); });
   useEffect(() => {
     if (typed === null) return;
-    const pause = setTimeout(() => save.current(), SAVE_MS);
+    const pause = setTimeout(done, SAVE_MS);
     return () => clearTimeout(pause);
-  }, [typed]);
-  useEffect(() => () => save.current(), []);
+  }, [typed, done]);
   return (
     <Detail name="Instructions" id={id} help="The agent gets this once, when you turn voice on, together with how it talks.">
       <textarea
@@ -386,7 +393,7 @@ function Instructions({ value, onSave }: { value: string; onSave: (text: string)
         value={typed ?? value}
         onChange={(event) => setTyped(event.target.value)}
         onBlur={() => {
-          save.current();
+          done();
           setTyped(null);
         }}
         className="bg-foreground/[0.08] focus-visible:ring-ring w-full resize-y rounded-lg px-3 py-2 text-[13px] leading-normal outline-none focus-visible:ring-2 pointer-coarse:text-base"
@@ -564,7 +571,8 @@ export default function VoiceSettingsPage({ api, models, onModels, onProviders }
   /** Show the models of the computer in place of the settings. */
   models: boolean;
   onModels: () => void;
-  onProviders: () => void;
+  /** Open this computer's Providers. Null while Settings show another computer's. */
+  onProviders: (() => void) | null;
 }) {
   const { setup } = useVoiceSetup();
   const state = useVoiceSettings(api);
@@ -635,7 +643,7 @@ export default function VoiceSettingsPage({ api, models, onModels, onProviders }
             <Line>
               <span className="text-sm">The agent itself</span>
               <span className={NOTE}>{answersLine(settings)}</span>
-              <Button type="button" size="sm" variant="secondary" className="ml-auto" onClick={onProviders}>Change in Providers</Button>
+              {onProviders ? <Button type="button" size="sm" variant="secondary" className="ml-auto" onClick={onProviders}>Change in Providers</Button> : null}
             </Line>
           </Setting>
           <p className={NOTE}>{whereLine(settings, phone)}</p>
