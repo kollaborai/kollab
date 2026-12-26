@@ -55,7 +55,7 @@ Priority score = 5 x 3 x 3 / (3 + 0) = 15.
 - Empty: while voice is not set up, the setup page shows in its place (#2976).
 - Failure: one line under the setting that it is about, and the setting goes back to what is saved. When the engine
   does not answer at all, its reason is the page.
-- Remote budget over PhoneLink: one request of about 2 KiB when the page opens and one for each change. While a model
+- Remote budget over PhoneLink: one request, answered in about 1.3 KB, when the page opens and one for each change. While a model
   comes, one a second; it stops with the download and while the page is hidden. A recording sends 16 KB twice a second for
   about 35 seconds. The page and its sounds are files of the app.
 - Accessibility: every row is a section with its name, More says for which row it is, the numbers have labels, a
@@ -173,6 +173,8 @@ Core engine, voice package and core web UI. The clips are 21 files, 416 KB toget
 - If a number does not fit, then it stays as it was typed, is marked, and nothing is saved.
 - If Settings close while something is typed, then it is saved.
 - If two pages are open, then the last change counts.
+- If an agent or the terminal writes the shared settings file meanwhile, then the page shows it and the next change is saved
+  all the same.
 
 ## Failure modes
 
@@ -221,7 +223,7 @@ Presses until another voice speaks: 1 (before: five fields and Save, without hea
 - `docs/features/voice-mode.md` and the contracts under `docs/specs/voice-mode/livekit-web/contracts/`.
 - Learn: "Choose how voice sounds and hears" and its picture. The rest of the voice lesson is #2333.
 - kollabor.ai: the voice page changes with the release that has this.
-- `changes/3638.changed.md`, `changes/3638.fixed.md`.
+- `changes/3638.changed.md`, `changes/3638-2.changed.md`, `changes/3638.security.md`.
 
 ## Open questions
 
