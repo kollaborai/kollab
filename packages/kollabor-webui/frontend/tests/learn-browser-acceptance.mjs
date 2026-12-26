@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { saveOpenPages, watchPage } from "./open-pages.mjs";
 import { ownViteServer, viteBundled } from "./vite-bundled.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -425,6 +426,7 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
 
   const page = await context.newPage();
   page.setDefaultTimeout(120_000); // a busy computer is slow, not wrong
+  watchPage(page);
   const pageErrors = [];
   const consoleErrors = [];
   const externalRequests = [];
@@ -670,11 +672,21 @@ export async function launchAcceptanceBrowser() {
   // Most helper consumers do not launch a browser.
   const { chromium } = await import("playwright-core");
   const executablePath = process.env.CHROME_PATH;
-  return chromium.launch({
+  const browser = await chromium.launch({
     headless: true,
     ...(executablePath ? { executablePath } : {}),
     args: process.platform === "linux" ? ["--no-sandbox"] : [],
   });
+  const folder = process.env.KOLLAB_BROWSER_ARTIFACT_DIR;
+  if (folder) {
+    // Every suite closes the browser at its end, also when it failed. A page that is still open then says why (#3706).
+    const close = browser.close.bind(browser);
+    browser.close = async (...args) => {
+      await saveOpenPages(browser, path.join(folder, "open-pages"));
+      return close(...args);
+    };
+  }
+  return browser;
 }
 
 export async function pickModel(page, profile, model) {

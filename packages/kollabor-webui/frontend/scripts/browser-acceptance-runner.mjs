@@ -335,6 +335,7 @@ export async function runBrowserSuites({
     };
     try {
       await writeFile(path.join(suiteArtifacts, "output.log"), output.toString("utf8"));
+      if (result.ok) await rm(path.join(suiteArtifacts, "open-pages"), { recursive: true, force: true });
     } finally {
       await cleanupWorkerHome(home);
     }
