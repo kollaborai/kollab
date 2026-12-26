@@ -103,13 +103,13 @@ describe("terminal HTTP socket (#1896)", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("uses the HTTP socket when the engine is reached through the web UI's /engine proxy", () => {
+  it("uses the native socket for an absolute Web UI /engine proxy URL", () => {
     class FakeWebSocket {
       constructor(readonly url: string) {}
     }
     vi.stubGlobal("WebSocket", FakeWebSocket);
     request.mockImplementation(() => new Promise(() => {}));
-    expect(createTerminalSocket("ws://10.1.2.3:8080/engine/sessions/a/code/terminal", "a")).toBeInstanceOf(TerminalHttpSocket);
+    expect(createTerminalSocket("ws://10.1.2.3:8080/engine/sessions/a/code/terminal", "a")).toBeInstanceOf(FakeWebSocket);
     expect(createTerminalSocket("ws://127.0.0.1:7433/sessions/a/code/terminal", "a")).toBeInstanceOf(FakeWebSocket);
   });
 
