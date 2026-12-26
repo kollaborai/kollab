@@ -833,7 +833,19 @@ class RelayAgentBridge:
             raise AttachRefused(reply["refused"])
         return reply
 
-    async def _rpc_attach(self, params):
+    async def _rpc_voice_link(self, params):
+        """A one-shot local socket to the voice service of the computer that runs ``handle`` (#904)."""
+        from kollabor_engine.auth import validate_token
+
+        # As below: an attached caller must not reach a third device through this one.
+        token = params.get("engine_token") if isinstance(params, dict) else None
+        if not isinstance(token, str) or not validate_token(token):
+            raise RelayError("a voice link requires the local engine")
+        if self.commands is None:
+            return await self._owner_call("relay.voice_link", params, timeout=55)
+        return await self._rpc_attach({"handle": params.get("handle")}, voice=True)
+
+    async def _rpc_attach(self, params, *, voice=False):
         handle = params.get("handle") if isinstance(params, dict) else None
         parsed = parse_handle(handle) if isinstance(handle, str) else None
         if parsed is None:
@@ -850,7 +862,7 @@ class RelayAgentBridge:
             }
         try:
             path = await self.network_attach.open(
-                address.key, address.agent_id, parsed[0], quiet=params.get("quiet") is True
+                address.key, address.agent_id, parsed[0], quiet=params.get("quiet") is True, voice=voice
             )
         except AttachRefused as refusal:
             # An answer, not a failure: the other computer's own words (who may
@@ -881,6 +893,9 @@ class RelayAgentBridge:
             if self.commands is None:
                 return await self._owner_call("relay.agent_settings", params, timeout=30)
             peer, agent_id = params.get("peer"), params.get("agent_id")
+            if peer is None:  # no chat with this agent is open here (#904)
+                address = RelayAddress.parse(await self.resolve_handle(handle))
+                peer, agent_id = address.key, address.agent_id
             client = self.commands.client
             if (
                 not isinstance(peer, str) or peer not in client.state.approvals or peer in self._state().state.links
@@ -991,6 +1006,18 @@ class RelayAgentBridge:
             )
         return agent.socket_path
 
+    async def voice_target(self, peer: str, agent_id: str, name: str) -> str:
+        """The socket of this computer's voice service, for a talk in the web UI of ``peer`` (#904).
+
+        Open trust only: a talk there ends the one that this computer's own person has.
+        """
+        from kollabor_voice.control import link_socket_path, service_root
+
+        await self.attach_target(peer, agent_id, name)
+        if self.effective_trust(peer) != "open":
+            raise AttachRefused(f"{self.device_name()} does not let {self._peer_name(peer)} use its voice")
+        return str(link_socket_path(service_root()))
+
     async def start(self):
         rpc = self.plugin._rpc_server
         if rpc is None:
@@ -1007,6 +1034,7 @@ class RelayAgentBridge:
             "relay.enrollment_offer": self._rpc_enrollment_offer,
             "relay.knocks": self._rpc_knocks,
             "relay.attach": self._rpc_attach,
+            "relay.voice_link": self._rpc_voice_link,
             "relay.agent_settings": self._rpc_agent_settings,
         }.items():
             rpc.register(name, handler)
@@ -1234,6 +1262,7 @@ class RelayAgentBridge:
                 guarded_request=self.secure_transport.request,
                 capture_peer_guard=self.secure_transport.capture_peer_guard,
                 target=self.attach_target,
+                voice_target=self.voice_target,
                 peer_name=self._peer_name,
                 notice=self._config_notice,
                 halt_active=lambda: self.commands.client.control.halt_book().active(),

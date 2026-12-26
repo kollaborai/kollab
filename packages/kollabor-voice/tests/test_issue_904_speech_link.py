@@ -14,12 +14,12 @@ import pytest
 np = pytest.importorskip("numpy")  # the voice runtime has it; the host venv may not
 pytest.importorskip("av")
 
-from kollabor_voice.control import VoiceError  # noqa: E402
+from kollabor_voice.control import VoiceError, link_socket_path  # noqa: E402
 from kollabor_voice.far_speech import STARTING, FarSpeech  # noqa: E402
 from kollabor_voice.opus import Packer, Unpacker, pack, unpack  # noqa: E402
 from kollabor_voice.service import VoiceService  # noqa: E402
 from kollabor_voice.speech_adapter import AdapterError, AudioFrame, RoomBinding, SpeechAdapter  # noqa: E402
-from kollabor_voice.speech_link import SpeechLink, link_socket_path  # noqa: E402
+from kollabor_voice.speech_link import SpeechLink  # noqa: E402
 
 BINDING = RoomBinding("owner", "room-1", 1)
 

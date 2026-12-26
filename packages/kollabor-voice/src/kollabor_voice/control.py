@@ -37,6 +37,11 @@ def socket_path(root: Path) -> Path:
     return path
 
 
+def link_socket_path(root: Path) -> Path:
+    """Where a room on another of the person's computers comes in (speech_link.py)."""
+    return root / "link.sock"
+
+
 def want_setup(root: Path) -> None:
     """Whoever waits for the voice setup says so again and again; the setup ends when nobody does (#2975)."""
     with contextlib.suppress(OSError):  # no voice folder: nothing to wait for

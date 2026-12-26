@@ -33,7 +33,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 
 from .audio_ipc import STT_RATE
 from .client import VoiceClient
-from .control import VoiceError
+from .control import VoiceError, link_socket_path, want_setup
 from .opus import Packer, unpack
 from .speech_adapter import AdapterError, AudioFrame, RoomBinding, SpeechAdapter
 
@@ -44,10 +44,6 @@ SPEAK_BITS = 40_000
 MAX_MESSAGE = 1024 * 1024  # about five minutes of one spoken line
 STATE_POLL_S = 1.0
 BEAT_S = 10.0  # an end that does not answer this often is gone
-
-
-def link_socket_path(root: Path) -> Path:
-    return root / "link.sock"
 
 
 class SpeechLink:
@@ -139,6 +135,7 @@ class _Talk:
     async def states(self) -> None:
         last = None
         while last is None or last.state != "ready":
+            want_setup(self.speech.client.root)  # a service that nobody waits for ends while it loads its models
             now = await self.speech.readiness()
             if now != last:
                 last = now
