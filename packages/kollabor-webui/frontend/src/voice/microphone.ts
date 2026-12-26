@@ -1,6 +1,7 @@
 // What the microphone in the message box shows, worked out from the voice room (#3627). No React in here.
-import { isActive, needsSpeechModel, type VoiceRoomState } from "./room-state";
+import { isActive, type VoiceRoomState } from "./room-state";
 import type { VoiceSessionView } from "./types";
+import { size } from "./voice-setup";
 
 export type MicrophoneLook = "off" | "setup" | "starting" | "on" | "muted";
 
@@ -60,26 +61,34 @@ export type VoiceNotice = {
   line: string;
   /** The one button that fixes it. Null when there is nothing to press. */
   button: string | null;
-  does: "start" | "toggle" | "allow" | "install" | null;
+  does: "start" | "toggle" | "allow" | null;
   /** The engine's own words, for whoever hovers the line. */
   why?: string;
 };
 
+/** Why the browser gives no microphone, and the button that helps. */
+export function microphoneTrouble(trouble: NonNullable<VoiceRoomState["trouble"]>, phone: boolean): { line: string; button: string } {
+  if (trouble === "blocked") return { line: "The microphone is blocked.", button: "Allow Microphone" };
+  if (trouble === "missing") return { line: "No microphone found.", button: "Try Again" };
+  return {
+    line: phone ? "Turn the microphone on for Kollab in your phone's settings."
+      : "Press the icon next to the address, then switch the microphone on.",
+    button: "Try Again",
+  };
+}
+
 /** One line and one button for what went wrong; null while all is well. */
 export function voiceNotice(room: VoiceRoomState, phone = false): VoiceNotice | null {
-  const { error, trouble } = room;
+  const { error, trouble, instead } = room;
   const again = isActive(room) ? "toggle" : "start";
-  if (trouble === "blocked") return { line: "The microphone is blocked.", button: "Allow Microphone", does: "allow" };
-  if (trouble === "denied") {
-    const line = phone ? "Turn the microphone on for Kollab in your phone's settings."
-      : "Press the icon next to the address, then switch the microphone on.";
-    return { line, button: "Try Again", does: again };
-  }
-  if (trouble === "missing") return { line: "No microphone found.", button: "Try Again", does: again };
+  if (trouble) return { ...microphoneTrouble(trouble, phone), does: trouble === "blocked" ? "allow" : again };
   if (room.micError) return { line: "The microphone did not switch.", button: "Try Again", does: "toggle", why: room.micError };
+  // Whoever has said something already knows that Kollab hears them.
+  if (!error && instead && isActive(room) && !room.lines.length) {
+    return { line: `${instead.wanted} is not connected. Kollab hears you with ${instead.used}.`, button: null, does: null };
+  }
   if (!error) return null;
   if (isActive(room)) return { line: error, button: null, does: null };
-  if (needsSpeechModel(error)) return { line: "Voice needs a speech model.", button: "Install (2.5 GB)", does: "install" };
   if (/active in another chat|room was replaced|newer voice activation/i.test(error)) return { line: "Voice is on in another chat.", button: "Use It Here", does: "start" };
   if (/apple silicon/i.test(error)) return { line: "Voice cannot run on this computer.", button: null, does: null, why: error };
   if (room.state === "resource_shortage") {
@@ -89,8 +98,6 @@ export function voiceNotice(room: VoiceRoomState, phone = false): VoiceNotice | 
   if (setup) return { line: setup[1], button: "Try Again", does: "start" };
   return { line: "Voice stopped.", button: "Start Again", does: "start", why: error };
 }
-
-const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
 
 /** The engine names its setup steps in words: "Installing voice support", "Downloading voice, 1.2 of 5.0 GB", "vibevoice / model.safetensors". */
 const SETS_UP = /^(Installing|Downloading) |^\S+ \/ /;

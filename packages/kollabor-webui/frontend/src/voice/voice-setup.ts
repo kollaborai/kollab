@@ -2,9 +2,12 @@
 import type { EngineApi } from "../api";
 
 type Bytes = { downloaded: number; total: number };
-export type VoiceSetupStatus = Bytes & {
+/** A download of the engine's: the whole setup, or one more model (#3638). */
+export type Download = Bytes & {
   state: "needed" | "running" | "paused" | "ready" | "error" | "unsupported";
   problem: { kind: "internet" | "space" | "memory" | "other"; detail: string; needed?: number; free?: number } | null;
+};
+export type VoiceSetupStatus = Download & {
   seconds_left: number | null;
   parts: Partial<Record<"support" | "hearing" | "speaking", Bytes>>;
   /** The name of the computer that voice runs on. */
@@ -154,8 +157,8 @@ export class VoiceSetup {
   };
 }
 
-/** The setup is at work, or tries again by itself soon. */
-const moves = (status: VoiceSetupStatus | null) => status?.state === "running" || status?.problem?.kind === "internet";
+/** It is at work, or tries again by itself soon. */
+export const moves = (status: Download | null) => status?.state === "running" || status?.problem?.kind === "internet";
 
 export const setupPending = (status: VoiceSetupStatus | null) =>
   !!status && status.state !== "ready" && status.state !== "unsupported";
@@ -165,7 +168,11 @@ export const shareOf = ({ downloaded, total }: Bytes) => (total ? Math.min(1, do
 export const ringShare = (status: VoiceSetupStatus) => (status.state === "running" && !status.downloaded ? null : shareOf(status));
 
 const gb = (bytes: number) => (bytes / 1e9).toFixed(1);
-export const amount = ({ downloaded, total }: Bytes) => `${gb(downloaded)} of ${gb(total)} GB`;
+const mb = (bytes: number) => Math.round(bytes / 1e6);
+export const size = (bytes: number) => (bytes >= 1e9 ? `${gb(bytes)} GB` : `${mb(bytes)} MB`);
+/** "1.2 of 2.5 GB". A small one counts in MB: "0.1 of 0.1 GB" would say nothing. */
+export const amount = ({ downloaded, total }: Bytes) =>
+  total >= 2e8 ? `${gb(downloaded)} of ${gb(total)} GB` : `${mb(downloaded)} of ${mb(total)} MB`;
 /** "5 GB", and "0.1 GB" when only a small part is missing. */
 export const roughly = (bytes: number) => `${bytes >= 1e9 ? Math.round(bytes / 1e9) : gb(bytes)} GB`;
 
@@ -177,7 +184,7 @@ export function timeLeft(status: VoiceSetupStatus): string {
 }
 
 /** What stopped it, in one title, one line and one button. */
-export function trouble(status: VoiceSetupStatus): { title: string; line: string; button: string } | null {
+export function trouble(status: Download): { title: string; line: string; button: string } | null {
   const kept = `${amount(status)} is kept`;
   if (status.state === "paused") return { title: "Setup Paused", line: kept, button: "Resume" };
   if (status.state !== "error") return null;

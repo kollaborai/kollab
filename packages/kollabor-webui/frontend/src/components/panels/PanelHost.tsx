@@ -96,6 +96,7 @@ const AgentAppearance = lazy(() =>
 );
 const Providers = lazy(() => import("./Providers").then((module) => ({ default: module.Providers })));
 const VoiceSetupPage = lazy(() => import("./VoiceSetupPage"));
+const VoiceSettingsPage = lazy(() => import("./VoiceSettingsPage"));
 
 const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }>> = {
   "agent-types": UserTagFilled,
@@ -433,17 +434,20 @@ export function PanelHost({
     [api, sessionId, patchTab],
   );
 
-  // Voice shows its first setup until that is done and closed (#2976). It is about the computer behind this page.
+  // Voice is about the computer behind this page, whichever chat is open (#3638). It shows its first setup until that is
+  // done and closed (#2976). Where voice rooms cannot run, the agent's own voice panel stays.
   const voice = useVoiceSetup();
-  const setsUpVoice = !session.device && (voice.page || setupPending(voice.status));
-  const showsVoiceSetup = tab === "voice" && setsUpVoice;
+  const hasVoice = !!voice.status && voice.status.state !== "unsupported";
+  const setsUpVoice = voice.page || setupPending(voice.status);
+  const [voiceModels, setVoiceModels] = useState(false);
+  useEffect(() => setVoiceModels(false), [open, tab]);
 
   // Fetch a tab the first time it is shown.
   useEffect(() => {
-    if (open && isDaemonPanel(tab) && !showsVoiceSetup && tabs[tab].status === "idle") {
+    if (open && isDaemonPanel(tab) && !(tab === "voice" && hasVoice) && tabs[tab].status === "idle") {
       void loadRoot(tab);
     }
-  }, [open, tab, tabs, loadRoot, showsVoiceSetup]);
+  }, [open, tab, tabs, loadRoot, hasVoice]);
 
   // Closing drops everything: drafts, join codes, polls, in-flight answers.
   useEffect(() => {
@@ -1089,7 +1093,7 @@ export function PanelHost({
       : item.id !== "session" && (
         sessionId ||
         sessionlessTabs(!!session.workspace).includes(item.id) ||
-        (item.id === "voice" && setsUpVoice) ||
+        (item.id === "voice" && hasVoice) ||
         (storePhoneApp && !session.device && item.id === "phonelink")
       ),
   ).map((item) => ({
@@ -1112,8 +1116,11 @@ export function PanelHost({
     <BiometricSettingsPanel />
   ) : selectedAppArea === "agent-types" ? (
     <AgentTypes readOnly={remoteReadOnly} api={settingsApi} workspace={session.workspace ?? ""} />
-  ) : selectedAppArea === "voice" && setsUpVoice ? (
-    <Suspense fallback={null}><VoiceSetupPage face={face} onClose={() => handleOpenChange(false)} /></Suspense>
+  ) : selectedAppArea === "voice" && hasVoice ? (
+    <Suspense fallback={null}>
+      {setsUpVoice ? <VoiceSetupPage face={face} onClose={() => handleOpenChange(false)} />
+        : <VoiceSettingsPage api={engineApi} models={voiceModels} onModels={() => setVoiceModels(true)} onProviders={() => changeTab("providers")} />}
+    </Suspense>
   ) : selectedAppArea === "providers" ? (
     <Suspense fallback={null}><Providers api={api} remote={!!session.device} readOnly={remoteReadOnly} onProfilesChanged={onProfilesChanged} addProviderRequest={!session.device && intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
   ) : selectedAppArea === "prompts" ? (
@@ -1136,13 +1143,16 @@ export function PanelHost({
       {panelBody()}
     </div>
   );
+  // These two are about this computer, also while the settings are another computer's.
+  const aboutHere = selectedAppArea === "sidebar" || (selectedAppArea === "voice" && hasVoice);
   const body = mode === "agent" ? agentContent : (
     <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)} jump={settingsJump}
+      page={selectedAppArea === "voice" && voiceModels ? { title: "Runs On", onBack: () => setVoiceModels(false) } : null}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
-      caption={session.device && selectedAppArea !== "sidebar" ? <DialogDescription>On {session.device}</DialogDescription> : undefined}>
+      caption={session.device && !aboutHere ? <DialogDescription>On {session.device}</DialogDescription> : undefined}>
       <div role="tabpanel" aria-label={selectedAppAreaLabel} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {deviceAccessMessage && selectedAppArea !== "sidebar"
+        {deviceAccessMessage && !aboutHere
           ? <p role="status" className="text-muted-foreground px-4 pb-2 text-sm sm:px-6">{deviceAccessMessage}</p> : null}
         {appContent}
       </div>

@@ -1,3 +1,4 @@
+import { onMicrophonePick, pickedMicrophone } from "./device-microphone";
 import { loudness } from "./microphone";
 import type { RoomLike } from "./room-controller";
 
@@ -8,10 +9,35 @@ import type { RoomLike } from "./room-controller";
  */
 export async function createLiveKitRoom(): Promise<RoomLike> {
   const { Room, RoomEvent, Track, createAudioAnalyser } = await import("livekit-client");
-  const room = new Room({ adaptiveStream: false, dynacast: false });
+  const picked = pickedMicrophone();
+  const room = new Room({
+    adaptiveStream: false,
+    dynacast: false,
+    ...(picked && { audioCaptureDefaults: { deviceId: { ideal: picked.id } } }),
+  });
   const audio = new Set<HTMLMediaElement>();
   const sound = new Float32Array(1024);
   let ear: ReturnType<typeof createAudioAnalyser> | null = null;
+  const hear = () => {
+    const track = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
+    if (ear || !track) return;
+    try {
+      ear = createAudioAnalyser(track, { fftSize: sound.length });
+    } catch {
+      // Only the glow needs it; voice works without.
+    }
+  };
+  const deaf = () => {
+    void ear?.cleanup();
+    ear = null;
+  };
+  /** Another pick while the talk goes on. A microphone that will not open leaves the one that is open. */
+  const leavePick = onMicrophonePick(() => {
+    void room.switchActiveDevice("audioinput", pickedMicrophone()?.id ?? "default", false).then(() => {
+      deaf();
+      hear();
+    }, () => undefined);
+  });
   room.on(RoomEvent.TrackSubscribed, (track) => {
     if (track.kind !== Track.Kind.Audio) return;
     const el = track.attach();
@@ -28,13 +54,7 @@ export async function createLiveKitRoom(): Promise<RoomLike> {
     connect: (url, token) => room.connect(url, token),
     async setMicrophoneEnabled(on) {
       await room.localParticipant.setMicrophoneEnabled(on);
-      const track = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
-      if (!on || ear || !track) return;
-      try {
-        ear = createAudioAnalyser(track, { fftSize: sound.length });
-      } catch {
-        // Only the glow needs it; voice works without.
-      }
+      if (on) hear();
     },
     level() {
       if (!ear) return 0;
@@ -42,8 +62,8 @@ export async function createLiveKitRoom(): Promise<RoomLike> {
       return loudness(sound);
     },
     disconnect() {
-      void ear?.cleanup();
-      ear = null;
+      leavePick();
+      deaf();
       audio.forEach((el) => el.remove());
       audio.clear();
       return room.disconnect();
