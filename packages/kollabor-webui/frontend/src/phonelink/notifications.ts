@@ -78,3 +78,11 @@ export function notificationTapQueue(open: (opened: NotificationOpen) => void) {
 export function notificationAnswerIsFresh(at: number | null | undefined, now = Date.now()): boolean {
   return typeof at === "number" && Number.isFinite(at) && at <= now && now - at <= 60_000;
 }
+
+/** Check the action age after the phone is unlocked. */
+export async function answerFromNotification<T>(opened: NotificationOpen, unlock: () => Promise<void>, now: () => number, answer: () => Promise<T>): Promise<T | undefined> {
+  if (!opened.approval || !opened.answer) return;
+  await unlock();
+  if (!notificationAnswerIsFresh(opened.at, now())) return;
+  return answer();
+}

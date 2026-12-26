@@ -15,8 +15,8 @@ import org.json.JSONObject
 
 object Notes {
     @Volatile var inFront = false
-    /** The chat of a tapped notification, once: Android hands over the same intent again when it brings Kollab back from the recent apps. */
     data class Opened(val session: String, val approval: String?, val answer: String?, val at: Long)
+    /** The chat of a tapped notification, once. */
     fun tapped(context: Context, intent: Intent?): Opened? {
         val session = intent?.getStringExtra("kollab.session") ?: return null
         val tap = intent.getStringExtra("kollab.tap") ?: return null
@@ -58,19 +58,16 @@ object Notes {
         val builder = NotificationCompat.Builder(context, "agents").setSmallIcon(R.drawable.notification_mark)
             .setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true).setContentIntent(pending).setPriority(NotificationCompat.PRIORITY_DEFAULT)
-        val notification = builder.build()
         if (approval != null && session != null && launch != null) {
-            val actions = listOf("allow" to "Allow once", "deny" to "Deny").mapIndexed { index, (answer, label) ->
-                val actionIntent = Intent(launch).setAction("ai.kollabor.notifications.$answer.$session")
+            listOf("allow" to "Allow once", "deny" to "Deny").forEachIndexed { index, (answer, label) ->
+                val actionIntent = Intent(launch).setAction("ai.kollabor.notifications.$answer.$approval")
                     .putExtra("kollab.session", session).putExtra("kollab.tap", UUID.randomUUID().toString())
                     .putExtra("kollab.approval", approval).putExtra("kollab.answer", answer)
-                val actionPending = PendingIntent.getActivity(context, 31 * session.hashCode() + index + 1, actionIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                val actionBuilder = Notification.Action.Builder(0, label, actionPending)
-                if (Build.VERSION.SDK_INT >= 31) actionBuilder.setAuthenticationRequired(true)
-                actionBuilder.build()
+                val actionPending = PendingIntent.getActivity(context, 31 * approval.hashCode() + index + 1, actionIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                builder.addAction(NotificationCompat.Action.Builder(0, label, actionPending)
+                    .setAuthenticationRequired(true).build())
             }
-            notification.actions = actions.toTypedArray()
         }
-        try { manager.notify(session, 0, notification) } catch (_: SecurityException) { }
+        try { manager.notify(session, 0, builder.build()) } catch (_: SecurityException) { }
     }
 }

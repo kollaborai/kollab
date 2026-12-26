@@ -236,7 +236,7 @@ export function cancelPendingPermission({
 export async function answerNotedPermission({ api, sessionId, permissionId, decision, authorizeApproval = requireApprovalAuthentication }: {
   api: Pick<EngineApi, "getPermissions" | "request">;
   sessionId: string; permissionId: string; decision: "approve" | "deny"; authorizeApproval?: () => Promise<void>;
-}): Promise<"answered" | "stale" | "offline"> {
+}): Promise<"answered" | "stale" | "offline" | "unsent"> {
   const key = `${sessionId}:${permissionId}`;
   if (responsesInFlight.has(key)) return "stale";
   responsesInFlight.add(key);
@@ -260,13 +260,16 @@ export async function answerNotedPermission({ api, sessionId, permissionId, deci
       if (!nextOwner || !samePermissionResponseOwner(owner, [nextOwner])) return "stale";
       prompt = next; owner = nextOwner;
     }
-    const data = prompt as unknown as { acp_options?: { optionId: string; kind: string }[]; options?: { optionId: string; kind: string }[]; details?: { acp_options?: { optionId: string; kind: string }[]; options?: { optionId: string; kind: string }[] } };
-    const options = data.acp_options ?? data.options ?? data.details?.acp_options ?? data.details?.options;
+    const data = prompt as unknown as { acp_options?: { optionId: string; kind: string }[]; details?: { acp_options?: { optionId: string; kind: string }[] } };
+    const options = data.acp_options ?? data.details?.acp_options ?? [];
     const option = options?.find((item) => item.kind === (decision === "approve" ? "allow_once" : "reject_once"));
-    if (options && !option?.optionId) return "stale";
+    if (options.length && !option?.optionId) return "stale";
     try {
       await api.request(`/sessions/${encodeURIComponent(sessionId)}/permission`, { method: "POST", body: JSON.stringify({ tool_id: owner.toolId, permission_id: permissionId, decision, scope: "once", ...(option ? { option_id: option.optionId } : {}) }) });
       return "answered";
-    } catch (error) { return failure(error); }
+    } catch (error) {
+      const status = (error as { status?: number } | null)?.status;
+      return status === 404 || status === 409 ? "stale" : "unsent";
+    }
   } finally { responsesInFlight.delete(key); }
 }

@@ -1,6 +1,6 @@
 import { answerNotedPermission } from "@/permission-respond";
 import { whenPhoneUnlocked } from "@/phonelink/biometric";
-import { nativeNotifications, notificationTapQueue, notificationAnswerIsFresh } from "@/phonelink/notifications";
+import { nativeNotifications, notificationTapQueue, answerFromNotification } from "@/phonelink/notifications";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
 import { shouldShowUpdateNotice } from "./update-notice";
@@ -1873,11 +1873,15 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setNotificationNotice(null);
       void (async () => {
         if (!await pluginHostActions.current.selectSession(sessionId)) return;
-        if (!opened.approval || !opened.answer || !notificationAnswerIsFresh(opened.at)) return;
-        await whenPhoneUnlocked();
+        if (!opened.approval || !opened.answer) return;
         try {
-          const result = await answerNotedPermission({ api, sessionId, permissionId: opened.approval, decision: opened.answer === "allow" ? "approve" : "deny" });
-          if (result !== "answered" && activeIdRef.current === sessionId) setNotificationNotice({ session: sessionId, text: result });
+          const permissionId = opened.approval;
+          const decision = opened.answer === "allow" ? "approve" : "deny";
+          const result = await answerFromNotification(opened, whenPhoneUnlocked, Date.now, () =>
+            answerNotedPermission({ api, sessionId, permissionId, decision }));
+          if (result && result !== "answered" && activeIdRef.current === sessionId) {
+            setNotificationNotice({ session: sessionId, text: result });
+          }
         } catch { /* Authentication was cancelled; leave the card open. */ }
       })();
     });
@@ -2095,7 +2099,19 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           {whatsNewActive ? <WhatsNewPage onExit={returnToChat} /> : null}
           {pluginPage ? <PluginPage pluginId={pluginPage.plugin} pageId={pluginPage.page} onExit={returnToChat} /> : null}
           <div className={whatsNewActive || pluginPage ? "hidden" : "contents"}>
-          {notificationNotice?.session === activeId ? <NoticeBar onDismiss={() => setNotificationNotice(null)}>{notificationNotice.text === "stale" ? `${activeSession ? sessionHeading(activeSession, (activeSession.device ? targetsOn(activeSession.device, network.remote, activeSession.network, activeSession.workspace ?? undefined).agents : poolSeenBy(agents, liveAgents, activeSession)).find((agent) => agent.name === activeSession.identity)?.display_name) : "Agent"} no longer waits for this approval.` : "Your computer is offline. Nothing was approved."}</NoticeBar> : null}
+          {notificationNotice?.session === activeId ? (
+            <NoticeBar onDismiss={() => setNotificationNotice(null)}>
+              {notificationNotice.text === "stale" ? `${activeSession ? sessionHeading(
+                activeSession,
+                (activeSession.device
+                  ? targetsOn(activeSession.device, network.remote, activeSession.network, activeSession.workspace ?? undefined).agents
+                  : poolSeenBy(agents, liveAgents, activeSession)
+                ).find((agent) => agent.name === activeSession.identity)?.display_name,
+              ) : "Agent"} no longer waits for this approval.` : notificationNotice.text === "unsent"
+                ? "Couldn't send the decision. If the command still waits, answer it here."
+                : "Your computer is offline. Nothing was approved."}
+            </NoticeBar>
+          ) : null}
           {welcomeGuideNotice ? (
             <NoticeBar onDismiss={() => setWelcomeGuideNotice(false)}>
               {WELCOME_GUIDE_DISMISSED_NOTICE}
