@@ -167,9 +167,9 @@ async def test_empty_existing_fence_cannot_be_rebound_to_a_replacement(tmp_path)
 
 @pytest.mark.asyncio
 async def test_invalid_text_in_ownership_record_keeps_credentials_protected(tmp_path):
-    oauth = tmp_path / "oauth"
-    oauth.mkdir(mode=0o700)
-    registry = MCPConnectionRegistry(oauth, "server", "https://fixture.invalid/mcp")
+    local_store = tmp_path / "local-store"
+    local_store.mkdir(mode=0o700)
+    registry = MCPConnectionRegistry(local_store, "server", "https://fixture.invalid/mcp")
     lease = await registry.acquire()
     lease.close()
     anchor = next(path for path in (tmp_path / ".mcp-oauth-ownership").iterdir() if len(path.name) == 64)
@@ -181,9 +181,9 @@ async def test_invalid_text_in_ownership_record_keeps_credentials_protected(tmp_
 
 @pytest.mark.asyncio
 async def test_missing_ownership_record_does_not_rebind_existing_marker(tmp_path):
-    oauth = tmp_path / "oauth"
-    oauth.mkdir(mode=0o700)
-    registry = MCPConnectionRegistry(oauth, "server", "https://fixture.invalid/mcp")
+    local_store = tmp_path / "local-store"
+    local_store.mkdir(mode=0o700)
+    registry = MCPConnectionRegistry(local_store, "server", "https://fixture.invalid/mcp")
     lease = await registry.acquire()
     lease.close()
     anchor = next(path for path in (tmp_path / ".mcp-oauth-ownership").iterdir() if len(path.name) == 64)
