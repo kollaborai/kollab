@@ -126,6 +126,14 @@ try {
         await shoot("3-how-it-works");
       }
 
+      // Closed with the X, beside which the card opens: it still goes by itself.
+      const corner = await button("Close").evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ x, y }) => ({ x, y })));
+      await button("Close").nth(corner.indexOf([...corner].sort((a, b) => a.y - b.y)[0])).click();
+      await card.getByText("Setting Up Voice").waitFor();
+      await card.waitFor({ state: "detached", timeout: 15_000 });
+      await button("Voice setup").click();
+      await page.getByText("2.2 of 5.0 GB").waitFor();
+
       // Closed: the card shows where it went, and the microphone has the ring too.
       await page.getByRole("contentinfo").getByRole("button", { name: "Close" }).click().catch(() => button("Close").last().click());
       await card.getByText("Setting Up Voice").waitFor();

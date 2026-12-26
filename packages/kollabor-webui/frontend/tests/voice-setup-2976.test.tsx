@@ -220,9 +220,38 @@ describe("the ring at the top right", () => {
     expect(app.text()).not.toContain("Setting Up Voice");
     await act(async () => { app.setup.open(); });
     await app.closeSettings();
-    await act(async () => { app.setup.setCard(true); }); // what the card does when the pointer comes
+    const over = (type: string) => act(async () => {
+      document.querySelector("[data-slot=popover-content]")?.dispatchEvent(new MouseEvent(type, { bubbles: true, relatedTarget: document.body }));
+    });
+    await over("pointerover");
     await after(3 * CARD_MS);
     expect(app.text()).toContain("Setting Up Voice");
+    // It opens beside the X that closed Settings, so the pointer is on it for a blink: it still goes.
+    await over("pointerout");
+    await after(CARD_MS);
+    expect(app.text()).not.toContain("Setting Up Voice");
+  });
+
+  it("stays when the person opened it", async () => {
+    const app = await open(status());
+    await press(app.ring());
+    const box = document.querySelector("[data-slot=popover-content]");
+    for (const type of ["pointerover", "pointerout"]) {
+      await act(async () => { box?.dispatchEvent(new MouseEvent(type, { bubbles: true, relatedTarget: document.body })); });
+    }
+    await after(3 * CARD_MS);
+    expect(app.text()).toContain("Setting Up Voice");
+  });
+
+  it("says that it starts while the first packages come, which nobody can count", async () => {
+    const app = await open(status({ downloaded: 0, seconds_left: null }));
+    expect(document.querySelector(".voice-ring[data-spins]")).toBeTruthy();
+    await press(app.ring());
+    expect(app.text()).toContain("Setting Up VoiceStarting");
+    app.engine.now = status();
+    await after(POLL_MS);
+    expect(document.querySelector(".voice-ring[data-spins]")).toBeNull();
+    expect(app.text()).toContain("Setting Up VoiceAbout 4 min left");
   });
 
   it("keeps its card behind Settings", async () => {
@@ -347,6 +376,7 @@ describe("the setup page", () => {
 describe("the words", () => {
   it.each([
     [status({ seconds_left: null }), ""],
+    [status({ downloaded: 0, seconds_left: null }), "Starting"],
     [status({ seconds_left: 5 }), "About 1 min left"],
     [status({ seconds_left: 61 }), "About 2 min left"],
     [status({ downloaded: 5 * GB }), "Almost ready"],

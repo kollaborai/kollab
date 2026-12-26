@@ -40,6 +40,7 @@ export class VoiceSetup {
   private listeners = new Set<() => void>();
   private poll: ReturnType<typeof setTimeout> | undefined;
   private fold: ReturnType<typeof setTimeout> | undefined;
+  private brief = false; // the card came by itself and goes by itself
   private talk: (() => void) | null = null;
   private asked = 0;
 
@@ -93,7 +94,7 @@ export class VoiceSetup {
     const before = this.view.status?.state;
     const done = status?.state === "ready" && before !== undefined && before !== "ready" && before !== "needed";
     this.set({ status, ...(done ? { fresh: true, card: !this.view.page } : null) });
-    if (done) clearTimeout(this.fold); // this card waits for the person
+    if (done) this.stay(); // this card waits for the person
     if (moves(status) && !document.hidden) this.poll = setTimeout(() => void this.refresh(), POLL_MS);
   }
 
@@ -114,13 +115,24 @@ export class VoiceSetup {
     if (open || !page) return this.set({ covered: open });
     const card = moves(status);
     this.set({ covered: false, page: false, card, fresh: false });
-    clearTimeout(this.fold);
-    if (card) this.fold = setTimeout(() => this.set({ card: false }), CARD_MS);
+    this.brief = card;
+    this.hold(false);
   };
 
-  /** The person opens or closes the card, or puts the pointer on it: it stays as they leave it. */
-  setCard = (card: boolean) => {
+  /** A card that came by itself waits while the pointer or the keyboard is on it. */
+  hold = (on: boolean) => {
     clearTimeout(this.fold);
+    if (this.brief && !on) this.fold = setTimeout(() => this.set({ card: false }), CARD_MS);
+  };
+
+  private stay() {
+    this.brief = false;
+    clearTimeout(this.fold);
+  }
+
+  /** The person opens or closes the card: it stays as they leave it. */
+  setCard = (card: boolean) => {
+    this.stay();
     if (card !== this.view.card) this.set({ card, ...(card ? null : { fresh: false }) });
   };
 
@@ -149,6 +161,8 @@ export const setupPending = (status: VoiceSetupStatus | null) =>
   !!status && status.state !== "ready" && status.state !== "unsupported";
 
 export const shareOf = ({ downloaded, total }: Bytes) => (total ? Math.min(1, downloaded / total) : 0);
+/** How full the ring is. The first packages count when they are here, so until then it spins. */
+export const ringShare = (status: VoiceSetupStatus) => (status.state === "running" && !status.downloaded ? null : shareOf(status));
 
 const gb = (bytes: number) => (bytes / 1e9).toFixed(1);
 export const amount = ({ downloaded, total }: Bytes) => `${gb(downloaded)} of ${gb(total)} GB`;
@@ -158,6 +172,7 @@ export const roughly = (bytes: number) => `${bytes >= 1e9 ? Math.round(bytes / 1
 export function timeLeft(status: VoiceSetupStatus): string {
   if (status.state !== "running") return "";
   if (status.downloaded >= status.total) return "Almost ready";
+  if (!status.downloaded) return "Starting";
   return status.seconds_left === null ? "" : `About ${Math.max(1, Math.ceil(status.seconds_left / 60))} min left`;
 }
 

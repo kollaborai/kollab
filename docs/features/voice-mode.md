@@ -29,7 +29,7 @@ microphone stays in its place and shows what voice does:
 | The microphone | What it means | A press |
 |---|---|---|
 | White | Voice is off | starts voice |
-| Grey with a ring | Voice starts. In the first setup the ring fills with what is downloaded | does nothing; the X stops the start |
+| Grey with a ring | Voice starts, or the first setup runs and the ring fills with what is downloaded | opens the setup while it runs; while voice starts it does nothing, and the X stops the start |
 | Green, breathing | Kollab hears you | mutes the microphone, voice stays on |
 | Green, the glow follows your voice | You are talking | mutes the microphone |
 | Grey with a line through it | The microphone is muted | turns the microphone on again |
@@ -44,20 +44,25 @@ When something goes wrong, one line above the message says so, with the button t
 fixes it: **Start Again** after voice stopped, **Use It Here** when another chat took
 voice (one chat at a time has it), **Allow Microphone** when the microphone is
 blocked. In Kollab.app that button opens the Mac's microphone settings. The line goes
-away when you start to type. While the first start installs and downloads, a line says so
-too.
+away when you start to type.
 
 Brief event-stream interruptions reconnect automatically, and healthy voice
 events reset the retry delay. PhoneLink calls stay active while the phone bridge
 is in the LiveKit room, even if its event stream reconnects.
 
-The first start sets voice up. The packages and the models of the selected engines
-come at the same time, counted together. On a connection of 220 Mbit/s that takes a bit more than three minutes. Then hearing
-and speaking load at the same time, which is all that a later start does. The X works at any
-point: the installation and the downloads end within about ten seconds, unless another
-chat waits for the same setup. The next start goes on where they stopped. A connection
-that drops for a minute ends nothing: the download goes on from the same byte. When the
-disk has too little space, voice says how much it needs before it downloads anything.
+The first press of the microphone sets voice up. **Settings > Voice** opens on one page, and the
+download runs already: the packages and the models of the selected engines come at the same time,
+counted together. Press a name to hear that voice; the samples come with Kollab. Close the page and
+keep working. A ring at the top right of every screen shows how far it is. Its card shows the three
+parts and the time left, pauses the download, and says what stopped it with the button that helps.
+When everything is here it says **Voice Is Ready**, and **Start Talking** starts voice in the open chat.
+
+The setup belongs to the computer, not to a chat. It goes on when you switch chats, reload the page,
+close it, or restart Kollab. Only **Pause** holds it, until you press **Resume**. On a connection of
+220 Mbit/s the download takes a bit more than three minutes. Then hearing and speaking load at the same
+time, which is all that a later start does. A connection that drops for a minute ends nothing: the
+download goes on from the same byte, and when the internet is away longer Kollab tries again every 30
+seconds. When the disk has too little space, voice says how much it needs before it downloads anything.
 The voice service keeps the code of the
 Kollab that started it, so after an update voice replaces a service running
 other code the next time it starts with no chat using it (`/voice status` shows

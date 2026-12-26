@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { ShareRing } from "./voice-buttons";
-import { amount, NO_SETUP, setupPending, shareOf, timeLeft, trouble, type VoiceSetup, type VoiceSetupView } from "./voice-setup";
+import { amount, NO_SETUP, ringShare, setupPending, shareOf, timeLeft, trouble, type VoiceSetup, type VoiceSetupView } from "./voice-setup";
 
 export const VoiceSetupContext = createContext<VoiceSetup | null>(null);
 
@@ -51,7 +51,6 @@ export function VoiceSetupRing({ className }: { className?: string }) {
   if (!setup || !status || !(fresh || (setupPending(status) && status.state !== "needed"))) return null;
   const ready = status.state === "ready";
   const stopped = trouble(status);
-  const share = shareOf(status);
   const says = ready ? "Voice is ready" : stopped ? stopped.title : "Voice is setting up";
   return (
     <Popover open={card && !covered && seen} onOpenChange={setup.setCard}>
@@ -61,7 +60,7 @@ export function VoiceSetupRing({ className }: { className?: string }) {
           type="button"
           size="icon"
           variant="ghost"
-          aria-label={ready || stopped ? says : `Voice setup, ${Math.floor(100 * share)} percent`}
+          aria-label={ready || stopped ? says : `Voice setup, ${Math.floor(100 * shareOf(status))} percent`}
           data-testid="voice-setup-ring"
           className={cn("relative size-8 rounded-full p-0", className)}
         >
@@ -69,7 +68,7 @@ export function VoiceSetupRing({ className }: { className?: string }) {
             : status.state === "error" ? <Warning2Filled className="size-5" aria-hidden="true" />
             : (
               <>
-                <ShareRing share={share} quiet={!!stopped} className="absolute inset-0 m-auto size-7" />
+                <ShareRing share={ringShare(status)} quiet={!!stopped} className="absolute inset-0 m-auto size-7" />
                 <Import3Filled className="size-3.5" aria-hidden="true" />
               </>
             )}
@@ -82,7 +81,10 @@ export function VoiceSetupRing({ className }: { className?: string }) {
         collisionPadding={24}
         aria-label="Voice Setup"
         onOpenAutoFocus={(event) => event.preventDefault()}
-        onPointerEnter={() => setup.setCard(true)}
+        onPointerEnter={() => setup.hold(true)}
+        onPointerLeave={() => setup.hold(false)}
+        onFocus={() => setup.hold(true)}
+        onBlur={() => setup.hold(false)}
         className="flex w-[calc(100vw-3rem)] flex-col sm:w-75 gap-3.5 rounded-xl border-0 px-4 py-3.5 shadow-2xl"
       >
         {ready ? (

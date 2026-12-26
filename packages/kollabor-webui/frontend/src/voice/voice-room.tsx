@@ -9,7 +9,7 @@ import { isActive, roomReachable } from "./room-state";
 import { voiceApi } from "./voice-api";
 import { useVoiceSetup } from "./setup-ring";
 import { VoiceNoticeLine } from "./voice-buttons";
-import { setupPending, shareOf, trouble } from "./voice-setup";
+import { ringShare, setupPending, trouble } from "./voice-setup";
 import { createPhoneAudio, phoneCallTransport } from "./phone-audio";
 import type { PhoneTransport } from "../phonelink/phone-transport";
 import { inPhoneApp } from "../utils/page-route";
@@ -90,7 +90,7 @@ export function useMicrophone(): Microphone | null {
       const begun = status.state !== "needed";
       return {
         look: begun ? "setup" : "off",
-        share: shareOf(status),
+        share: ringShare(status),
         waits: trouble(status) !== null,
         talking: false,
         press: { does: begun ? "setup" : "talk", run: setup.open },
