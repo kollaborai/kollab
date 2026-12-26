@@ -149,10 +149,12 @@ microphone settings opens one fixed page, whatever else the link says.
 - If the engine says that voice is ready but the microphone is not connected yet, then the microphone is not green.
 - If the person mutes and the agent talks, then the microphone stays grey while the agent's mouth moves.
 - If the X is pressed while voice starts, then the start ends and the microphone is white.
+- If the microphone is pressed again while the last talk still closes, then voice starts as soon as that talk is gone.
+- If `/voice` listens already, then the microphone is green and a press turns `/voice` off.
 - If voice ends by itself, then the line says why; if the person types, then it goes.
 - If a hiccup is reported and the talk goes on, then its line goes with the next turn.
-- If another chat starts voice, then this chat says "Voice is on in another chat."; if it takes voice back, then the
-  other one says it.
+- If another chat starts voice, then this chat turns white at once and says "Voice is on in another chat."; if it takes
+  voice back, then the other one says it.
 
 ## Failure modes
 

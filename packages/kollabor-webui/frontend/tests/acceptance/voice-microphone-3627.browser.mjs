@@ -147,7 +147,7 @@ try {
       await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
       await button("Talk").waitFor();
       await page.getByText("adds the tax").waitFor();
-      off = await check("off", ["Talk"], "1-off");
+      off = await check("off", ["Talk"]);
       const still = (at, state) => near(at.shell.height, off.shell.height, `${where}, ${state}: the message box changed its height`);
 
       await set({ ready: false });
@@ -196,7 +196,7 @@ try {
       await button("Turn voice off").click();
       await button("Talk").waitFor();
       await spoken("Voice is off.");
-      still(await check("off again", ["Talk"]), "off again");
+      still(await check("off again", ["Talk"], "1-off"), "off again");
       await input.fill("Typing as always");
       await check("you type", ["Send message"], "11-typing-voice-off");
       await input.fill("");
