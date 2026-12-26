@@ -32,7 +32,8 @@ function Ring({ share }: { share: number | null }) {
       fill="none"
       strokeWidth="3.4"
       aria-hidden="true"
-      className={cn("absolute -inset-[3px] size-[calc(100%+6px)] -rotate-90", share === null && "animate-spin motion-reduce:animate-none")}
+      className="voice-ring absolute -inset-[3px] size-[calc(100%+6px)] -rotate-90"
+      data-spins={share === null || undefined}
     >
       <circle cx="20" cy="20" r="18" className="stroke-foreground/20" />
       <circle cx="20" cy="20" r="18" className="stroke-highlight" strokeLinecap="round" strokeDasharray={`${around * (share ?? 0.25)} ${around}`} />

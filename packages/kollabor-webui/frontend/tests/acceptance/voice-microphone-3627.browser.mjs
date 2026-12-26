@@ -29,7 +29,7 @@ const SIZES = [
 ];
 
 /** In the page: the engine's voice routes, the chat's stream and the voice room, all in the test's hands. */
-function pretend({ snapshot }) {
+function pretend({ snapshot, terminal }) {
   const text = new TextEncoder();
   const send = (stream, event) => stream.enqueue(text.encode(`data: ${JSON.stringify(event)}\n\n`));
   let seq = 0;
@@ -56,6 +56,7 @@ function pretend({ snapshot }) {
     const method = init?.method ?? "GET";
     if (/\/sessions\/[^/]+\/voice$/.test(url.pathname) && method === "POST") {
       voice.starts += 1;
+      voice.events = null; // the last talk's stream does not take the next one's words
       return Response.json({ ...view, state: voice.ready ? "ready" : "starting" });
     }
     if (url.pathname.endsWith("/voice/sessions/v1/events")) return stream((controller) => { voice.events = controller; });
@@ -63,6 +64,9 @@ function pretend({ snapshot }) {
       return Response.json({ voice_session_id: "v1", generation: 1, room_name: "r", livekit_url: "ws://127.0.0.1:1", participant_token: "t", expires_at_utc_ms: 0 });
     }
     if (url.pathname.endsWith("/voice/sessions/v1")) return Response.json({ ...view, state: "stopped" });
+    if (terminal && /\/sessions\/[^/]+\/state$/.test(url.pathname)) {
+      return Response.json({ system: { voice_requested: true, voice_activity: { stage: "listening", level: 0 } } });
+    }
     // The microphone only shows where the agent has /voice.
     if (/\/sessions\/[^/]+\/commands$/.test(url.pathname)) {
       return Response.json({ commands: [{ name: "voice", description: "Talk to the agent.", enabled: true }] });
@@ -108,7 +112,10 @@ try {
     const where = `${size.width} px`;
     await view.context.addInitScript(pretend, { snapshot: streamSnapshot(SESSION.session_id, HISTORY) });
     const button = (name) => page.getByRole("button", { name, exact: true });
-    const say = (state, extra) => page.evaluate(([s, e]) => window.__voice.say(s, e), [state, extra]);
+    const say = async (state, extra) => {
+      await page.waitForFunction(() => window.__voice.events); // a new talk opens its stream after the button changed
+      await page.evaluate(([s, e]) => window.__voice.say(s, e), [state, extra]);
+    };
     const set = (values) => page.evaluate((v) => Object.assign(window.__voice, v), values);
     const chat = (type, data) => page.evaluate(([t, d]) => window.__voice.chat(t, d), [type, data]);
     const shoot = (name) => page.screenshot({ path: path.join(outputDir, `${name}-${size.width}${theme === "light" ? "-light" : ""}.png`) });
@@ -149,7 +156,7 @@ try {
       await page.mouse.move(5, 5);
       still(await check("starting", ["Turn voice off", "Voice is starting"], "2-starting"), "starting");
       await say("downloading_models", { download: { model: "parakeet", bytes_done: 900e6, bytes_total: 2.5e9 } });
-      await page.waitForFunction(() => !document.querySelector(".aui-composer-slot svg.animate-spin"));
+      await page.waitForFunction(() => !document.querySelector(".voice-ring[data-spins]"));
       await check("setting up", ["Turn voice off", "Voice is starting"], "3-setting-up");
       await page.getByText("Setting up voice: 900 MB of 2.5 GB.").waitFor(); // a long start says what it does
       await shoot("4-setting-up-long");
@@ -210,7 +217,6 @@ try {
         await set({ ready: false });
         await button("Talk").click();
         await button("Voice is starting").waitFor();
-        await page.waitForFunction(() => window.__voice.events);
         await say(state, { detail, retryable: true });
       };
       await breaks("12-stopped", "Voice stopped.", "Start Again", fails("Voice worker exited before joining."));
@@ -276,6 +282,15 @@ try {
     await button("Turn voice off").click();
     await card("Talk", "Talk instead of typing. Your voice stays on this computer. Only the words go to chatgpt.com.", "19-card-talk-ready");
     await view.context.close();
+
+    // /voice was typed in the chat or the terminal: the computer listens, so the microphone is green and ends that.
+    const typed = await openPage(browser, baseUrl, makeFixtures({ sessions: [SESSION], history: HISTORY }), { viewport: { width: 1280, height: 800 } });
+    await typed.context.addInitScript(pretend, { snapshot: streamSnapshot(SESSION.session_id, HISTORY), terminal: true });
+    await typed.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+    await typed.page.getByRole("button", { name: "Turn voice off", exact: true }).waitFor();
+    assert.deepEqual(names(await typed.page.evaluate(measure)), ["Turn voice off"], "/voice is on: one green microphone");
+    assert.equal(await typed.page.locator(".voice-glow").count(), 1);
+    await typed.context.close();
   }
 } finally {
   await browser?.close();

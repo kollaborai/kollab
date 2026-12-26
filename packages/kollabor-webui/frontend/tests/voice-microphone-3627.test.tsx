@@ -173,9 +173,9 @@ describe("the ring and the glow", () => {
   const ring = (host: HTMLElement) => host.querySelectorAll("circle")[1];
   it("spins while it starts and fills while it downloads", () => {
     const { host, show } = mount(starting());
-    expect(host.querySelector("svg.animate-spin")).not.toBeNull();
+    expect(host.querySelector("svg[data-spins]")).not.toBeNull();
     show(starting({ share: 0.5 }));
-    expect(host.querySelector("svg.animate-spin")).toBeNull();
+    expect(host.querySelector("svg[data-spins]")).toBeNull();
     const [filled, whole] = [Number.parseFloat(ring(host).getAttribute("stroke-dasharray")!), 2 * Math.PI * 18];
     expect(filled / whole).toBeCloseTo(0.5, 2);
   });

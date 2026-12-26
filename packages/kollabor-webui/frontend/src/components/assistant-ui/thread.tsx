@@ -664,7 +664,8 @@ const Composer: FC<{
 }> = ({ leading: ComposerLeading, agents, commands, commandCatalogStatus, onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled, draftKey }) => {
   const aui = useAui();
   // The mic starts the LiveKit room in this browser. Where the page cannot reach
-  // that room, it is a switch for /voice: the computer running the agent listens.
+  // that room, or /voice listens already, it is a switch for /voice instead: then
+  // the computer running the agent listens.
   const terminalVoice = useVoiceMode();
   const roomMicrophone = useMicrophone();
   const placeholder = useContext(ComposerPlaceholderContext);
@@ -690,7 +691,9 @@ const Composer: FC<{
   const submitSendsNow = useRef(false);
   const composerEmpty = useAuiState((s) => s.composer.isEmpty);
   const isRunning = store.running;
-  const microphone = voiceAvailable ? roomMicrophone ?? terminalMicrophone(terminalVoice, isRunning) : null;
+  const microphone = !voiceAvailable ? null
+    : roomMicrophone && !(terminalVoice.on && roomMicrophone.look === "off") ? roomMicrophone
+    : terminalMicrophone(terminalVoice, isRunning);
   const composerText = useAuiState((s) => s.composer.text);
   const composerRevisionKey = useAuiState((s) =>
     composerRevisionSignature(s.composer.text, s.composer.attachments),
@@ -1825,7 +1828,7 @@ const Composer: FC<{
           ) : null}
           voice={!voiceAvailable ? null : terminalVoice.error ? (
             <VoiceNoticeLine line={terminalVoice.error} button="Try Again" onPress={terminalVoice.toggle} />
-          ) : <VoiceNotice typing={!composerEmpty} />}
+          ) : <VoiceNotice typed={composerText} />}
         >
           <ComposerSlot
             empty={composerEmpty}

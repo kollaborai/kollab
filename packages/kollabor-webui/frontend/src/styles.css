@@ -449,6 +449,10 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .voice-ring[data-spins] {
+    animation: voice-turn 1s linear infinite;
+  }
+
   .voice-glow:not([data-talking]) {
     animation: voice-breathe 1.9s ease-out infinite;
   }
@@ -462,6 +466,11 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
   .voice-glow[data-talking] {
     scale: 1.45;
   }
+}
+
+@keyframes voice-turn {
+  from { rotate: -90deg; }
+  to { rotate: 270deg; }
 }
 
 @keyframes voice-breathe {

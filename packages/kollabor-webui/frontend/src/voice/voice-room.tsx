@@ -119,8 +119,8 @@ async function allowMicrophone(controller: VoiceRoomController, again: () => Pro
 
 const SLOW_START_MS = 4000;
 
-/** What went wrong, or what a long start is doing: one line above the message. `typing` ends it. */
-export function VoiceNotice({ typing }: { typing: boolean }) {
+/** What went wrong, or what a long start is doing: one line above the message. Whoever types on is done with it. */
+export function VoiceNotice({ typed }: { typed: string }) {
   const { ctx, room } = useVoiceRoom();
   const controller = ctx?.controller;
   const starting = !!room && microphoneLook(room) === "starting";
@@ -134,8 +134,8 @@ export function VoiceNotice({ typing }: { typing: boolean }) {
     };
   }, [starting]);
   useEffect(() => {
-    if (typing) controller?.forget();
-  }, [typing, controller]);
+    if (typed) controller?.forget();
+  }, [typed, controller]);
   if (!ctx || !controller || !room || !REACHABLE) return null;
   if (starting) return slow ? <VoiceNoticeLine line={setupLine(room)} /> : null;
   const notice = voiceNotice(room, inPhoneApp(window.location.pathname));
