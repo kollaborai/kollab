@@ -50,7 +50,7 @@ try {
     await page.screenshot({ path: path.join(output, image) });
     console.log(`${width} ${theme}: ${names.length} agents; no horizontal overflow; ${image}`);
     if (width === 390 && theme === "light") {
-      agents[0].last_activity = now - 60;
+      agents[0].last_activity = Math.floor(Date.now() / 1000) - 60;
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       await page.waitForFunction(() => document.querySelector('[aria-label="Amber"] .dock-summary')?.textContent?.includes("1m Ago"));
       assert.deepEqual(await page.locator(".dock-folder .dock-name").allTextContents(), names);
