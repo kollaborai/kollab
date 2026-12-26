@@ -7,6 +7,7 @@ must still serialize mutations and reject expired operations before acting.
 from __future__ import annotations
 
 import asyncio
+import copy
 import math
 import secrets
 import threading
@@ -131,6 +132,16 @@ class MCPTrackedDict(dict[str, Any]):
         super().__init__()
         self._mark = mark
 
+    def __copy__(self) -> dict[str, Any]:
+        return dict(self)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> dict[str, Any]:
+        snapshot: dict[str, Any] = {}
+        memo[id(self)] = snapshot
+        for key, value in self.items():
+            snapshot[copy.deepcopy(key, memo)] = copy.deepcopy(value, memo)
+        return snapshot
+
     def __setitem__(self, key: str, value: Any) -> None:
         super().__setitem__(key, value)
         self._mark(key)
@@ -205,6 +216,15 @@ class _TrackedValueList(list[Any]):
     def __init__(self, mark: Callable[[], None]) -> None:
         super().__init__()
         self._mark = mark
+
+    def __copy__(self) -> list[Any]:
+        return list(self)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> list[Any]:
+        snapshot: list[Any] = []
+        memo[id(self)] = snapshot
+        snapshot.extend(copy.deepcopy(value, memo) for value in self)
+        return snapshot
 
     def __setitem__(self, key: Any, value: Any) -> None:
         memo: dict[int, Any] = {}
