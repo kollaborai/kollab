@@ -48,6 +48,7 @@ The home folder and the project live in memory and come from the read-only seed,
 - it lost the relay for three minutes
 
 It never restarts while a phone is connected.
+A phone gets in only when the sample chat is there, so a phone that waits for the restart opens that chat.
 
 ## How it is closed off
 

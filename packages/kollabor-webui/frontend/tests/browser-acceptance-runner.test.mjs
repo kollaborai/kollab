@@ -316,6 +316,7 @@ test("the browser suite list is pinned and every suite script exists", async () 
     { name: "learn-topics", script: "tests/learn-topics-browser-acceptance.mjs" },
     { name: "learn-loadouts", script: "tests/learn-loadouts-browser-acceptance.mjs" },
     { name: "agent-model-restore-2312", script: "tests/agent-model-restore-2312-browser-acceptance.mjs" },
+    { name: "home-provider-3353", script: "tests/home-provider-3353.browser.mjs" },
     { name: "learn-notices", script: "tests/learn-notices-browser-acceptance.mjs" },
     { name: "learn-retries", script: "tests/learn-retries-browser-acceptance.mjs" },
     { name: "prompts-overlay", script: "tests/acceptance/prompts-overlay-2360.browser.mjs" },
@@ -341,12 +342,15 @@ test("the browser suite list is pinned and every suite script exists", async () 
     { name: "turn-settle", script: "tests/acceptance/turn-settle.browser.mjs" },
     { name: "composer-clear", script: "tests/acceptance/composer-clear-1617.browser.mjs" },
     { name: "composer-touch-slot", script: "tests/acceptance/composer-touch-slot-1908.browser.mjs" },
+    { name: "chat-file-links", script: "tests/acceptance/chat-file-links-3304.browser.mjs" },
     { name: "chat-follow", script: "tests/acceptance/chat-follow-2035.browser.mjs" },
     { name: "failed-turn-label", script: "tests/acceptance/failed-turn-label-2043.browser.mjs" },
     { name: "failed-turn-error", script: "tests/acceptance/failed-turn-error-2040.browser.mjs" },
     { name: "mascot-host", script: "tests/acceptance/mascot-host-2630.browser.mjs" },
     { name: "gem-crown", script: "tests/acceptance/gem-crown-2632.browser.mjs" },
     { name: "issue-2410-hats", script: "tests/issue-2410-hats.browser.mjs" },
+    { name: "empty-chat-3043", script: "tests/issue-3043-empty-chat.browser.mjs" },
+    { name: "code-phone-3427", script: "tests/acceptance/code-phone-3427.browser.mjs" },
   ];
   assert.deepEqual(
     browserSuites.map(({ name, script }) => ({ name, script })),
