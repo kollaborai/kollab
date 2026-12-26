@@ -1139,7 +1139,7 @@ export function PanelHost({
       {isMobile ? (
         <SheetContent
           side="right"
-          className="h-dvh w-full max-w-full gap-0 overflow-hidden p-0 sm:max-w-full"
+          className="h-dvh w-full max-w-full gap-0 overflow-hidden p-0 pl-(--safe-left) sm:max-w-full"
         >
           {body}
         </SheetContent>

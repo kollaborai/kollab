@@ -738,6 +738,11 @@ class LLMProfile:
     # Bumped by ProfileManager.update_profile on every edit. Not serialized: a
     # caller that awaits (such as a model lookup) compares it to see an edit.
     revision: int = field(default=0, compare=False, repr=False)
+    # What was chosen for this session only (a pick, a launch flag, a Profile it started with), where
+    # that is not what the config said. Not serialized; a save ends it.
+    session_choice: Dict[str, Any] = field(
+        default_factory=dict, compare=False, repr=False
+    )
     # Runtime history is persisted separately from profile values so recording
     # a turn never runs the profile/keyring save path.
     last_completed_turn: Optional[Dict[str, str]] = field(
@@ -1510,6 +1515,14 @@ class ProfileManager:
         self._detect_env_provider()
         self._load_profile_runtime_state()
         logger.info("Profiles reloaded from config")
+
+    def as_saved(self) -> "ProfileManager":
+        """The profiles as the config has them now. Nothing this manager holds changes."""
+        return ProfileManager(self.config, local_folder=self._local_folder)
+
+    def hold_profile(self, profile: LLMProfile) -> None:
+        """Use this version of a profile from now on, in memory only."""
+        self._profiles[profile.name] = profile
 
     def saved_profile_names(self) -> set[str]:
         """Names of the profiles in the shared config file right now.
@@ -2653,7 +2666,10 @@ class ProfileManager:
             True if saved successfully
         """
         if profile.is_provisioned:
-            return self._persist_provisioned_profile(profile)
+            saved = self._persist_provisioned_profile(profile)
+            if saved:
+                profile.session_choice = {}
+            return saved
         try:
             # Look up auto-profile metadata if this profile is an
             # env-sourced auto-profile (openrouter-auto, anthropic-auto,
@@ -2846,6 +2862,7 @@ class ProfileManager:
                 except Exception as e:
                     logger.debug(f"Skipping local config update: {e}")
 
+            profile.session_choice = {}
             return True
 
         except Exception as e:
@@ -3526,6 +3543,19 @@ class ProfileManager:
             profile.command = tuple(command)
         if env is not None:
             profile.env = dict(env)
+        settings = ("temperature", "max_tokens", "supports_tools", "timeout", "top_p", "streaming")
+        own = {key: getattr(profile, key) for key in settings
+               if getattr(profile, key) != getattr(original_profile, key)}
+        before = dict(profile.session_choice)
+        if profile.model != original_profile.model:
+            before.pop("effort", None)  # chosen for the model before
+            named = {"model": model, "effort": effort}  # the level is this model's, also when it is the one before
+            own.update({key: value for key, value in named.items() if value is not None})
+        elif effort is not None and (profile.effort != original_profile.effort or "model" in before):
+            # A launch names the model as well; only the level was chosen. For a model that this session chose the
+            # level counts also when it reads like the one that the model before left behind.
+            own["effort"] = profile.effort
+        profile.session_choice = {**before, **own}
         profile.revision += 1
 
         # Handle rename
@@ -3552,6 +3582,7 @@ class ProfileManager:
                 if not saved:
                     self._profiles[original_name] = original_profile
                     return False
+                profile.session_choice = {}
             else:
                 if not self.save_profile_values_to_config(profile):
                     if new_name and new_name != original_name:
