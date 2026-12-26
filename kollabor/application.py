@@ -1257,13 +1257,7 @@ class TerminalLLMChat:
             self.event_bus.register_service("startup_ready", self._startup_ready)
 
             # Create event-driven render loop EARLY (before heavy init)
-            self.render_loop = EventDrivenRenderLoop(
-                render_callback=self._render_callback,
-                input_callback=self._input_callback,
-                target_fps=20.0,  # Periodic renders for animations
-                input_poll_rate=100.0,  # 100Hz input polling
-                name="MainRenderLoop",
-            )
+            self.render_loop = self._create_render_loop()
             logger.info("Event-driven render loop created")
 
             # Wire render loop to renderer for script widget refresh triggers
@@ -4061,6 +4055,16 @@ class TerminalLLMChat:
             import traceback
 
             logger.error(f"AltView commands traceback: {traceback.format_exc()}")
+
+    def _create_render_loop(self) -> EventDrivenRenderLoop:
+        """Create the main render loop."""
+        return EventDrivenRenderLoop(
+            render_callback=self._render_callback,
+            input_callback=self._input_callback,
+            target_fps=20.0,  # Periodic renders for animations
+            input_poll_rate=100.0,  # 100Hz input polling
+            name="MainRenderLoop",
+        )
 
     async def _render_callback(self, delta_time: float, trigger) -> bool:
         """Render callback for event-driven loop.
