@@ -409,6 +409,7 @@ def test_the_notifier_forgets_old_messages():
     ("```\nnpm test", ""),
     ("Updated kollab to 0.35.1, e.g. for the clock. Restart it.", "Updated kollab to 0.35.1, e.g. for the clock."),
     ("Done. next sentence contains private details.", "Done."),
+    ("Login is fixed… The account was also reset.", "Login is fixed…"),
     ("Is it 2 * 3 * 4 or snake_case_name?", "Is it 2 * 3 * 4 or snake_case_name?"),
     ("", ""),
 ])
