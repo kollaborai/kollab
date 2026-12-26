@@ -1,6 +1,6 @@
 import { answerNotedPermission } from "@/permission-respond";
 import { whenPhoneUnlocked } from "@/phonelink/biometric";
-import { nativeNotifications, notificationTapQueue } from "@/phonelink/notifications";
+import { nativeNotifications, notificationTapQueue, notificationAnswerIsFresh } from "@/phonelink/notifications";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
 import { shouldShowUpdateNotice } from "./update-notice";
@@ -1873,11 +1873,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setNotificationNotice(null);
       void (async () => {
         if (!await pluginHostActions.current.selectSession(sessionId)) return;
-        if (!opened.approval || !opened.answer || typeof opened.at !== "number" || Date.now() - opened.at > 60000 || opened.at > Date.now()) return;
+        if (!opened.approval || !opened.answer || !notificationAnswerIsFresh(opened.at)) return;
         await whenPhoneUnlocked();
         try {
           const result = await answerNotedPermission({ api, sessionId, permissionId: opened.approval, decision: opened.answer === "allow" ? "approve" : "deny" });
-          if (result !== "answered") setNotificationNotice({ session: sessionId, text: result });
+          if (result !== "answered" && activeIdRef.current === sessionId) setNotificationNotice({ session: sessionId, text: result });
         } catch { /* Authentication was cancelled; leave the card open. */ }
       })();
     });

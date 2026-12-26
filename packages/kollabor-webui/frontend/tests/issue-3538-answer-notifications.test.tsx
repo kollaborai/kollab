@@ -44,3 +44,18 @@ it("allows only one concurrent answer", async () => {
   expect(await first).toBe("answered");
   expect(api.request).toHaveBeenCalledOnce();
 });
+
+it("expires after one minute and waits for unlock", async () => {
+  const { notificationAnswerIsFresh } = await import("../src/phonelink/notifications");
+  const { setPhoneLocked, whenPhoneUnlocked } = await import("../src/phonelink/biometric");
+  expect(notificationAnswerIsFresh(1000, 61000)).toBe(true);
+  expect(notificationAnswerIsFresh(1000, 62000)).toBe(false);
+  setPhoneLocked(true);
+  const opened = vi.fn();
+  const pending = whenPhoneUnlocked().then(opened);
+  await Promise.resolve();
+  expect(opened).not.toHaveBeenCalled();
+  setPhoneLocked(false);
+  await pending;
+  expect(opened).toHaveBeenCalledOnce();
+});

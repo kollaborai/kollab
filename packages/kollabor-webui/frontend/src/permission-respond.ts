@@ -243,7 +243,9 @@ export async function answerNotedPermission({ api, sessionId, permissionId, deci
   const read = async () => (await api.getPermissions(sessionId)).pending_prompts.find((p) => permissionResponseOwner(p)?.permissionId === permissionId);
   const failure = (error: unknown) => {
     const status = (error as { status?: number } | null)?.status;
-    return status === 404 || status === 409 ? "stale" as const : "offline" as const;
+    if (status === 404 || status === 409) return "stale" as const;
+    if (typeof status === "number") throw error;
+    return "offline" as const;
   };
   try {
     let prompt: Awaited<ReturnType<typeof read>>;

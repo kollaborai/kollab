@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../desktop/mobile");
+const root = process.env.KOLLAB_PROOF_ROOT ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../desktop/mobile");
 const shots = path.resolve(process.argv[2]);
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json" };
 const server = createServer(async (req, res) => {

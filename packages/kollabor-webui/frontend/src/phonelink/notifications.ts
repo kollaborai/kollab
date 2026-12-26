@@ -73,3 +73,8 @@ export function notificationTapQueue(open: (opened: NotificationOpen) => void) {
     },
   };
 }
+
+/** A notification action is useful for one minute from the press. */
+export function notificationAnswerIsFresh(at: number | null | undefined, now = Date.now()): boolean {
+  return typeof at === "number" && Number.isFinite(at) && at <= now && now - at <= 60_000;
+}
