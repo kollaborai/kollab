@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type EngineApi } from "@/api";
+import { MCP_OWNERSHIP_CHANGED_MESSAGE } from "@/components/panels/mcpSettingsErrors";
 
 type Authorization = { sessionId: string; server: string; attempt: string; url: string; scopes: string[]; remote: boolean };
 
@@ -121,6 +122,9 @@ export function useMcpAuthorization(
     if (error instanceof ApiError && error.status === 403) return "Start this sign-in on the computer running the agent.";
     if (error instanceof ApiError && error.status === 409 && error.body && typeof error.body === "object") {
       const detail = (error.body as { detail?: unknown }).detail;
+      if (detail && typeof detail === "object" && (detail as { code?: unknown }).code === "mcp_ownership_changed") {
+        return MCP_OWNERSHIP_CHANGED_MESSAGE;
+      }
       if (detail && typeof detail === "object" && (detail as { code?: unknown }).code === "mcp_callback_mismatch") {
         return "The agent could not confirm its sign-in address. Restart the agent and try again.";
       }

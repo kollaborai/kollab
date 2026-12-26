@@ -20,6 +20,7 @@ import logging
 import re
 from typing import Any
 
+from kollabor_agent.mcp_connection_lease import MCPConnectionOwnershipChanged
 from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback
 from kollabor_rpc.errors import RpcMethodNotFound
 
@@ -958,6 +959,8 @@ class RemoteStateService(StateService):
         )
         if not isinstance(result, dict):
             raise TypeError("Invalid MCP authorization response")
+        if result.get("error") and result.get("error_code") == "mcp_ownership_changed":
+            raise MCPConnectionOwnershipChanged("MCP credential ownership changed")
         if result.get("error"):
             _raise_for_error(result)
         return result

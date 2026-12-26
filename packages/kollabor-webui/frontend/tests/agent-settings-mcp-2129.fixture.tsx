@@ -12,6 +12,7 @@ const session: Session = {
   agent: "fixture-agent",
   workspace: "/fixture/workspace",
 };
+const ownershipFixture = new URLSearchParams(window.location.search).get("ownership") === "1";
 
 const counters = globalThis as typeof globalThis & {
   __remoteMcpPolls: number; __remoteMcpCancels: number; __callbackMismatch: boolean;
@@ -39,12 +40,14 @@ const fixtureApi = {
         "local-index": {
           status: "disconnected",
           error: "fixture process details stay private",
-          error_code: "connection_guard_unavailable",
+          error_code: ownershipFixture ? "connection_guard_changed" : "connection_guard_unavailable",
         },
       },
     };
   },
-  connectMcp: async () => ({ status: "auth_required" }),
+  connectMcp: async () => ownershipFixture
+    ? { status: "enabled", error_code: "connection_guard_changed" }
+    : { status: "auth_required" },
   disconnectMcp: async () => {
     if (counters.__workspaceState === "connected") {
       counters.__workspaceState = "failed";

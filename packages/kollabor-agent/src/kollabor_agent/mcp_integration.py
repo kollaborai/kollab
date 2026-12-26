@@ -41,7 +41,13 @@ from kollabor_config.config_utils import (
 from kollabor_events.models import EventType
 
 from .mcp_command import split_command
-from .mcp_connection_lease import MCPConnectionBusy, MCPConnectionLease, MCPConnectionRegistry
+from .mcp_connection_lease import (
+    MCP_OWNERSHIP_CHANGED_MESSAGE,
+    MCPConnectionBusy,
+    MCPConnectionLease,
+    MCPConnectionOwnershipChanged,
+    MCPConnectionRegistry,
+)
 from .mcp_elicitation import MCPElicitationBroker
 from .mcp_http import MCPHttpConnection
 from .mcp_identity import MCPIdentityIndex, canonical_mcp_name, make_canonical_mcp_name, resolve_mcp_name
@@ -1395,7 +1401,16 @@ class MCPIntegration:
         if any(attempt[0] == server_name for attempt in self._oauth_attempts.values()):
             raise ValueError("Authorization is already in progress for this server")
 
-        lease = await MCPConnectionRegistry(get_config_directory() / "oauth", server_name, url).acquire()
+        try:
+            lease = await MCPConnectionRegistry(get_config_directory() / "oauth", server_name, url).acquire()
+        except MCPConnectionOwnershipChanged:
+            self.server_errors[server_name] = "connection_guard_changed"
+            self.start_errors[server_name] = MCP_OWNERSHIP_CHANGED_MESSAGE
+            raise
+        if self.server_errors.get(server_name) == "connection_guard_changed":
+            self.server_errors.pop(server_name, None)
+            if self.start_errors.get(server_name) == MCP_OWNERSHIP_CHANGED_MESSAGE:
+                self.start_errors.pop(server_name, None)
         try:
             storage, auth_options = await self._mcp_authorization_inputs(server_name, url, config)
             authorization = MCPAuthorization(url, redirect_uri, storage, **auth_options)
@@ -1548,9 +1563,13 @@ class MCPIntegration:
                 lease = await MCPConnectionRegistry(get_config_directory() / "oauth", server_name, command).acquire()
             except (MCPConnectionBusy, OSError, RuntimeError) as exc:
                 busy = isinstance(exc, MCPConnectionBusy)
-                self.server_errors[server_name] = "connection_guard_busy" if busy else "connection_guard_unavailable"
+                changed = isinstance(exc, MCPConnectionOwnershipChanged)
+                self.server_errors[server_name] = (
+                    "connection_guard_changed" if changed else "connection_guard_busy" if busy
+                    else "connection_guard_unavailable"
+                )
                 self.start_errors[server_name] = (
-                    "Another MCP setup is in progress. Try again." if busy
+                    MCP_OWNERSHIP_CHANGED_MESSAGE if changed else "Another MCP setup is in progress. Try again." if busy
                     else "Kollab could not access local connection storage. Check permissions and try again."
                 )
                 return []

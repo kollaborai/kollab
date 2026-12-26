@@ -21,6 +21,7 @@ import secrets
 import time
 from typing import Any
 
+from kollabor_agent.mcp_connection_lease import MCPConnectionOwnershipChanged
 from kollabor_agent.mcp_oauth import InvalidRemoteMCPCallback, validate_remote_callback_uri
 from kollabor_rpc import current_rpc_caller_context
 
@@ -652,6 +653,8 @@ def register_state_handlers(
             return {"error": "Invalid MCP server name"}
         try:
             return await state_service.begin_mcp_authorization(name)
+        except MCPConnectionOwnershipChanged:
+            return {"error": "MCP authorization could not start", "error_code": "mcp_ownership_changed"}
         except Exception:
             return {"error": "MCP authorization could not start"}
 

@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not
 from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
 from pydantic import BaseModel, Field
 
+from kollabor_agent.mcp_connection_lease import MCPConnectionOwnershipChanged
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
 from kollabor_config.atomic_write import write_text_atomic
@@ -2321,6 +2322,7 @@ async def connect_server(session_id: str, server_name: str):
                 "auth_required" if extra.get("error_code") == "auth_required" else "enabled"
             ),
             "error": extra.get("start_error", ""),
+            "error_code": extra.get("error_code", "") if isinstance(extra.get("error_code", ""), str) else "",
             "tool_count": server.tool_count if server else 0,
             "tools": server.tools if server else [],
             "session_id": session_id,
@@ -2378,6 +2380,8 @@ async def begin_mcp_authorization(session_id: str, server_name: str, request: Re
                 cleanup = asyncio.create_task(_cleanup_cancelled_mcp_start(start, session, server_name))
                 _track_mcp_authorization_cleanup(cleanup)
                 raise
+    except MCPConnectionOwnershipChanged:
+        raise HTTPException(status_code=409, detail={"code": "mcp_ownership_changed"}) from None
     except Exception:
         raise HTTPException(status_code=502, detail="MCP authorization could not start") from None
     if get_session_registry().get(session_id) is not session:

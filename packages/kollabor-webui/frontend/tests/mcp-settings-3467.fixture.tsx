@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { EngineApi, Session } from "../src/api";
+import { ApiError, type EngineApi, type Session } from "../src/api";
 import { PanelHost } from "../src/components/panels/PanelHost";
 import type { SettingsTab } from "../src/components/panels/panel-model";
 import "../src/styles.css";
@@ -10,6 +10,12 @@ const api = {
   listMcpServers: async () => ({ servers: { documentation: { type: "http", url: "https://example.com/mcp", enabled: true }, local: { type: "stdio", command: "sample-server", enabled: false } } }),
   listAgentTypes: async () => ({ types: [], count: 0 }),
   loadConfig: async () => ({}),
+  updateMcpServer: async () => {
+    if (new URLSearchParams(window.location.search).get("ownership") === "1") {
+      throw new ApiError("fixture only", 503, { detail: "MCP credential ownership changed" });
+    }
+    return { ok: true };
+  },
 } as unknown as EngineApi;
 function Fixture() {
   const [tab, setTab] = useState<SettingsTab>("mcp");

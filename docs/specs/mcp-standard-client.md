@@ -1005,6 +1005,14 @@ durability on Windows and a user-facing recovery flow also remain unverified.
 The ownership record is persistent: do not remove or replace it automatically.
 Recovery must first establish that all processes using the old directory have
 stopped and preserve the original credentials and record.
+When the guard detects a mismatch before connection or local sign-in starts,
+Agent Settings and App Settings explain that sign-in storage changed and tell
+the user to stop all Kollab processes on the relevant computer and keep the
+current files. Agent Settings names the agent computer; App Settings names the
+computer running Kollab. Local sign-in carries a fixed error code across the agent RPC;
+unrelated errors remain generic. The message does not authorize automatic
+restoration or removal of either copy. Guidance for a mismatch arising during
+an already active transaction remains unverified.
 Do not ship the new storage lifecycle until those boundaries, interrupted
 removal, vault-lock handling, and the capacity error have usable recovery and
 test coverage.

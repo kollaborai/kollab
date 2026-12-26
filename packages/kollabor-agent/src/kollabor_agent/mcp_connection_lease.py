@@ -18,6 +18,15 @@ from typing import AsyncIterator, Iterator
 from kollabor_config.file_lock import locked_file, try_lock
 from kollabor_config.private_fs import check_private_dir, ensure_private_dir, open_nofollow, owned_private
 
+MCP_OWNERSHIP_CHANGED_MESSAGE = (
+    "MCP sign-in storage changed. Stop all Kollab processes on the agent computer. "
+    "Keep the current files and restore the original sign-in storage if available."
+)
+
+
+class MCPConnectionOwnershipChanged(RuntimeError):
+    """A previously owned OAuth directory no longer matches its record."""
+
 
 def _sync_directory(path: Path) -> None:
     if hasattr(os, "O_DIRECTORY"):
@@ -81,7 +90,10 @@ def _oauth_ownership(root: Path) -> None:
             raise RuntimeError("MCP credential ownership is unavailable")
         try:
             if record:
-                root_info = root.lstat()
+                try:
+                    root_info = root.lstat()
+                except FileNotFoundError:
+                    raise MCPConnectionOwnershipChanged("MCP credential ownership changed") from None
                 if not stat.S_ISDIR(root_info.st_mode) or not owned_private(root, root_info):
                     raise RuntimeError("MCP credential ownership is unavailable")
             else:
@@ -92,7 +104,7 @@ def _oauth_ownership(root: Path) -> None:
                 marker_info = marker.lstat()
             except FileNotFoundError:
                 if record:
-                    raise RuntimeError("MCP credential ownership changed") from None
+                    raise MCPConnectionOwnershipChanged("MCP credential ownership changed") from None
                 flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
                 fd = os.open(marker, flags, 0o600)
                 try:
@@ -116,7 +128,7 @@ def _oauth_ownership(root: Path) -> None:
                 raise RuntimeError("MCP credential ownership is unavailable")
             expected = f"{root_info.st_dev}:{root_info.st_ino}:{value}"
             if record and record != expected:
-                raise RuntimeError("MCP credential ownership changed")
+                raise MCPConnectionOwnershipChanged("MCP credential ownership changed")
             if not record:
                 stream.write(expected)
                 stream.flush()

@@ -19,7 +19,13 @@ from kollabor_config.config_utils import get_config_directory, resolve_global_pa
 
 from .mcp_config_redaction import redact_url
 from .mcp_config_store import mcp_config_lock
-from .mcp_connection_lease import MCPConnectionBusy, MCPConnectionRegistry, MCPStoredCredentialsExist
+from .mcp_connection_lease import (
+    MCP_OWNERSHIP_CHANGED_MESSAGE,
+    MCPConnectionBusy,
+    MCPConnectionOwnershipChanged,
+    MCPConnectionRegistry,
+    MCPStoredCredentialsExist,
+)
 from .mcp_integration import MCPIntegration
 from .mcp_url_secret import MCPQueryStorageUnavailable, protect_url_query, redact_stored_query, resolve_url_query
 
@@ -45,6 +51,8 @@ def _guard_definition_change(
             raise MCPStoredCredentialsExist
     except MCPConnectionBusy:
         raise ValueError("Disconnect active MCP sessions before changing the server") from None
+    except MCPConnectionOwnershipChanged:
+        raise ValueError(MCP_OWNERSHIP_CHANGED_MESSAGE) from None
     except MCPStoredCredentialsExist:
         raise ValueError("Remove the saved MCP sign-in before changing the server") from None
     except MCPQueryStorageUnavailable:

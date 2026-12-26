@@ -29,7 +29,12 @@ from pydantic import BaseModel
 
 from kollabor_agent.mcp_config_redaction import MASKED_QUERY, redact_url
 from kollabor_agent.mcp_config_store import mcp_config_lock
-from kollabor_agent.mcp_connection_lease import MCPConnectionBusy, MCPConnectionRegistry, MCPStoredCredentialsExist
+from kollabor_agent.mcp_connection_lease import (
+    MCPConnectionBusy,
+    MCPConnectionOwnershipChanged,
+    MCPConnectionRegistry,
+    MCPStoredCredentialsExist,
+)
 from kollabor_agent.mcp_oauth import validate_client_metadata_url, validate_client_registration
 from kollabor_agent.mcp_oauth_storage import MCPTokenStorage
 from kollabor_agent.mcp_url_secret import (
@@ -320,6 +325,8 @@ def _guard_definition_change(
         raise HTTPException(
             status_code=409, detail="Disconnect active MCP sessions before changing the server"
         ) from None
+    except MCPConnectionOwnershipChanged:
+        raise HTTPException(status_code=503, detail="MCP credential ownership changed") from None
     except MCPStoredCredentialsExist:
         raise HTTPException(status_code=409, detail="Remove the saved MCP sign-in before changing the server") from None
     except MCPQueryStorageUnavailable:
@@ -533,6 +540,8 @@ async def set_client_registration(server_name: str, request: Request) -> JSONRes
             raise HTTPException(status_code=503, detail="MCP credential storage is unavailable") from None
         except MCPConnectionBusy:
             raise HTTPException(status_code=409, detail="MCP sign-in is busy. Try again after it finishes.") from None
+        except MCPConnectionOwnershipChanged:
+            raise HTTPException(status_code=503, detail="MCP credential ownership changed") from None
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid MCP client registration") from None
         except TimeoutError:
@@ -620,6 +629,8 @@ async def forget_authorization(server_name: str, request: Request) -> JSONRespon
                 raise HTTPException(
                     status_code=409, detail="Disconnect active MCP sessions before removing sign-in"
                 ) from None
+            except MCPConnectionOwnershipChanged:
+                raise HTTPException(status_code=503, detail="MCP credential ownership changed") from None
             except Exception:
                 raise HTTPException(status_code=503, detail="MCP credentials could not be removed") from None
 
