@@ -38,6 +38,7 @@ class Disk:
 def computer(tmp_path, monkeypatch):
     """A Mac with room on its disk and the internet, where the voice service is ready as soon as it is asked."""
     monkeypatch.setattr(voice_setup, "apple_silicon", lambda: True)
+    monkeypatch.setattr("kollabor_voice.speech_settings.apple_silicon", lambda: True)  # so it speaks with VibeVoice
     monkeypatch.setattr(voice_setup, "offline", lambda: False)
     monkeypatch.setattr(voice_setup, "Setup", Disk)
     monkeypatch.setattr(voice_setup, "RETRY_S", 0.01)
