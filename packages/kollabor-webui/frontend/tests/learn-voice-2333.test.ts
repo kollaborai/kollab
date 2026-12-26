@@ -4,14 +4,15 @@ import { getLearnTopic } from "../src/learn/catalog.ts";
 
 const workflow = (id: string) => getLearnTopic("voice").workflows.find((one) => one.id === id)!;
 
-test("the voice lesson tells muting and ending a talk apart (#2333)", () => {
-  const { steps } = workflow("start-and-stop-voice");
-  const at = (words: RegExp) => steps.findIndex((step) => words.test(step.action));
-  const [talk, mute, end] = [at(/^Speak a request/), at(/press the microphone again to mute it\. Press it once more to go on/), at(/^Run \/voice off/)];
-  assert.ok(talk >= 0 && talk < mute && mute < end, `${[talk, mute, end]}`);
-  assert.match(steps[mute].expect ?? "", /no sound leaves your computer or phone\. The talk goes on/);
-  assert.match(steps[end].action, /the X beside the microphone in the Web UI, to end the talk\. The terminal has no mute\./);
-  assert.match(steps[end].expect ?? "", /lets go of the microphone and stops speaking/);
+test("the voice lesson begins at the microphone, and tells muting and ending a talk apart (#2333)", () => {
+  const [start, talk, mute, end, ...rest] = workflow("start-and-stop-voice").steps;
+  assert.match(start.action, /^Press the microphone in the message box/);
+  assert.match(talk.expect ?? "", /answers out loud/);
+  assert.match(mute.action, /^Press the microphone again to mute it\. Press it once more to go on\.$/);
+  assert.match(mute.expect ?? "", /no sound leaves your computer or phone\. The talk goes on/);
+  assert.match(end.action, /^Press the X beside the microphone to end the talk\. In the terminal, type \/voice off\. It has no mute\.$/);
+  assert.match(end.expect ?? "", /lets go of the microphone and stops speaking/);
+  assert.deepEqual(rest, []);
 });
 
 test("the voice lesson lets a server hear and speak without a terminal (#3685)", () => {

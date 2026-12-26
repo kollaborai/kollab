@@ -1,12 +1,12 @@
 {
   "id": "voice",
   "title": "Voice Mode",
-  "summary": "Use the microphone explicitly, check voice readiness and stop voice when you are done.",
+  "summary": "Talk to an agent, mute the microphone for a while, and end the talk when you are done.",
   "workflows": [
     {
       "id": "start-and-stop-voice",
       "label": "Speak to the current chat",
-      "summary": "Start voice in the chat you want to respond, mute it for a while, then release the microphone when finished.",
+      "summary": "Press the microphone in the chat that should answer you, and just talk.",
       "entry": {
         "prerequisite": "Choose the chat that should receive your speech. Starting voice activates its microphone.",
         "ui": [
@@ -17,20 +17,19 @@
       },
       "steps": [
         {
-          "action": "On the computer running Kollab, run /voice status to check voice setup and readiness."
+          "action": "Press the microphone in the message box of the chat that should answer you. In the terminal, type /voice on in that chat.",
+          "expect": "The first time, Kollab downloads voice by itself and shows how far it is. When the browser asks for the microphone, press Allow."
         },
         {
-          "action": "Run /voice on in the chat that should respond, or select the Web UI microphone button and allow browser microphone access."
+          "action": "Talk.",
+          "expect": "What you say becomes a message in that chat, and the agent answers out loud. You can talk over it."
         },
         {
-          "action": "Speak a request; the final transcript is sent to that chat as a normal turn."
-        },
-        {
-          "action": "In the Web UI, press the microphone again to mute it. Press it once more to go on.",
+          "action": "Press the microphone again to mute it. Press it once more to go on.",
           "expect": "Muted, it is grey with a line through it, and no sound leaves your computer or phone. The talk goes on: the agent keeps working, and you still hear it. A computer may still show the microphone as in use."
         },
         {
-          "action": "Run /voice off, or press the X beside the microphone in the Web UI, to end the talk. The terminal has no mute.",
+          "action": "Press the X beside the microphone to end the talk. In the terminal, type /voice off. It has no mute.",
           "expect": "Kollab lets go of the microphone and stops speaking. The chat stays, and you can keep typing."
         }
       ],
@@ -58,15 +57,15 @@
         "alt": "Kollab Settings showing Voice: the seven voices, the microphone, How It Talks and Only My Voice",
         "caption": "Settings → Voice: how it sounds, what it hears with and how it talks. Every choice saves by itself."
       },
-      "success": "Your final transcript becomes a normal turn in the selected chat; /voice off stops capture.",
+      "success": "What you said is in the chat as a message, the agent answered out loud, and after the X nothing listens any more.",
       "recovery": [
         {
           "symptom": "Voice is still setting up, or its download stopped",
           "action": "On the Web UI, press the ring at the top right. It shows how far the download is, what stopped it and the button that helps. In the terminal, /voice status says the same and /voice retry tries again."
         },
         {
-          "symptom": "The wrong chat responds or the microphone remains active",
-          "action": "Run /voice off in the active chat, then run /voice on in the intended chat."
+          "symptom": "The wrong chat answers",
+          "action": "Press the microphone in the chat that should answer, or type /voice on there. It takes over, because one chat at a time has voice."
         }
       ],
       "note": "Changing a setting does not start a talk. On the Web UI, explicitly allow microphone access when you start voice."
