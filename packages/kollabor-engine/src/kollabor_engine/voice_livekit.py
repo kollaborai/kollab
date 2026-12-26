@@ -3,7 +3,7 @@
 The server takes signaling and ICE over UDP on 127.0.0.1 on free ports, with a
 per-run key and secret that live only in this process and the server's
 environment. One worker process joins each room and calls back into the engine
-(/turns, /events); the engine never pushes to it. Stop is SIGTERM to the
+(/turns, /speech, /events); the engine never pushes to it. Stop is SIGTERM to the
 worker's process group; a worker that exits by itself ends its session
 (EngineRuntimeHost waits on wait_exited), and so does a room its user left
 (wait_abandoned asks the server who is in it).
@@ -40,7 +40,8 @@ logger = logging.getLogger(__name__)
 WORKER_READY_PREFIX = "WORKER_READY"  # the worker prints "WORKER_READY -" once joined
 WORKER_ERROR_PREFIX = "WORKER_ERROR"  # or "WORKER_ERROR <reason>" when it cannot start
 WORKER_SHORTAGE_PREFIX = "WORKER_SHORTAGE"  # "WORKER_SHORTAGE <reason>": out of memory
-# The worker waits up to 1200 s for its models (a first-run download), then joins.
+# The worker waits up to 1200 s for a new step of its models and says each one (WORKER_WAITING), then joins.
+# So this counts from its last line, not from the start: a slow connection may need hours (#3004).
 WORKER_READY_TIMEOUT_S = 1260.0
 SERVER_READY_TIMEOUT_S = 15.0
 SERVER_START_ATTEMPTS = 5
@@ -481,16 +482,25 @@ class LiveKitRuntime:
         that Kollab's code, so an idle one is replaced. An injected worker or
         KOLLAB_VOICE_PYTHON means voice is run by hand.
         """
+        await self.bring_server(progress)
+        if self._worker_argv or os.environ.get("KOLLAB_VOICE_PYTHON"):
+            return
+        await self.ensure_service(progress)
+
+    async def bring_server(self, progress: Callable[[str], None]) -> None:
+        """Get livekit-server, without which no room is possible here."""
         if self._binary() is None:
             progress("Installing voice support (first time only, a few minutes)")
             await self._install_server()
-        if self._worker_argv or os.environ.get("KOLLAB_VOICE_PYTHON"):
-            return
+
+    @staticmethod
+    async def ensure_service(progress: Callable[[str], None]) -> None:
+        """Start the voice service, which hears and speaks. Rooms on other computers use it too (#904)."""
         from kollabor_voice.bootstrap import prepared_runtime_python
         from kollabor_voice.client import VoiceClient
 
         client = VoiceClient()
-        await self._retire_stale_service(
+        await LiveKitRuntime._retire_stale_service(
             client, runtime_ready=prepared_runtime_python() is not None
         )
         try:
@@ -569,9 +579,9 @@ class LiveKitRuntime:
         # engine's interpreter has neither. KOLLAB_VOICE_PYTHON overrides.
         python = os.environ.get("KOLLAB_VOICE_PYTHON")
         if not python:
-            from kollabor_voice.bootstrap import prepared_runtime_python
+            from kollabor_voice.bootstrap import room_python
 
-            prepared = prepared_runtime_python()
+            prepared = room_python()
             if prepared is None:
                 raise RuntimeHostError(
                     "voice_runtime_not_ready",
@@ -630,6 +640,7 @@ class LiveKitRuntime:
             "generation": binding.generation,
             "engine_url": self._engine_url(),
             "engine_token": self._engine_token(),
+            "computer": binding.computer.name if binding.computer else "",
         }
         env = self._child_env(cmd_env)
         env.pop("KOLLAB_VOICE_WORKER_CONFIG", None)
@@ -648,7 +659,7 @@ class LiveKitRuntime:
             await process.stdin.drain()
             process.stdin.close()
             await process.stdin.wait_closed()
-            await asyncio.wait_for(self._read_ready(process), WORKER_READY_TIMEOUT_S)
+            await self._read_ready(process)
         except BaseException:
             await self._kill_group(process)
             raise
@@ -721,7 +732,7 @@ class LiveKitRuntime:
     async def _read_ready(process: asyncio.subprocess.Process) -> None:
         assert process.stdout is not None
         while True:
-            line = await process.stdout.readline()
+            line = await asyncio.wait_for(process.stdout.readline(), WORKER_READY_TIMEOUT_S)
             if not line:
                 raise RuntimeHostError(
                     "runtime_unavailable",

@@ -220,8 +220,8 @@ _STEPS = (
     # sign that asks to be drawn as an emoji (U+FE0F), and the letters inside a flag.
     (
         re.compile(
-            "(?:[^\\s0-9#*]\ufe0f|[\U0001f000-\U0001fbff\u2600-\u27bf\u2b00-\u2bff\u231a\u231b\u23e9-\u23fa"
-            "\ufe00-\ufe0f\u200d\u20e3\U000e0020-\U000e007f])+"
+            "(?:[^\\s0-9#*]\ufe0f|[\U0001f000-\U0001fbff]|[\U000e0020-\U000e007f]"
+            "|[\u2600-\u27bf\u2b00-\u2bff\u231a\u231b\u23e9-\u23fa\ufe00-\ufe0f\u200d\u20e3])+"
         ),
         " ",
     ),

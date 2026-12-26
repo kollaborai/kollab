@@ -31,7 +31,7 @@ from ..history_paging import (
     resolve_history_metadata,
     resolve_history_output,
 )
-from ..hub_bridge import HubBridge, network_daemons
+from ..hub_bridge import HubBridge, network_daemons, off_the_network
 from ..media_store import attach_media_to_rows, count_image_tokens, slot_count
 from ..network_aggregate import merge_view_and_memberships
 from ..plugin_agent_runs import plugin_names_by_pid
@@ -918,16 +918,7 @@ async def _network_snapshot(
     """
     fallback = socket.gethostname().split(".")[0]
     here = await asyncio.to_thread(lambda: os.path.realpath(os.getcwd()))
-    skip = {
-        key
-        for session in registry.values()
-        if getattr(session, "solo", False) or getattr(session, "device", "")
-        for key in (
-            session.session_id,
-            getattr(getattr(session, "daemon", None), "pid", 0),
-        )
-        if key
-    }
+    skip = off_the_network(registry.values())
     answers: List[Dict[str, Any]] = []
     try:
         async with aclosing(network_daemons(skip, sessions=sessions)) as found:

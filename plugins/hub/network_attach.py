@@ -12,10 +12,15 @@ under ``trust manual`` none. An open channel is the same control as sitting at
 that device's keyboard, so the device asks its rules again while the channel
 stays open and closes it once they say no.
 
+A channel can lead to the device's voice service instead of an agent (#904):
+the room of a talk stays where the person is, and that device hears and speaks
+for it. ``RelayAgentBridge.voice_target`` decides who may, asked as often.
+
 Wire: secure application requests (``SecureConversationTransport.request``),
 sent by both sides:
 
   attach_open   {channel, agent_id, name}  requester -> the device running it
+  attach_voice  {channel, agent_id, name}  the same, to the voice service there
   attach_data   {channel, seq, data}       either way; data = base64(zlib(bytes))
   attach_close  {channel}                  either way
 
@@ -56,15 +61,17 @@ logger = logging.getLogger(__name__)
 ATTACH_OPEN = "attach_open"
 ATTACH_DATA = "attach_data"
 ATTACH_CLOSE = "attach_close"
-ATTACH_METHODS = frozenset({ATTACH_OPEN, ATTACH_DATA, ATTACH_CLOSE})
+ATTACH_VOICE = "attach_voice"
+ATTACH_METHODS = frozenset({ATTACH_OPEN, ATTACH_DATA, ATTACH_CLOSE, ATTACH_VOICE})
 
 MAX_CHANNELS = 16
-MAX_CHANNELS_PER_PEER = 4
+MAX_CHANNELS_PER_PEER = 4  # agents, and as many again to the voice service
 # Raw bytes per data request. Compressed and base64'd it stays well under the
 # 64 KiB secure message bound even when the bytes do not compress.
 READ_BYTES = 24 * 1024
 MAX_DATA_BYTES = 256 * 1024  # decompressed bound for one request
 FLUSH_SECONDS = 0.2  # coalesce a stream of small writes into one request
+VOICE_FLUSH_SECONDS = 0.02  # somebody waits for every word
 IDLE_SECONDS = 5.0  # an idle channel wakes this often: the device asks its rules again
 KEEPALIVE_SECONDS = 30.0  # an idle channel proves its peer still holds it
 CONNECT_SECONDS = 15.0  # for the caller to connect the one-shot socket
@@ -72,12 +79,14 @@ REQUEST_SECONDS = 30.0
 CLOSE_SECONDS = 5.0
 WRITE_SECONDS = 30.0
 # The relay allows a client 10 frames a second (burst 20) and the client keeps
-# itself to 8 for all its traffic. A secure request costs a frame per 4 KiB
-# chunk each way: this device's own sends, and its replies to the peer's.
-# Tunnels take 6 of the 8.
+# itself to 8 for all its traffic. A secure request costs a frame per chunk each
+# way: this device's own sends, and its replies to the peer's. Tunnels take 6 of
+# the 8.
 PACE_RATE = 6.0
 PACE_BURST = 12.0
-CHUNK_BYTES = 4 * 1024
+# Each chunk waits for its answer, and the relay counts frames, not bytes. So a
+# chunk is as large as the peer takes (12 KiB, sealed).
+CHUNK_BYTES = 11 * 1024
 
 
 class AttachRefused(Exception):
@@ -121,6 +130,7 @@ class _Channel:
     close_task: asyncio.Task | None = None
     # A capture: a read, so the device running the agent posts no open/close line.
     quiet: bool = False
+    voice: bool = False  # leads to the voice service, not to the agent
 
 
 class _Pacer:
@@ -187,8 +197,9 @@ class NetworkAttach:
 
     ``request(peer, method, payload, timeout=)`` sends a secure application
     request. ``target(peer, agent_id, name)`` returns the socket of a local
-    agent ``peer`` may open, or raises AttachRefused. ``notice(text)`` puts one
-    line in front of the person on this device.
+    agent ``peer`` may open, or raises AttachRefused; ``voice_target`` the same
+    for this device's voice service. ``notice(text)`` puts one line in front of
+    the person on this device.
     """
 
     def __init__(
@@ -201,11 +212,13 @@ class NetworkAttach:
         halt_active: Callable[[], bool] | None = None,
         guarded_request: Request | None = None,
         capture_peer_guard: Callable[[str], Callable[[], bool]] | None = None,
+        voice_target: Target | None = None,
     ):
         self._request_fn = request
         self._guarded_request_fn = guarded_request
         self._capture_peer_guard = capture_peer_guard
         self._target = target
+        self._voice_target = voice_target
         self._peer_name = peer_name
         self._notice = notice
         # F19 requester side: True while this device's own halt book is active.
@@ -243,10 +256,13 @@ class NetworkAttach:
 
     # -- requester ------------------------------------------------------
 
-    async def open(self, peer: str, agent_id: str, name: str, *, quiet: bool = False) -> str:
+    async def open(
+        self, peer: str, agent_id: str, name: str, *, quiet: bool = False, voice: bool = False
+    ) -> str:
         """Open ``name`` on ``peer``; return a one-shot socket path to connect to.
 
         ``quiet`` (a capture) asks that device not to post its open/close lines.
+        ``voice`` opens the voice service of the device that ``name`` runs on.
         """
         if self._closed:
             raise RelayError("network attach is closed")
@@ -269,13 +285,13 @@ class NetworkAttach:
         policy_guard = self._capture_policy_guard(peer, name, requester=True)
         channel = _Channel(
             id=secrets.token_hex(16), peer=peer, name=name, requester=True,
-            peer_guard=peer_guard, policy_guard=policy_guard,
+            peer_guard=peer_guard, policy_guard=policy_guard, voice=voice,
         )
         request = {"channel": channel.id, "agent_id": agent_id, "name": name}
         if quiet:
             request["quiet"] = True
         try:
-            response = await self._send(peer, ATTACH_OPEN, request, channel=channel)
+            response = await self._send(peer, ATTACH_VOICE if voice else ATTACH_OPEN, request, channel=channel)
         except SendGuardRevoked as exc:
             raise AttachRefused("network access changed before the agent could open") from exc
         refused = response.get("refused")
@@ -351,11 +367,13 @@ class NetworkAttach:
         if not isinstance(payload, dict) or not ID.fullmatch(str(payload.get("channel", ""))):
             raise RelayError("invalid attach request")
         channel_id = payload["channel"]
-        if method == ATTACH_OPEN:
-            return await self._accept(peer, channel_id, payload)
+        if method in (ATTACH_OPEN, ATTACH_VOICE):
+            return await self._accept(peer, channel_id, payload, voice=method == ATTACH_VOICE)
         channel = self._channels.get((peer, channel_id))
         if method == ATTACH_CLOSE:
-            if channel is not None:
+            # An end that closes too waits for the peer to hear of it. If it
+            # waited for its own close here, both would wait for each other.
+            if channel is not None and channel.close_task is None:
                 await self._close(channel, tell_peer=False)
             return {"closed": True}
         if method != ATTACH_DATA:
@@ -415,7 +433,7 @@ class NetworkAttach:
             channel.recv_seq += 1
             return {"ack": seq}
 
-    async def _accept(self, peer: str, channel_id: str, payload: dict) -> dict:
+    async def _accept(self, peer: str, channel_id: str, payload: dict, *, voice: bool = False) -> dict:
         agent_id, name = payload.get("agent_id"), payload.get("name")
         if not isinstance(agent_id, str) or not AGENT_ID.fullmatch(agent_id):
             raise RelayError("invalid attach request")
@@ -425,7 +443,8 @@ class NetworkAttach:
             raise RelayError("attach channel already open")
         if self._closed:
             return {"refused": "this computer is shutting down its network"}
-        if self._guarded_request_fn is None or self._capture_peer_guard is None:
+        target = self._voice_target if voice else self._target
+        if self._guarded_request_fn is None or self._capture_peer_guard is None or target is None:
             return {"refused": "opening agents from this computer is unavailable"}
         try:
             peer_guard = self._capture_peer_guard(peer)
@@ -433,11 +452,14 @@ class NetworkAttach:
             return {"refused": "network access is unavailable for this device"}
         policy_guard = self._capture_policy_guard(peer, name, requester=False)
         # Only the agents that device holds open here count against its share.
-        held = sum(1 for (key, _), ch in self._channels.items() if key == peer and not ch.requester)
+        held = sum(
+            1 for (key, _), ch in self._channels.items()
+            if key == peer and not ch.requester and ch.voice is voice
+        )
         if len(self._channels) >= MAX_CHANNELS or held >= MAX_CHANNELS_PER_PEER:
             return {"refused": "too many of this computer's agents are open from there"}
         try:
-            socket_path = await self._target(peer, agent_id, name)
+            socket_path = await target(peer, agent_id, name)
             if not peer_guard() or not policy_guard():
                 raise AttachRefused("network access changed while opening the agent")
             reader, writer = await asyncio.wait_for(
@@ -446,12 +468,12 @@ class NetworkAttach:
         except AttachRefused as refusal:
             return {"refused": str(refusal)}
         except (OSError, asyncio.TimeoutError):
-            return {"refused": f"{name} is not running here any more"}
+            return {"refused": f"{'voice' if voice else name} is not running here any more"}
         # The local connection may have waited while trust, the agent socket,
         # or channel capacity changed. Do not publish an open based on the
         # earlier check, and close the just-opened socket on every refusal.
         try:
-            current_path = await self._target(peer, agent_id, name)
+            current_path = await target(peer, agent_id, name)
             if not peer_guard() or not policy_guard():
                 raise AttachRefused("network access changed while opening the agent")
             if current_path != socket_path:
@@ -460,7 +482,7 @@ class NetworkAttach:
                 raise AttachRefused("this computer is shutting down its network")
             held = sum(
                 1 for (key, _), ch in self._channels.items()
-                if key == peer and not ch.requester and not ch.closed
+                if key == peer and not ch.requester and ch.voice is voice and not ch.closed
             )
             if len(self._channels) >= MAX_CHANNELS or held >= MAX_CHANNELS_PER_PEER:
                 raise AttachRefused("too many of this computer's agents are open from there")
@@ -485,11 +507,14 @@ class NetworkAttach:
             agent_id=agent_id,
             reader=reader,
             writer=writer,
-            quiet=payload.get("quiet") is True,
+            quiet=voice or payload.get("quiet") is True,
+            voice=voice,
         )
         self._channels[(peer, channel_id)] = channel
         channel.pump = asyncio.create_task(self._pump(channel))
-        if channel.quiet:
+        if voice:
+            logger.info("network attach: %s talks through this computer's voice", self._peer_name(peer))
+        elif channel.quiet:
             logger.info("network attach: %s captured %s", self._peer_name(peer), name)
         else:
             self._notice(f"{self._peer_name(peer)} opened {name} from the network")
@@ -512,8 +537,9 @@ class NetworkAttach:
                 )
                 return False
             return True
+        target = self._voice_target if channel.voice else self._target
         try:
-            await self._target(channel.peer, channel.agent_id, channel.name)
+            await target(channel.peer, channel.agent_id, channel.name)
         except Exception as exc:  # AttachRefused, or rules that cannot be read: closed either way
             logger.info("network attach %s for %s withdrawn: %s", channel.name, channel.peer[:12], exc)
             return False
@@ -565,7 +591,7 @@ class NetworkAttach:
                     why = self._stopped(channel)
                     break
                 ended = False
-                deadline = loop.time() + FLUSH_SECONDS
+                deadline = loop.time() + (VOICE_FLUSH_SECONDS if channel.voice else FLUSH_SECONDS)
                 while len(data) < READ_BYTES and (remaining := deadline - loop.time()) > 0:
                     more = await read(READ_BYTES - len(data), remaining)
                     if more is None:

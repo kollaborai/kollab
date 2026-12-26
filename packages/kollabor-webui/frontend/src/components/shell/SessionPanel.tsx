@@ -82,6 +82,7 @@ import {
 import { formatSessionName, sessionHeading } from "@/utils/session-display";
 import { usePlugins, type PluginViewKey } from "@/plugins/registry";
 import { PluginMenuRows, pluginViews } from "@/plugins/surfaces";
+import { VoiceSetupRing } from "@/voice/setup-ring";
 
 export type SessionView =
   | "chat"
@@ -759,9 +760,12 @@ export function SessionPanel({
         <div className="mt-2 -ml-2 flex max-h-[calc(100%-0.5rem)] w-64 shrink-0 flex-col gap-2 self-start overflow-y-auto px-2 pb-6">
           <aside aria-label="Session Controls" className="bg-sidebar dark:bg-black text-sidebar-foreground flex shrink-0 flex-col rounded-xl p-3 shadow-lg dark:shadow-none">
             {body(
-              <TooltipIconButton tooltip="Hide Session Panel" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(false)}>
-                <SidebarRightFilled className="size-4" />
-              </TooltipIconButton>,
+              <>
+                <VoiceSetupRing className="-my-0.5 shrink-0" />
+                <TooltipIconButton tooltip="Hide Session Panel" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(false)}>
+                  <SidebarRightFilled className="size-4" />
+                </TooltipIconButton>
+              </>,
               "panel",
             )}
           </aside>
@@ -770,6 +774,9 @@ export function SessionPanel({
           {todo ? <TodoCard block={todo} /> : null}
         </div>
       ) : (
+        <>
+        {/* Beside the rail, not in it: the rail unfolds as soon as the pointer comes near. */}
+        <div className="relative"><VoiceSetupRing className="absolute top-3 right-1 z-10" /></div>
         <FoldedRail
           panel={body(
             <TooltipIconButton tooltip="Keep Session Panel Open" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(true)}>
@@ -801,6 +808,7 @@ export function SessionPanel({
             </>
           }
         />
+        </>
       )}
 
       {/* MCP servers */}

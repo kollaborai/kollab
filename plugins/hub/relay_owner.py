@@ -32,6 +32,7 @@ RELAY_METHODS = frozenset(
         "relay.enrollment_offer",
         "relay.attach",
         "relay.agent_settings",
+        "relay.voice_link",
         "state.set_active_profile",
     }
 )

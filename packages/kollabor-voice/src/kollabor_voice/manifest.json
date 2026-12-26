@@ -56,6 +56,26 @@
     "livekit-plugins-silero==1.8.8",
     "livekit-local-inference==0.2.7"
   ],
+  "runtime_imports": "import faster_whisper, kokoro_onnx, sounddevice, numpy, livekit.rtc, livekit.agents, livekit.plugins.silero, livekit.local_inference",
+  "runtime_size": {
+    "download": 180000000,
+    "installed": 520000000
+  },
+  "room": {
+    "runtime": [
+      "numpy==2.5.3",
+      "onnxruntime==1.30.0",
+      "livekit==1.1.20",
+      "livekit-agents==1.8.8",
+      "livekit-plugins-silero==1.8.8",
+      "livekit-local-inference==0.2.7"
+    ],
+    "runtime_imports": "import numpy, av, aiohttp, livekit.rtc, livekit.agents, livekit.plugins.silero, livekit.local_inference",
+    "runtime_size": {
+      "download": 150000000,
+      "installed": 400000000
+    }
+  },
   "voice": "af_heart",
   "bundles": {
     "whisper-base": {
@@ -63,6 +83,7 @@
       "license_url": "https://github.com/openai/whisper/blob/main/LICENSE",
       "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
       "base_url": "https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/",
+      "hf_cache": "models--Systran--faster-whisper-base/snapshots/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
       "files": [
         {
           "name": "config.json",
@@ -237,12 +258,18 @@
         "librosa==1.0.0",
         "numpy==2.5.3"
       ],
+      "runtime_imports": "import mlx.core, parakeet_mlx",
+      "runtime_size": {
+        "download": 137000000,
+        "installed": 585000000
+      },
       "bundle": {
         "license": "CC-BY-4.0",
         "license_url": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
         "attribution": "Parakeet TDT 0.6B v3 by NVIDIA, MLX conversion by mlx-community",
         "revision": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
         "base_url": "https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v3/resolve/ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15/",
+        "hf_cache": "models--mlx-community--parakeet-tdt-0.6b-v3/snapshots/ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
         "files": [
           {
             "name": "config.json",
@@ -277,7 +304,6 @@
     "vibevoice": {
       "revision": "16fb2cb1217c9934a886e1948ffb06120caa2df5",
       "model": "microsoft/VibeVoice-Realtime-0.5B",
-      "model_revision": "6bce5f06044837fe6d2c5d7a71a84f0416bd57e4",
       "license": "MIT",
       "license_url": "https://github.com/microsoft/VibeVoice/blob/16fb2cb1217c9934a886e1948ffb06120caa2df5/LICENSE",
       "runtime": [
@@ -285,8 +311,161 @@
         "transformers==4.51.3",
         "accelerate==1.6.0",
         "numpy==2.4.6",
-        "vibevoice[streamingtts] @ https://github.com/microsoft/VibeVoice/archive/16fb2cb1217c9934a886e1948ffb06120caa2df5.zip"
+        "diffusers==0.39.0"
       ],
+      "runtime_imports": "import accelerate, torch; from diffusers.schedulers import scheduling_utils; from transformers.models.qwen2 import modeling_qwen2",
+      "runtime_size": {
+        "download": 157000000,
+        "installed": 730000000
+      },
+      "bundles": {
+        "vibevoice-code": {
+          "revision": "16fb2cb1217c9934a886e1948ffb06120caa2df5",
+          "license": "MIT",
+          "license_url": "https://github.com/microsoft/VibeVoice/blob/16fb2cb1217c9934a886e1948ffb06120caa2df5/LICENSE",
+          "base_url": "https://raw.githubusercontent.com/microsoft/VibeVoice/16fb2cb1217c9934a886e1948ffb06120caa2df5/",
+          "files": [
+            {
+              "name": "LICENSE",
+              "size": 1066,
+              "sha256": "98a96c38494df4963951e32b81ec4effebe4c8a812ab8d9e7d185d59e86fe2fc"
+            },
+            {
+              "name": "vibevoice/__init__.py",
+              "size": 422,
+              "sha256": "d2545b8b4f70348514a367a04ae38d0da3de98174a88745cdb5e64bb0e4b6839"
+            },
+            {
+              "name": "vibevoice/modular/__init__.py",
+              "size": 589,
+              "sha256": "a5453c864eedead47a9d52a03d78e8893bb9983dc3e93ca9ef1205e6803d7448"
+            },
+            {
+              "name": "vibevoice/modular/configuration_vibevoice.py",
+              "size": 16434,
+              "sha256": "bcf59d8749405d5d25436923444436f6719cb9b2b403941a8a5e46f5b94873d0"
+            },
+            {
+              "name": "vibevoice/modular/configuration_vibevoice_streaming.py",
+              "size": 4667,
+              "sha256": "1b4417ea2ffe5b42a58d1ee6b3c9508bc253930c2d55f8ec1f10916e36b8029e"
+            },
+            {
+              "name": "vibevoice/modular/modeling_vibevoice_streaming.py",
+              "size": 8031,
+              "sha256": "96d402716fe2cc6284c4ad7f8b2309dd8d06d2133681e266387466116e908afb"
+            },
+            {
+              "name": "vibevoice/modular/modeling_vibevoice_streaming_inference.py",
+              "size": 42627,
+              "sha256": "cb5360a62dbf3a836cea763348bc6330c4d7a422fbe572f4abf7b3c7a15bce8b"
+            },
+            {
+              "name": "vibevoice/modular/modular_vibevoice_diffusion_head.py",
+              "size": 9222,
+              "sha256": "8a90ac685b9e32793749e2c58b48906758486d8b0bc0d92c8dfd141aa053852e"
+            },
+            {
+              "name": "vibevoice/modular/modular_vibevoice_text_tokenizer.py",
+              "size": 11295,
+              "sha256": "03df076a9d7da769de4243e09c880d5787b2db360b568e9efecb77932b13f8e5"
+            },
+            {
+              "name": "vibevoice/modular/modular_vibevoice_tokenizer.py",
+              "size": 51899,
+              "sha256": "f2fdcdaff26a685510c982634cad3be8258b299f89566a87188c932fd85f816d"
+            },
+            {
+              "name": "vibevoice/modular/streamer.py",
+              "size": 9492,
+              "sha256": "e6129f46e2c61466ca96ce479c04adfaad32f483230f4d3531c96717bd16f603"
+            },
+            {
+              "name": "vibevoice/processor/__init__.py",
+              "size": 378,
+              "sha256": "957a1c1b18310691647cc0adaece1d8f940785deaa4d8d17ece2059bee0b9dc8"
+            },
+            {
+              "name": "vibevoice/processor/audio_utils.py",
+              "size": 6478,
+              "sha256": "e15f184c18f754862e38082836b9c19c0f97c03c939412ab856838dc30788bcf"
+            },
+            {
+              "name": "vibevoice/processor/vibevoice_processor.py",
+              "size": 30082,
+              "sha256": "5b28fa5247a83cb65385e06428fb112369f50723e343d7b38c7a6e7e1dfddab5"
+            },
+            {
+              "name": "vibevoice/processor/vibevoice_streaming_processor.py",
+              "size": 18620,
+              "sha256": "41ff57a7da668db9099c395ab7bbee9b2cd7aa0c2f8f0b0c214768c051aa5a53"
+            },
+            {
+              "name": "vibevoice/processor/vibevoice_tokenizer_processor.py",
+              "size": 15682,
+              "sha256": "3b18571d3b5cac91211412f03c3a8477bb0242173a4a53a633498cac470f1068"
+            },
+            {
+              "name": "vibevoice/schedule/dpm_solver.py",
+              "size": 49964,
+              "sha256": "be10eae978afda40a6bc082806fa1e8f0f4b4e451fd1d21cec97347116ffba73"
+            }
+          ]
+        },
+        "vibevoice": {
+          "license": "MIT",
+          "license_url": "https://huggingface.co/microsoft/VibeVoice-Realtime-0.5B/blob/6bce5f06044837fe6d2c5d7a71a84f0416bd57e4/README.md",
+          "revision": "6bce5f06044837fe6d2c5d7a71a84f0416bd57e4",
+          "base_url": "https://huggingface.co/microsoft/VibeVoice-Realtime-0.5B/resolve/6bce5f06044837fe6d2c5d7a71a84f0416bd57e4/",
+          "hf_cache": "models--microsoft--VibeVoice-Realtime-0.5B/snapshots/6bce5f06044837fe6d2c5d7a71a84f0416bd57e4",
+          "files": [
+            {
+              "name": "config.json",
+              "size": 2117,
+              "sha256": "caee2691e790b04054bbe14a753b40149fa7c0c16fadb58d9adf5412343dcf57"
+            },
+            {
+              "name": "preprocessor_config.json",
+              "size": 360,
+              "sha256": "ebf514b5d30a012e5ae00d9a19d01e735e35b27768c3926d980815db8fa742e5"
+            },
+            {
+              "name": "model.safetensors",
+              "size": 2035332888,
+              "sha256": "7758b150b8139deb48ac1ff6f181f745c8fedd5511232fd974b3eb217d83b514"
+            }
+          ]
+        },
+        "qwen2.5-tokenizer": {
+          "license": "Apache-2.0",
+          "license_url": "https://huggingface.co/Qwen/Qwen2.5-0.5B/blob/060db6499f32faf8b98477b0a26969ef7d8b9987/LICENSE",
+          "revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+          "base_url": "https://huggingface.co/Qwen/Qwen2.5-0.5B/resolve/060db6499f32faf8b98477b0a26969ef7d8b9987/",
+          "hf_cache": "models--Qwen--Qwen2.5-0.5B/snapshots/060db6499f32faf8b98477b0a26969ef7d8b9987",
+          "files": [
+            {
+              "name": "merges.txt",
+              "size": 1671839,
+              "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"
+            },
+            {
+              "name": "tokenizer.json",
+              "size": 7031645,
+              "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"
+            },
+            {
+              "name": "tokenizer_config.json",
+              "size": 7228,
+              "sha256": "c91efca15ceff6e9ee9424db58a6f59cd41294e550a86cbd07e3c1fb500b34f9"
+            },
+            {
+              "name": "vocab.json",
+              "size": 2776833,
+              "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+            }
+          ]
+        }
+      },
       "preset_base_url": "https://raw.githubusercontent.com/microsoft/VibeVoice/16fb2cb1217c9934a886e1948ffb06120caa2df5/demo/voices/streaming_model/",
       "voices": {
         "Carter": {

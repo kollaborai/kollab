@@ -25,6 +25,7 @@ from kollabor_agent.voice_admission import (
 from .voice_types import (
     AdmissionReceipt,
     AgentId,
+    Computer,
     CreateVoiceSessionRequest,
     JoinVoiceSessionRequest,
     OwnerId,
@@ -47,6 +48,7 @@ JOIN_TICKET_TTL_MS = 300_000
 # A page handed a session this recently is still joining: a room seen empty
 # then gets a full grace again instead of ending under it.
 HANDOUT_GRACE_S = 30.0
+CANNOT_RUN = "Voice cannot run on this computer."
 
 
 class RuntimeHost(Protocol):
@@ -195,13 +197,15 @@ class EngineRuntimeHost:
         owner_id: OwnerId,
         control_session_id: SessionId,
         request: CreateVoiceSessionRequest,
+        computer: Computer | None = None,
     ) -> VoiceSessionView:
+        """`computer`: another one of the person's that hears and speaks for this talk (#904)."""
         # Fail before resolver/model/runtime activity on unsupported hosts.
-        if not self._platform_supported():
+        if computer is None and not self._platform_supported():
             raise RuntimeHostError(
                 "unsupported_platform",
                 422,
-                "Voice mode requires an Apple Silicon macOS host.",
+                CANNOT_RUN,
             )
 
         target = await self._session_resolver.resolve(owner_id, control_session_id, request.selected_thread_id)
@@ -215,7 +219,8 @@ class EngineRuntimeHost:
             target.thread_id,
             target.voice_provider_profile_id,
         )
-        active_states = {"starting", "ready", "stopping", "error"}
+        # Not "stopping": that talk is over, and would end under the page that just started it (#3642).
+        active_states = {"starting", "ready", "error"}
         while True:
             async with self._lock:
                 self._raise_if_shutting_down()
@@ -236,7 +241,7 @@ class EngineRuntimeHost:
                 if existing is None or existing.state not in active_states:
                     if existing_id is not None and self._active_by_key.get(key) == existing_id:
                         self._active_by_key.pop(key, None)
-                    return self._create_session_locked(owner_id, control_session_id, target, key)
+                    return self._create_session_locked(owner_id, control_session_id, target, key, computer)
                 if existing.binding.service_lease_epoch == target.service_lease_epoch:
                     existing.handed_out_at = time.monotonic()
                     return _to_view(existing)
@@ -253,7 +258,7 @@ class EngineRuntimeHost:
                     current = self._sessions.get(existing_id)
                     if current is None:
                         self._active_by_key.pop(key, None)
-                        return self._create_session_locked(owner_id, control_session_id, target, key)
+                        return self._create_session_locked(owner_id, control_session_id, target, key, computer)
                     if target.service_lease_epoch < current.binding.service_lease_epoch:
                         if current.state in active_states:
                             return _to_view(current)
@@ -265,13 +270,13 @@ class EngineRuntimeHost:
                         )
                     if current.state not in active_states:
                         self._active_by_key.pop(key, None)
-                        return self._create_session_locked(owner_id, control_session_id, target, key)
+                        return self._create_session_locked(owner_id, control_session_id, target, key, computer)
                     if current.binding.service_lease_epoch == target.service_lease_epoch:
                         return _to_view(current)
 
                     self._fence_record_locked(current, reason="session_switch")
                     self._active_by_key.pop(key, None)
-                    return self._create_session_locked(owner_id, control_session_id, target, key)
+                    return self._create_session_locked(owner_id, control_session_id, target, key, computer)
 
     async def issue_join_ticket(
         self,
@@ -485,6 +490,14 @@ class EngineRuntimeHost:
                 self._active_by_key.pop(record.idempotency_key, None)
             return True
 
+    async def running(self) -> list[VoiceSessionView]:
+        async with self._lock:
+            return [
+                _to_view(record)
+                for record in self._sessions.values()
+                if record.state not in {"stopping", "stopped"}
+            ]
+
     async def shutdown(self) -> None:
         """Fence all session generations, stop ready handles, and drain starts/stops."""
         async with self._lock:
@@ -541,6 +554,7 @@ class EngineRuntimeHost:
         control_session_id: SessionId,
         target: ResolvedVoiceTarget,
         key: tuple[str, str, str, str | None, str],
+        computer: Computer | None,
     ) -> VoiceSessionView:
         voice_session_id = self._id_factory()
         binding = VoiceSessionBinding(
@@ -555,6 +569,7 @@ class EngineRuntimeHost:
             voice_tool_policy="voice_terminal_hub_v1",
             generation=1,
             service_lease_epoch=target.service_lease_epoch,
+            computer=computer,
         )
         record = _SessionRecord(binding=binding, idempotency_key=key)
         self._sessions[voice_session_id] = record
@@ -725,7 +740,8 @@ class EngineRuntimeHost:
 
     async def _start_session(self, binding: VoiceSessionBinding) -> None:
         try:
-            ensure_runtime = getattr(self._runtime, "ensure_runtime", None)
+            # With the ears and the mouth on another computer, this one has only the room.
+            ensure_runtime = getattr(self._runtime, "bring_server" if binding.computer else "ensure_runtime", None)
             if ensure_runtime is not None:
                 # The first start installs voice support (minutes): show each step.
                 await ensure_runtime(lambda detail: self._setup_detail(binding, detail))
@@ -948,6 +964,6 @@ def _unsupported_platform_status() -> RuntimeStatus:
         state="error",
         component="livekit_server",
         progress=None,
-        detail="Voice mode requires an Apple Silicon macOS host.",
+        detail=CANNOT_RUN,
         retryable=False,
     )

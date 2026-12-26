@@ -45,7 +45,6 @@ VoiceSessionState = Literal[
 ]
 RuntimeState = Literal["starting", "ready", "degraded", "error", "stopping"]
 RuntimeComponent = Literal["livekit_server", "agent_worker", "speech_service"]
-SpeechState = Literal["idle", "starting", "downloading", "ready", "degraded", "error"]
 StopReason = Literal["user", "session_switch", "disconnect", "shutdown", "error"]
 VoiceToolPolicy = Literal["voice_terminal_hub_v1"]
 
@@ -60,15 +59,6 @@ class RuntimeStatus(_FrozenModel):
     progress: float | None = None
     detail: str
     retryable: bool = False
-
-
-class SpeechReadiness(_FrozenModel):
-    stt_state: SpeechState
-    stt_engine: str
-    tts_state: SpeechState
-    tts_engine: str
-    detail: str | None = None
-    progress: float | None = None
 
 
 class CreateVoiceSessionRequest(_FrozenModel):
@@ -101,6 +91,13 @@ class VoiceSessionView(_FrozenModel):
     remote_llm_host: str | None = None
 
 
+class Computer(_FrozenModel):
+    """One of the person's computers (voice_computers.py)."""
+
+    id: str
+    name: str
+
+
 class VoiceSessionBinding(_FrozenModel):
     owner_id: OwnerId
     voice_session_id: VoiceSessionId
@@ -113,6 +110,7 @@ class VoiceSessionBinding(_FrozenModel):
     voice_tool_policy: VoiceToolPolicy
     generation: Generation
     service_lease_epoch: ServiceLeaseEpoch
+    computer: Computer | None = None  # the one that hears and speaks, when it is not this one
 
 
 class VoiceSessionTicket(_FrozenModel):
@@ -150,11 +148,16 @@ FinalTranscript = VoiceTranscriptSnapshot
 class VoiceTurnRequest(VoiceTranscriptSnapshot):
     """A /turns body: the final transcript, or kind "greeting" (a hidden instruction turn).
 
-    ``talk_over``: the user started it while the agent was still talking.
+    ``talk_over``: the user started it while the agent was still talking. ``heard`` and
+    ``missed``: that line of the agent, up to where the user cut it, and the rest.
+    ``left_out``: what somebody else said since the user's last words (Only My Voice).
     """
 
     kind: Literal["speech", "greeting"] = "speech"
     talk_over: bool = False
+    heard: str = ""
+    missed: str = ""
+    left_out: list[str] = Field(default_factory=list, max_length=50)
 
 
 class VoiceTurnContext(_FrozenModel):
