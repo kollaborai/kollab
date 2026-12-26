@@ -2,6 +2,7 @@
 // The computer's voice setup: the microphone opens it, the ring shows how far it is, a page in Settings explains it (#2976).
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineApi } from "@/api";
 import { composerButtons } from "@/components/assistant-ui/thread";
@@ -121,6 +122,17 @@ describe("the first press of the microphone", () => {
     await press(app.button("Voice setup"));
     expect(app.settings.open).toBe(true);
     expect(app.engine.calls).toEqual(["GET /voice/setup"]);
+  });
+
+  it.each([[{}], [null], [{ state: "needed" }]])("takes %j for no setup at all, and draws the page", async (answer) => {
+    const setup = new VoiceSetup({ json: vi.fn().mockResolvedValue(answer) } as unknown as EngineApi, { open: () => {}, close: () => {} });
+    await setup.refresh();
+    expect(setup.getView().status).toBeNull();
+  });
+
+  it("is drawn on a server too, where the ring has nothing to show yet", () => {
+    const setup = new VoiceSetup({ json: vi.fn() } as unknown as EngineApi, { open: () => {}, close: () => {} });
+    expect(renderToStaticMarkup(<VoiceSetupContext.Provider value={setup}><VoiceSetupRing /></VoiceSetupContext.Provider>)).toBe("");
   });
 
   it.each([["voice is here", ready()], ["the engine is older than this page", null]])("starts a talk when %s", async (_, first) => {
