@@ -65,11 +65,14 @@ afterEach(async () => {
 });
 
 /** A click on `name:line`: the file is read, and its line is set right after. React works at its own pace, as in the app. */
-async function open(name: string, line?: number) {
+async function open(name: string, line?: number, meanwhile = () => {}) {
   const path = `/work/${name}`;
+  const paneId = useEditorStore.getState().activePaneId;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
-  expect(await openWorkspaceFile("/work", path)).toBe(true);
-  if (line) useEditorStore.getState().setPendingReveal({ path, line, column: 1 });
+  const opened = openWorkspaceFile("/work", path);
+  meanwhile();
+  expect(await opened).toBe(true);
+  if (line) useEditorStore.getState().setPendingReveal({ paneId, path, line, column: 1 });
 }
 const shownLine = () => editors.filter((editor) => editor.alive).map((editor) => editor.line);
 const expectLine = (line: number) => vi.waitFor(() => expect(shownLine()).toEqual([line]), { timeout: 3_000 });
@@ -103,14 +106,27 @@ it("does not go back to an old line in a file that was opened without one", asyn
   expect(useEditorStore.getState().pendingReveal).toBeNull();
 });
 
-it("goes to the line in the pane that opened the file, not in another pane that shows it too", async () => {
-  await open("a.ts");
-  await expectLine(1);
+/** A second pane, which is the active one. */
+const secondPane = () => {
   const { panes } = useEditorStore.getState();
   useEditorStore.setState({ panes: [...panes, { id: "second", openPaths: [], activePath: null }], activePaneId: "second" });
   root.render(["pane", "second"].map((id) => (
     <EditorPane key={id} paneId={id} rootPath="/work" showFilePicker={false} onOpenFiles={() => {}} />
   )));
+};
+
+it("goes to the line in the pane that opened the file, not in another pane that shows it too", async () => {
+  await open("a.ts");
+  await expectLine(1);
+  secondPane();
   await open("a.ts", 42);
   await vi.waitFor(() => expect(shownLine().sort()).toEqual([1, 42]), { timeout: 3_000 });
+});
+
+it("goes to the line in the pane that opened the file, also when the person moves to another pane meanwhile", async () => {
+  await open("a.ts");
+  await expectLine(1);
+  secondPane();
+  await open("a.ts", 42, () => useEditorStore.setState({ activePaneId: "pane" }));
+  await vi.waitFor(() => expect(shownLine()).toEqual([1, 42]), { timeout: 3_000 }); // the first pane's editor, then the second's
 });
