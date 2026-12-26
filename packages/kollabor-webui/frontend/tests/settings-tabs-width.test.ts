@@ -12,6 +12,6 @@ describe("settings area menu layout", () => {
   it("uses a left menu and a separate mobile content screen", () => {
     expect(source).toContain('aria-label="Settings areas"');
     expect(source).toContain('grid-cols-[15rem_minmax(0,1fr)]');
-    expect(source).toContain('aria-label="Back to settings areas"');
+    expect(source).toContain('back("Back to settings areas", () => setView("menu"))');
   });
 });

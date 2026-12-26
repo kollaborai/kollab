@@ -6,13 +6,16 @@ to stdin so its engine token is not inherited through the process environment.
 
 The session mirrors ~/dev/livekit-demo: Silero VAD, the local v1-mini turn
 detector, VAD interruptions. Speech-to-text and text-to-speech are nodes over
-the shared voice service (Parakeet, VibeVoice); there is no second model
-manager and no HTTP voice server. The "LLM" is the Kollab agent: every user
-turn is one POST /voice/sessions/{id}/turns whose NDJSON sentences stream into
-TTS as they arrive. Words spoken over the reply cancel the generation, which
-closes that stream, which the Engine treats as a barge-in; a cough only pauses it.
+the shared voice service (Parakeet, VibeVoice), here or on another of the
+person's computers (#904); there is no second model manager. There is no LLM here either: the Kollab agent
+itself is in the room (#3506). The user's words go to it as POST
+/voice/sessions/{id}/turns, and each line it says with its speak tool comes back
+over one stream, /voice/sessions/{id}/speech, that stays open for the room's life.
+Words spoken over a line cut it, and the next words tell the agent what was heard;
+its work goes on. A cough only pauses the line.
 
-Stdout carries one line, `WORKER_READY -`, once joined. SIGTERM stops it.
+Stdout carries `WORKER_WAITING` for each step of its models, then one line, `WORKER_READY -`, once joined. SIGTERM
+stops it.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import signal
 import sys
 import time
@@ -29,6 +33,7 @@ import urllib.request
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 import aiohttp
 import numpy as np
@@ -37,9 +42,7 @@ from livekit.agents import (
     Agent,
     AgentSession,
     APIError,
-    StopResponse,
     inference,
-    llm,
     stt,
     tts,
     utils,
@@ -47,13 +50,15 @@ from livekit.agents import (
 from livekit.agents.language import LanguageCode
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, NOT_GIVEN
 from livekit.agents.voice import room_io
-from livekit.agents.voice.agent_activity import _SpeechHandleContextVar
 from livekit.agents.voice.transcription.filters import filter_emoji, filter_markdown
 from livekit.plugins import silero
 
 from kollabor_voice.turn_errors import rejected_detail
 
+from .far_speech import FarSpeech
+from .server_speech import ServerSpeech
 from .speech_adapter import AdapterError, AudioFrame, RoomBinding, SpeechAdapter
+from .speech_server import SpeechServer
 
 log = logging.getLogger(__name__)
 
@@ -61,15 +66,18 @@ STT_RATE = 16000
 STT_BATCH = 1600  # 100 ms, the KVA1 frame ceiling
 PLAY_RATE = 24000
 READINESS_POLL_S = 1.0
-READY_TIMEOUT_S = 1200
+READY_TIMEOUT_S = 1200  # without a new step; models that come closer may take hours
 PARENT_POLL_S = 1.0
-GREETING = "Greet the user briefly and ask what they want to talk about."
-# A reply quiet this long hands the floor back (#388): its turn runs on, the rest
-# is said once nobody speaks, and words said in the quiet get an answer of their own.
-HAND_BACK_S = 3.0
+RECONNECT_S = 1.0
+AGENT_AWAY_S = 5.0  # words wait this long for the agent to be back, then the user is told
+SPEECH_SILENT_S = 45.0  # the Engine sends something every 15 s: past this its stream is dead
+LINK_TIMEOUT_S = 75.0  # the other computer may have to start its voice service first (#904)
 # How long a pause may be before it ends the user's turn. LiveKit learns it from how this
 # user talks, between these bounds (#3501); its own 0.5 s cuts people off mid-thought.
 ENDPOINTING = {"mode": "dynamic", "min_delay": 0.7, "max_delay": 4.0, "alpha": 0.9}
+# A page's browser cancels the agent's voice once it has heard this much of it. Until then
+# that voice comes back through the microphone.
+ECHO_S = 3.0
 
 
 @dataclass(frozen=True)
@@ -81,11 +89,13 @@ class WorkerConfig:
     generation: int
     engine_url: str
     engine_token: str
+    computer: str = ""  # another one that hears and speaks for this room (#904)
+    server: dict | None = None  # or a server does: the fields of SpeechServer (#3685)
 
     @classmethod
     def from_json(cls, payload: str | bytes) -> "WorkerConfig":
         raw = json.loads(payload)
-        return cls(**{k: raw[k] for k in cls.__dataclass_fields__})
+        return cls(**{k: raw[k] for k in cls.__dataclass_fields__ if k in raw})
 
 
 def resample(samples, source: int, target: int):
@@ -112,6 +122,16 @@ async def rebatch(frames, size: int = STT_BATCH):
 
 async def _single(item):
     yield item
+
+
+def echoes(heard: str, said: str) -> bool:
+    """Whether these words are the agent's own line, come back through the microphone.
+
+    Parakeet mishears some of an echo, and a user who answers has words of their own.
+    """
+    heard, said = (re.findall(r"\w+", text.lower()) for text in (heard, said))
+    same = SequenceMatcher(None, heard, said, autojunk=False).get_matching_blocks()
+    return sum(block.size for block in same) >= 0.7 * len(heard)
 
 
 async def plain(line: str) -> str:
@@ -156,75 +176,71 @@ class EnginePoster:
         return await asyncio.to_thread(self._post, path, body)
 
 
-class TurnError(RuntimeError):
+class EngineError(RuntimeError):
     def __init__(self, code: str, message: str, retryable: bool = False):
         super().__init__(message)
         self.code, self.retryable = code, retryable
 
 
-class StopLine(str):
-    """A spoken stop's answer (#388): said like any line, then every other turn
-    still running here stops, with what it would still say."""
-
-
-class TurnClient:
-    """POST /turns and yield the reply's spoken sentences as the Engine streams them."""
+class AgentClient:
+    """The Kollab agent, through the Engine: the user's words go in, what it says comes out."""
 
     def __init__(self, config: WorkerConfig):
-        self.url = (
-            f"{config.engine_url.rstrip('/')}/voice/sessions/"
-            f"{config.voice_session_id}/turns"
+        self.base = (
+            f"{config.engine_url.rstrip('/')}/voice/sessions/{config.voice_session_id}"
         )
         self.headers = {"Authorization": f"Bearer {config.engine_token}"}
         self.http: aiohttp.ClientSession | None = None
 
-    async def stream(self, body: dict) -> AsyncIterator[str]:
+    @contextlib.asynccontextmanager
+    async def _request(self, method: str, path: str, timeout: aiohttp.ClientTimeout, **kwargs):
         if self.http is None:
-            self.http = aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=None, sock_connect=5)
-            )
+            self.http = aiohttp.ClientSession()
         try:
-            response = await self.http.post(self.url, json=body, headers=self.headers)
-        except aiohttp.ClientError as exc:
-            raise TurnError("engine_unreachable", type(exc).__name__, True) from exc
+            async with self.http.request(
+                method, f"{self.base}/{path}", headers=self.headers, timeout=timeout, **kwargs
+            ) as response:
+                if response.status != 200:
+                    detail = rejected_detail(await response.text())
+                    message = f"The Engine refused the turn ({response.status})"
+                    raise EngineError(
+                        "turn_rejected",
+                        f"{message}: {detail}" if detail else message,
+                        response.status >= 500,
+                    )
+                yield response
+        except (aiohttp.ClientError, OSError, TimeoutError) as exc:
+            raise EngineError("engine_unreachable", type(exc).__name__, True) from exc
+
+    async def send(self, body: dict) -> None:
+        """Hand the agent one line of the user, or the request for a greeting."""
+        async with self._request(
+            "POST", "turns", aiohttp.ClientTimeout(total=60, sock_connect=5), json=body
+        ):
+            pass
+
+    async def speech(self) -> AsyncIterator[dict]:
+        """What the agent says and whether it works, until the stream ends."""
+        timeout = aiohttp.ClientTimeout(
+            total=None, sock_connect=5, sock_read=SPEECH_SILENT_S
+        )
+        async with self._request("GET", "speech", timeout) as response:
+            async for raw in response.content:
+                if raw.strip():
+                    yield json.loads(raw)
+
+    async def link(self) -> str:
+        """The local socket of a new link to the computer that hears and speaks (FarSpeech)."""
+        self.http = self.http or aiohttp.ClientSession()
+        timeout = aiohttp.ClientTimeout(total=LINK_TIMEOUT_S, sock_connect=5)
         try:
-            if response.status != 200:
-                body_text = await response.text()
-                detail = rejected_detail(body_text)
-                message = f"The Engine refused the turn ({response.status})"
-                if detail:
-                    message = f"{message}: {detail}"
-                raise TurnError(
-                    "turn_rejected",
-                    message,
-                    response.status >= 500,
-                )
-            done = False
-            try:
-                async for raw in response.content:
-                    if not raw.strip():
-                        continue
-                    try:
-                        line = json.loads(raw)
-                    except ValueError as exc:
-                        raise TurnError("turn_invalid", "Unreadable turn stream") from exc
-                    if line.get("done"):
-                        done = True
-                        break
-                    if "error" in line:
-                        raise TurnError("turn_failed", str(line["error"]))
-                    text = line.get("text")
-                    if isinstance(text, str) and text.strip():
-                        yield StopLine(text) if line.get("stop") is True else text
-            except (aiohttp.ClientError, OSError):
-                pass  # the connection broke mid-reply: an early end, said below
-            if not done:
-                raise TurnError(
-                    "turn_incomplete", "The Engine ended the turn early", True
-                )
-        finally:
-            # Closing before `done` is the barge-in signal the Engine listens for.
-            response.close()
+            async with self.http.post(f"{self.base}/link", headers=self.headers, timeout=timeout) as response:
+                answer = await response.json()
+        except (aiohttp.ClientError, OSError, TimeoutError, ValueError) as exc:
+            raise AdapterError("engine_unreachable", type(exc).__name__, True) from exc
+        if response.status != 200:
+            raise AdapterError(answer["code"], answer["message"], answer["retryable"])
+        return answer["path"]
 
     async def close(self) -> None:
         if self.http is not None:
@@ -259,20 +275,13 @@ def turn_handling(turn_detection, endpointing: dict = ENDPOINTING) -> dict:
         "turn_detection": turn_detection,
         "endpointing": endpointing,
         # The demo's talk-over (LiveKit's defaults): half a second of speech
-        # pauses the voice. Words in it commit a user turn, which interrupts the
-        # reply and so cancels the Kollab turn; no words within 2 s (a cough)
-        # and the voice picks up where it left off.
-        "interruption": {"mode": "vad"},
-        # Every reply is a real Kollab turn: never start one speculatively.
+        # pauses the voice. Words in it commit a user turn, which cuts the line;
+        # no words within 2 s (a cough) and the voice picks up where it left off.
+        # Words said over a line that cannot be cut yet (_guard) are still heard.
+        "interruption": {"mode": "vad", "discard_audio_if_uninterruptible": False},
+        # Nothing answers in here: the agent does, in a turn of its own.
         "preemptive_generation": {"enabled": False},
     }
-
-
-class _KollabLLM(llm.LLM):
-    """AgentSession wants an LLM object; KollabAgent.llm_node answers every turn."""
-
-    def chat(self, **_):
-        raise RuntimeError("Kollab answers each turn through KollabAgent.llm_node")
 
 
 class SpeechSTT(stt.STT):
@@ -386,131 +395,66 @@ class _SpeechAudio(tts.ChunkedStream):
 
 @dataclass
 class Turn:
+    """The user's last words, until the agent's first line after them was said."""
+
     id: str
     started: float
-    heard_text: bool = False
+    answered: bool = False
     heard_audio: bool = False
-    body: dict | None = None
 
     def elapsed_ms(self) -> float:
         return (time.monotonic() - self.started) * 1000
 
 
-class TurnReader:
-    """One turn's sentences, read off the Engine by a task of its own (#388).
+@dataclass
+class Line:
+    """One thing the agent says, a sentence at a time."""
 
-    llm_node says them while it holds the floor. A reply quiet for HAND_BACK_S hands
-    the floor back: its turn runs on and the Worker announces the rest when nobody
-    speaks. Cancelling the task closes the stream, which the Engine reads as a
-    talk-over: the turn stops.
-    """
+    sentences: list[str]
+    handle: object = None  # its SpeechHandle, once LiveKit has it
+    dropped: bool = False  # the user's words came first: it is not said any more
 
-    def __init__(self, worker: "Worker", turn: Turn):
-        self.worker, self.turn = worker, turn
-        self.sentences: asyncio.Queue = asyncio.Queue()  # sentences, then None
-        self.carried = False  # the floor went back: the rest is announced
-        self.dropped = False  # talked over or stopped: no more of it is said
-        self.task = asyncio.create_task(self._read(), name="voice-turn")
+    async def text(self) -> AsyncIterator[str]:
+        for index, sentence in enumerate(self.sentences):
+            yield f" {sentence}" if index else sentence  # LiveKit joins played text as sent
 
-    async def _read(self) -> None:
-        worker = self.worker
-        try:
-            stream = worker.turns.stream(self.turn.body)
-            async with contextlib.aclosing(stream) as sentences:
-                async for sentence in sentences:
-                    if isinstance(sentence, StopLine):
-                        worker.hush(keep=self)
-                    if self.carried:
-                        worker.announce(self, sentence)
-                    else:
-                        self.sentences.put_nowait(sentence)
-        except TurnError as exc:
-            if not worker.stopping.is_set():
-                worker.error(exc.code, str(exc), exc.retryable, self.turn.id)
-        finally:
-            self.sentences.put_nowait(None)
-            if self in worker.carried:
-                worker.carried.discard(self)
-                if not worker.stopping.is_set():
-                    worker._show()
-
-
-def _turn_text(chat_ctx) -> tuple[str, bool]:
-    """The user's words, or the greeting instruction generate_reply appended."""
-    for item in reversed(chat_ctx.items):
-        if item.type != "message":
-            continue
-        text = (item.text_content or "").strip()
-        if item.role == "user":
-            return text, False
-        if item.role in {"system", "developer"} and text == GREETING:
-            return text, True
-        return "", False
-    return "", False
+    def split(self) -> tuple[str, str]:
+        """(what the user heard of it, what they did not)."""
+        whole = " ".join(self.sentences)
+        if self.handle is None or not self.handle.done():
+            return "", whole
+        if not self.handle.interrupted:
+            return whole, ""
+        # LiveKit adds no message when nothing was played.
+        played = [item for item in self.handle.chat_items if item.type == "message"]
+        heard = (played[-1].text_content or "").strip() if played else ""
+        return heard, " ".join(whole.split()[len(heard.split()) :])
 
 
 class KollabAgent(Agent):
-    """The Kollab agent speaking through LiveKit: no model, no tools, no history here."""
+    """The room's side of the Kollab agent: no model, no tools and no history here."""
 
     def __init__(self, worker: "Worker"):
         super().__init__(instructions="")
-        self.worker, self.turn = worker, None
+        self.worker = worker
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
-        words = await self.worker.whole_turn((new_message.text_content or "").strip())
-        if not words:
-            raise StopResponse()
-        new_message.content = [words]
-
-    async def llm_node(self, chat_ctx, tools, model_settings):
-        worker = self.worker
-        text, greeting = _turn_text(chat_ctx)
-        if not text or worker.stopping.is_set():
-            return
-        turn = self.turn = worker.begin_turn(text, greeting)
-        await worker.cuts_sent()  # a reply this turn talked over is cut first
-        reader = TurnReader(worker, turn)
-        worker.keep_played_text(turn, _SpeechHandleContextVar.get(None), reader)
-        try:
-            while True:
-                try:
-                    sentence = await asyncio.wait_for(
-                        reader.sentences.get(), HAND_BACK_S
-                    )
-                except asyncio.TimeoutError:
-                    worker.carry(reader)  # quiet: the floor goes back, the turn runs on
-                    return
-                if sentence is None:
-                    return
-                if turn.heard_text:
-                    sentence = " " + sentence  # LiveKit joins played text as sent
-                else:
-                    turn.heard_text = True
-                    worker.metric("llm_first_token", turn.elapsed_ms(), turn.id)
-                yield sentence
-        finally:
-            if not reader.carried:
-                reader.task.cancel()  # a talk-over, or the end: the stream closes
+        words = (new_message.text_content or "").strip()
+        await self.worker.user_said(await self.worker.whole_turn(words))
 
     async def tts_node(self, text, model_settings):
         # Each sentence is one utterance. The default node re-splits the text and
         # holds a sentence back until the next one starts, which delays first audio.
         # (One clip per several sentences is worse: VibeVoice pauses 0.7-1.3 s
         # between the sentences of a clip.)
-        worker, turn = self.worker, None
         async for sentence in text:
-            turn = self.turn  # llm_node set it before it produced this sentence
             line = await plain(sentence)
             if not line:
                 continue
             async with self.session.tts.synthesize(line) as stream:
                 async for event in stream:
-                    if turn and not turn.heard_audio:
-                        turn.heard_audio = True
-                        worker.metric("first_audio", turn.elapsed_ms(), turn.id)
+                    self.worker.first_audio()
                     yield event.frame
-        if turn and turn.heard_audio:
-            worker.metric("total_turn", turn.elapsed_ms(), turn.id)
 
 
 # -- room ---------------------------------------------------------------------------
@@ -572,7 +516,7 @@ class Worker:
         room,
         adapter: SpeechAdapter,
         poster,
-        turns: TurnClient | None = None,
+        kollab: AgentClient | None = None,
         models: Models | None = None,
     ):
         self.config, self.room, self.adapter, self.poster = (
@@ -581,33 +525,37 @@ class Worker:
             adapter,
             poster,
         )
-        self.turns = turns or TurnClient(config)
+        self.kollab = kollab or AgentClient(config)
         self.models = models
         self.generation = config.generation
         self.binding = RoomBinding(
             config.voice_session_id, config.voice_session_id, config.generation
         )
         self.stopping = asyncio.Event()
-        # Tests shorten these (and the 3 s AEC warm-up in which LiveKit ignores a
-        # talk-over after the agent starts speaking).
-        self.endpointing: dict = ENDPOINTING
-        self.session_options: dict = {}
+        self.endpointing: dict = ENDPOINTING  # tests shorten it
         self.session = self.agent = self.greeting_task = self.pump = None
+        self.listener = self.talker = None
         self.outbox: asyncio.Queue = asyncio.Queue()
-        self.cuts: set[asyncio.Task] = set()  # talk-over cuts on their way (cuts_sent)
-        self.last_reply = None  # the newest reply's SpeechHandle (cuts_sent)
         self.stt_ms = self.language = None  # last utterance, joins the next turn
+        self.turn: Turn | None = None  # the user's last words
         self.writing = asyncio.Lock()  # held while Parakeet writes an utterance down
         self.wrote = False  # that utterance had words
         self.kept = ""  # words whose turn is not written down whole (whole_turn)
         self.user_speaking, self.agent_state, self.shown = False, "idle", None
-        self.spoke_over = False  # the user started over the agent: the next turn is a talk-over
-        # Turns whose reply handed the floor back (#388): they run on, and what they
-        # still say is announced when nobody speaks.
-        self.carried: set[TurnReader] = set()
-        self.announcements: asyncio.Queue = asyncio.Queue()  # (reader, sentence)
-        self.quiet = asyncio.Event()  # nobody speaks: an announcement may play
-        self.announcer: asyncio.Task | None = None
+        self.away = False  # the computer that hears and speaks is looked for
+        self.spoke_over = False  # the user started over the agent: their next words are a talk-over
+        self.echoing = True  # the page's browser does not cancel the agent's voice yet
+        self.echo_timer: asyncio.TimerHandle | None = None
+        self.echo = ""  # the line it may have heard at the start of the user's last utterance
+        self.listening = asyncio.Event()  # the agent is in voice mode: words may go to it
+        self.busy = False  # the agent works
+        self.lines: asyncio.Queue[Line] = asyncio.Queue()  # what the agent said, not yet played
+        self.unheard: list[Line] = []  # the line being said, or cut and not yet told to the agent
+        self.left_out: list[str] = []  # what somebody else said since the user's last words (Only My Voice)
+        self.preparing = False  # a line is on its way to the speaker, not heard yet
+        self.floor = asyncio.Event()  # the user is quiet and their turn is over: a line may play
+        self.floor.set()
+        self.floor_timer: asyncio.TimerHandle | None = None
 
     # -- events: one ordered queue to the Engine ------------------------------------
 
@@ -635,33 +583,9 @@ class Worker:
             finally:
                 self.outbox.task_done()
 
-    def cut(self, turn_id: str, text: str) -> None:
-        """Post a talk-over's cut on its own: a turn waits for cuts, never for events."""
-        task = asyncio.create_task(
-            self.poster.post(f"turns/{turn_id}/interrupted", {"text": text})
-        )
-        self.cuts.add(task)
-        task.add_done_callback(self.cuts.discard)
-
-    async def cuts_sent(self, timeout: float = 5.0) -> None:
-        """Wait, bounded, until the Engine has the cut of every reply talked over.
-
-        LiveKit can start the next reply a few loop turns before a talked-over
-        reply's handle is done (it marks the generation done first and the
-        scheduler moves on), and that handle's done callback sends the cut, so wait
-        for both. The Engine answers a cut once the daemon has it queued.
-        """
-        reply = self.last_reply
-        if reply is not None and reply.interrupted and not reply.done():
-            playout = asyncio.ensure_future(reply.wait_for_playout())
-            await asyncio.wait({playout}, timeout=timeout)
-        if self.cuts:
-            await asyncio.wait(set(self.cuts), timeout=timeout)
-
     async def drain(self, timeout: float = 5.0) -> None:
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self.outbox.join(), timeout)
-        await self.cuts_sent(timeout)
 
     def state(self, state: str, detail: str = "", **extra) -> None:
         self.event("voice.state", {"state": state, "detail": detail, **extra})
@@ -695,7 +619,8 @@ class Worker:
                 raise AdapterError("models_not_ready", ready.detail, ready.retryable)
             key = (ready.state, ready.bytes_done, ready.detail)
             if key != last:
-                last = key
+                last, deadline = key, time.monotonic() + READY_TIMEOUT_S
+                print("WORKER_WAITING", flush=True)  # the engine waits on
                 if ready.state == "downloading":
                     self.state(
                         "downloading",
@@ -738,6 +663,7 @@ class Worker:
             await self.wait_ready()
             self.state("starting", "Loading turn detection")
             self.models = self.models or await asyncio.to_thread(load_models)
+            self.adapter.on_lost, self.adapter.on_away = self._lost, self._away
             await self.adapter.acquire(cfg.voice_session_id)
             await self.room.connect(cfg.livekit_url, cfg.worker_token)
             self.agent = KollabAgent(self)
@@ -745,11 +671,10 @@ class Worker:
             await self.room.attach(self.session, self.agent)
             print("WORKER_READY -", flush=True)
             self.state("listening")
+            self.listener = asyncio.create_task(self._listen(), name="voice-listener")
+            self.talker = asyncio.create_task(self._talk(), name="voice-talker")
             self.greeting_task = asyncio.create_task(
                 self.greet(), name="voice-greeting"
-            )
-            self.announcer = asyncio.create_task(
-                self._announce(), name="voice-announcements"
             )
             self.room.on_join(self._joined)
             waits = [
@@ -769,15 +694,32 @@ class Worker:
         finally:
             await self.shutdown()
 
+    def _lost(self, code: str = "not_owner", message: str = "Voice is active in another chat") -> None:
+        """Another chat took voice: end here, or this page goes on showing that Kollab hears it (#3627).
+
+        Or the computer that hears and speaks is gone (#904)."""
+        self.error(code, message, code != "not_owner")
+        self.stopping.set()
+
+    def _away(self, detail: str | None) -> None:
+        """The computer that hears and speaks is out of reach, or it is back."""
+        self.away, self.shown = detail is not None, None
+        if detail:
+            self.state("starting", detail)
+        else:
+            self._show()
+
     def build_session(self) -> AgentSession:
         session = AgentSession(
             vad=self.models.vad,
             stt=SpeechSTT(self),
-            llm=_KollabLLM(),
+            llm=None,
             tts=SpeechTTS(self),
             turn_handling=turn_handling(self.models.turn_detection, self.endpointing),
             tts_text_transforms=[],  # the Engine already speech-formats each sentence
-            **self.session_options,
+            # LiveKit's own guard hands Parakeet silence for 3 s, so words said over the
+            # first line are lost. _guard keeps the line up without that.
+            aec_warmup_duration=None,
         )
         session.on("user_state_changed", self._user_state)
         session.on("agent_state_changed", self._agent_state)
@@ -785,31 +727,72 @@ class Worker:
         return session
 
     async def greet(self) -> None:
+        await self.room.wait_participant()
+        await self.listening.wait()
         try:
-            await self.room.wait_participant()
-            if not self.stopping.is_set():
-                await self.session.generate_reply(instructions=GREETING)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning("Greeting failed: %s", type(exc).__name__)
-            self.error("greeting_failed", f"{type(exc).__name__}: {exc}", True)
+            await self.kollab.send(self._body(str(uuid.uuid4()), "", kind="greeting"))
+        except EngineError as exc:
+            log.warning("Greeting failed: %s", exc.code)
+            self.error("greeting_failed", str(exc), True)
 
     # -- session state -> Engine ----------------------------------------------------
 
     def _user_state(self, event) -> None:
         self.user_speaking = event.new_state == "speaking"
-        if self.user_speaking and self.agent_state in ("thinking", "speaking"):
-            # Also in the AEC warm-up, when LiveKit lets the reply play on: a yes
-            # in it never answers what the reply asks (it was not heard whole).
-            self.spoke_over = True
+        if self.floor_timer is not None:
+            self.floor_timer.cancel()
+            self.floor_timer = None
+        if self.user_speaking:
+            self.floor.clear()
+            self.echo = ""
+            if self.agent_state == "speaking":
+                # Also while the line cannot be cut (_guard): a yes in it never answers
+                # what the line asks (it was not heard whole).
+                self.spoke_over = True
+                if self.echoing and self.unheard:
+                    self.echo = " ".join(self.unheard[-1].sentences)
+        elif not self.floor.is_set():
+            # Their words give the floor back (user_said). A cough has none.
+            self.floor_timer = asyncio.get_running_loop().call_later(
+                self.endpointing["max_delay"] + 0.5, self._no_words
+            )
         self._show()
+
+    def _no_words(self) -> None:
+        self.spoke_over = False
+        self.floor.set()
 
     def _agent_state(self, event) -> None:
         self.agent_state = event.new_state
+        if self.agent_state == "speaking":
+            self.preparing = False
+        self._guard()
         self._show()
 
+    def _guard(self) -> None:
+        """Noise does not cut a line while the agent's voice still comes back; words do."""
+        if self.echoing and self.agent_state == "speaking":
+            self._may_cut(False)
+            if self.echo_timer is None:
+                self.echo_timer = asyncio.get_running_loop().call_later(ECHO_S, self._learned)
+
+    def _learned(self) -> None:
+        self.echoing = False
+        if self.echo_timer is not None:
+            self.echo_timer.cancel()
+            self.echo_timer = None
+        self._may_cut(True)
+
+    def _may_cut(self, value: bool) -> None:
+        """Whether the line being said can be interrupted."""
+        handle = self.unheard[-1].handle if self.unheard else None
+        if handle is not None and not handle.interrupted:
+            handle.allow_interruptions = value
+
     def _joined(self) -> None:
+        self._learned()
+        self.echoing = True  # a new page: its browser has not heard the agent
+        self._guard()
         # A page that comes back (a reload) shows "Connecting" until it hears the
         # room's state, which its joining does not change; the first join's greeting does.
         if self.greeting_task is not None and self.greeting_task.done():
@@ -817,14 +800,16 @@ class Worker:
             self._show()
 
     def _show(self) -> None:
-        busy = self.user_speaking or self.agent_state in ("thinking", "speaking")
-        (self.quiet.clear if busy else self.quiet.set)()
+        if self.away:
+            return
         if self.user_speaking:
             now = "hearing"
-        elif self.agent_state in ("thinking", "speaking"):
-            now = self.agent_state
-        else:  # a turn that handed the floor back is still at work
-            now = "thinking" if self.carried else "listening"
+        elif self.agent_state == "speaking":
+            now = "speaking"
+        elif self.busy or self.preparing or not self.lines.empty():
+            now = "thinking"
+        else:
+            now = "listening"
         if now != self.shown:
             self.shown = now
             self.state(now)
@@ -833,9 +818,12 @@ class Worker:
 
     async def transcribe(self, samples) -> tuple[str, str | None]:
         """One utterance to the single Parakeet owner."""
+        echo, self.echo = self.echo, ""
         async with self.writing:
-            text, language = await self._transcribe(samples)
+            text, language = await self._transcribe(samples, echo)
             self.wrote = bool(text)
+        if text:
+            self._may_cut(True)
         return text, language
 
     async def whole_turn(self, words: str) -> str:
@@ -853,7 +841,7 @@ class Worker:
         words, self.kept = self.kept, ""
         return words
 
-    async def _transcribe(self, samples) -> tuple[str, str | None]:
+    async def _transcribe(self, samples, echo: str = "") -> tuple[str, str | None]:
         if self.stopping.is_set():
             return "", None
         pieces, language, stt_ms = [], None, 0
@@ -861,10 +849,12 @@ class Worker:
         try:
             async for event in self.adapter.transcribe(self.binding, frames):
                 if event.kind == "speaker_rejected":
-                    self.error(
-                        "speaker_rejected", "Speaker Gate left out a line of speech."
-                    )
+                    if not echo:  # else it most likely was the agent's own voice
+                        self.left_out = [*self.left_out, event.text][-event.keep :]
+                        self.error("speaker_rejected", "Kollab left out a line that did not sound like you.")
                 elif event.kind == "transcript" and event.text:
+                    if echo and echoes(event.text, echo):
+                        continue
                     pieces.append(event.text)
                     language = event.language or language
                     stt_ms += event.stt_ms or 0
@@ -875,116 +865,131 @@ class Worker:
         self.stt_ms, self.language = stt_ms or None, language
         return " ".join(pieces), language
 
-    def keep_played_text(
-        self, turn: Turn, speech, reader: TurnReader | None = None
-    ) -> None:
-        """A talk-over leaves the reply cut short: tell the Engine the part that was played.
+    def first_audio(self) -> None:
+        turn = self.turn
+        if turn is not None and turn.answered and not turn.heard_audio:
+            turn.heard_audio = True
+            self.metric("first_audio", turn.elapsed_ms(), turn.id)
 
-        `speech` is the reply's own SpeechHandle (the context var is set where its
-        task is created). Its done callback can come after the next turn began
-        (`cuts_sent` holds that turn until the cut is out), so the turn id is bound
-        here, never read off `self.turn`. A talk-over stops the turn too, even
-        after its reply handed the floor back (`reader`).
-        """
-        if speech is None:
+    # -- the user's words -> the agent ------------------------------------------------
+
+    async def user_said(self, text: str) -> None:
+        """The user's turn is over: their words go to the agent, with what they talked over."""
+        if not text or self.stopping.is_set():
             return
-        self.last_reply = speech
+        heard, missed = self._talked_over()
+        talk_over, self.spoke_over = self.spoke_over or bool(missed), False
+        left_out, self.left_out = self.left_out, []
+        turn = self.turn = Turn(str(uuid.uuid4()), time.monotonic())
+        self.metric("stt", self.stt_ms, turn.id)
+        self.stt_ms = None
+        try:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.listening.wait(), AGENT_AWAY_S)
+            if not self.listening.is_set():
+                raise EngineError("agent_away", "The agent is not running.", True)
+            await self.kollab.send(
+                self._body(turn.id, text, talk_over=talk_over, heard=heard, missed=missed, left_out=left_out)
+            )
+        except EngineError as exc:
+            if not self.stopping.is_set():
+                self.error(exc.code, str(exc), exc.retryable, turn.id)
+        finally:
+            if not self.user_speaking:
+                self.floor.set()
+            self._show()
 
-        def done(handle) -> None:
-            if not handle.interrupted or self.stopping.is_set():  # closing is no talk-over
-                return
-            self.drop(reader)
-            for item in reversed(handle.chat_items):
-                if item.type == "message" and item.role == "assistant":
-                    if item.interrupted:
-                        self.cut(turn.id, (item.text_content or "").strip())
-                    return  # not interrupted: it was all played
-            # LiveKit adds no message when nothing was played: nothing was heard.
-            self.cut(turn.id, "")
+    def _talked_over(self) -> tuple[str, str]:
+        """What the user heard of the line they cut, and all that they did not hear: its
+        rest, and every line waiting behind it. None of that is said later: the agent is
+        told, and says again what still matters."""
+        while not self.lines.empty():
+            self.unheard.append(self.lines.get_nowait())
+        heard, missed = "", []
+        for line in self.unheard:
+            line.dropped = True
+            if line.handle is not None and not line.handle.done():
+                line.handle.interrupt(force=True)
+            part, rest = line.split()
+            heard = heard or part
+            missed.append(rest)
+        self.unheard.clear()
+        return heard, " ".join(filter(None, missed))
 
-        speech.add_done_callback(done)
-
-    # -- turns that handed the floor back (#388) ----------------------------------
-
-    def carry(self, reader: TurnReader) -> None:
-        """The reply went quiet: the floor goes back and its turn runs on."""
-        reader.carried = True
-        while not reader.sentences.empty():  # what came in as it went quiet
-            sentence = reader.sentences.get_nowait()
-            if sentence is not None:
-                self.announce(reader, sentence)
-        if not reader.task.done():
-            self.carried.add(reader)
-        self._show()
-
-    def announce(self, reader: TurnReader, sentence: str) -> None:
-        self.announcements.put_nowait((reader, sentence.strip()))
-
-    def drop(self, reader: TurnReader | None) -> None:
-        """That turn's voice was talked over, or a stop was said: the turn stops (its
-        stream closes, the Engine's talk-over) and what it would still say goes."""
-        if reader is not None:
-            reader.dropped = True
-            reader.task.cancel()
-
-    def hush(self, keep: TurnReader) -> None:
-        """A spoken stop: every other turn still running here stops."""
-        for reader in list(self.carried):
-            if reader is not keep:
-                self.drop(reader)
-
-    async def _announce(self) -> None:
-        while True:
-            reader, sentence = await self.announcements.get()
-            while not self.quiet.is_set():
-                await self.quiet.wait()
-            if reader.dropped or not sentence:
-                continue
-            self.agent.turn = None  # no reply's metrics: this is none
-            try:
-                handle = self.session.say(
-                    sentence, allow_interruptions=True, add_to_chat_ctx=False
-                )
-                await handle.wait_for_playout()
-            except Exception as exc:
-                log.warning("Announcement failed: %s", type(exc).__name__)
-                continue
-            if handle.interrupted:
-                self.drop(reader)  # talked over, like a reply: that turn stops
-
-    def begin_turn(self, text: str, greeting: bool) -> Turn:
-        turn = Turn(str(uuid.uuid4()), time.monotonic())  # the Engine takes canonical UUIDs only
-        if not greeting:
-            self.metric("stt", self.stt_ms, turn.id)
-            self.stt_ms = None
-        turn.body = {
+    def _body(self, turn_id: str, text: str, **how) -> dict:
+        return {
             "transcript_id": str(uuid.uuid4()),
             "voice_session_id": self.config.voice_session_id,
-            "turn_id": turn.id,
+            "turn_id": turn_id,  # the Engine takes canonical UUIDs only
             "generation": self.generation,
             "speaker": "user",
             "revision": 1,
             "final": True,
             "display_text": text,
             "spoken_text": None,
-            "language": None if greeting else self.language,
+            "language": self.language if text else None,
             "observed_at_utc_ms": int(time.time() * 1000),
+            **how,
         }
-        if greeting:
-            turn.body["kind"] = "greeting"
-        elif self.spoke_over:
-            turn.body["talk_over"] = True
-        self.spoke_over = False
-        return turn
+
+    # -- the agent's lines -> the user ------------------------------------------------
+
+    async def _listen(self) -> None:
+        """Read what the agent says for as long as the room lives."""
+        while True:
+            try:
+                async with contextlib.aclosing(self.kollab.speech()) as said:
+                    async for item in said:
+                        self.listening.set()
+                        self._heard_from_agent(item)
+            except EngineError as exc:  # the user is told when they talk to nobody (user_said)
+                log.warning("The agent's line broke: %s", exc)
+            self.listening.clear()
+            self.busy = False
+            self._show()
+            await asyncio.sleep(RECONNECT_S)
+
+    def _heard_from_agent(self, item: dict) -> None:
+        if "busy" in item:
+            self.busy = bool(item["busy"])
+            self._show()
+        if sentences := item.get("say"):
+            turn = self.turn
+            if turn is not None and not turn.answered:
+                turn.answered = True
+                self.metric("llm_first_token", turn.elapsed_ms(), turn.id)
+            self.lines.put_nowait(Line(sentences))
+
+    async def _talk(self) -> None:
+        """Say the agent's lines one at a time, whenever the floor is ours."""
+        while True:
+            await self.floor.wait()
+            line = await self.lines.get()
+            self.unheard.append(line)
+            await self.floor.wait()  # the user may have started while no line was there
+            if line.dropped:
+                continue
+            turn = self.turn
+            self.preparing = True
+            try:
+                line.handle = self.session.say(line.text(), allow_interruptions=True)
+                await line.handle.wait_for_playout()
+            except Exception as exc:
+                log.warning("A line was not said: %s", type(exc).__name__)
+                continue
+            finally:
+                self.preparing = False
+                self._show()
+            if turn is not None and turn is self.turn and turn.heard_audio:
+                self.metric("total_turn", turn.elapsed_ms(), turn.id)
+                self.turn = None  # answered: later lines are no measure of it
+            if not line.handle.interrupted and line in self.unheard:
+                self.unheard.remove(line)
 
     async def shutdown(self) -> None:
         self.stopping.set()
-        if self.greeting_task:
-            self.greeting_task.cancel()
-            await asyncio.gather(self.greeting_task, return_exceptions=True)
-        # Announcements end, and turns still running stop as a reply's do on close.
-        readers = [reader.task for reader in list(self.carried)]
-        tasks = [task for task in (self.announcer, *readers) if task is not None]
+        # The listener's stream closes here: the agent's voice mode ends, its work goes on.
+        tasks = [t for t in (self.greeting_task, self.listener, self.talker) if t is not None]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -1003,17 +1008,25 @@ class Worker:
         if self.session:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self.session.aclose(), 2)
-        await self.turns.close()
+        await self.kollab.close()
         await self.room.close()
         await self.drain(1.0)
         if self.pump:
             self.pump.cancel()
 
 
+def speech_for(config: WorkerConfig, kollab: AgentClient):
+    """Who hears and speaks: a server, another computer, or the voice service of this one."""
+    if config.server:
+        return ServerSpeech(SpeechServer(**config.server))
+    return FarSpeech(kollab.link, config.computer) if config.computer else SpeechAdapter()
+
+
 async def amain() -> None:
     logging.basicConfig(level=logging.INFO)
     config = WorkerConfig.from_json(sys.stdin.buffer.read())
-    worker = Worker(config, LiveKitRoom(), SpeechAdapter(), EnginePoster(config))
+    kollab = AgentClient(config)
+    worker = Worker(config, LiveKitRoom(), speech_for(config, kollab), EnginePoster(config), kollab)
     await worker.run()
 
 

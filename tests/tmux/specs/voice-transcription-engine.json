@@ -1,12 +1,18 @@
 {
   "name": "voice transcription engine",
-  "description": "/voice config offers Whisper Base (the default) and Parakeet v3; selecting Parakeet saves it for this device without starting the microphone",
+  "description": "/voice config shows the saved Hears With (Whisper Base) and offers Parakeet v3; selecting Parakeet saves it for this device without starting the microphone",
   "config": {
     "command": "sh -c 'R=$(pwd); cd \"$(mktemp -d)\" && KOLLAB_NO_HUB=1 exec \"$R/.venv/bin/python\" \"$R/main.py\" --no-daemon'",
     "app_init_sleep": 3,
     "show_captures": false
   },
   "steps": [
+    {
+      "action": "shell",
+      "command": "mkdir -p \"$HOME/.kollab-dev/.kollab/voice\" && echo '{\"stt_engine\": \"whisper\"}' > \"$HOME/.kollab-dev/.kollab/voice/preferences.json\" && echo saved",
+      "assert_contains": "saved",
+      "description": "An Apple Silicon Mac hears with Parakeet from the start, so the first pick is saved here"
+    },
     {
       "action": "start_app"
     },
@@ -17,7 +23,7 @@
     },
     {
       "action": "section",
-      "title": "Whisper Base is the default"
+      "title": "Whisper Base is picked"
     },
     {
       "action": "slash_command",
@@ -30,11 +36,16 @@
       "timeout": 8
     },
     {
-      "action": "nav_mode"
+      "action": "type",
+      "text": "/audio and",
+      "delay": 0.2
+    },
+    {
+      "action": "enter"
     },
     {
       "action": "wait_for",
-      "pattern": "Transcription Engine: Whisper Base",
+      "pattern": "Hears With: Whisper Base",
       "timeout": 5
     },
     {
@@ -54,7 +65,7 @@
     },
     {
       "action": "wait_for",
-      "pattern": "Transcription Engine: Parakeet v3",
+      "pattern": "Hears With: Parakeet v3",
       "timeout": 5
     },
     {
@@ -92,17 +103,22 @@
       "timeout": 8
     },
     {
-      "action": "nav_mode"
+      "action": "type",
+      "text": "/audio and",
+      "delay": 0.2
+    },
+    {
+      "action": "enter"
     },
     {
       "action": "wait_for",
-      "pattern": "Transcription Engine: Parakeet v3",
+      "pattern": "Hears With: Parakeet v3",
       "timeout": 5
     },
     {
       "action": "shell",
       "description": "the choice is saved for the device and the microphone never started",
-      "command": "cat \"$HOME/.kollab/voice/preferences.json\"; test ! -e \"$HOME/.kollab/voice/service.sock\" && echo no-voice-service",
+      "command": "cat \"$HOME/.kollab-dev/.kollab/voice/preferences.json\"; test ! -e \"$HOME/.kollab-dev/.kollab/voice/service.sock\" && echo no-voice-service",
       "assert_contains": "\"stt_engine\": \"parakeet\""
     },
     {

@@ -184,11 +184,8 @@ class KollaborConversationLogger:
         self.conversation_start_time = datetime.now()
         self.message_count = 0
         self.current_thread_uuid = None
-        # A talk-over's cut rewrites the log off the event loop (rewrite_voice_turn):
-        # appends wait for it and thread past the records it dropped.
+        # Queue updates rewrite the log off the event loop: appends wait for them.
         self._write_lock = asyncio.Lock()
-        self._reparent: Dict[str, Any] = {}  # a dropped record's uuid: its parent's
-        self._reparent_seen: Optional[tuple[int, int]] = None  # sidecar (mtime, size) last read
 
         # Memory directory (used by _load/_save_conversation_memory)
         self.memory_dir = self.conversations_dir / "memory"
@@ -285,8 +282,6 @@ class KollaborConversationLogger:
         """
         self.session_id = new_session_id
         self.session_file = self.conversations_dir / f"{new_session_id}.jsonl"
-        self._reparent = {}
-        self._reparent_seen = None
         self.message_count = 0
         self.conversation_start_time = datetime.now()
         self.current_thread_uuid = None
@@ -391,104 +386,6 @@ class KollaborConversationLogger:
         """Get current working directory."""
         return str(Path.cwd())
 
-    def _reparent_path(self, session_file: Optional[Path] = None) -> Path:
-        """Where cuts of a session file are shared with its other writers.
-
-        Named so that no session glob (`session_*.json[l]`, `<id>*.jsonl`) matches it.
-        """
-        target = self.session_file if session_file is None else session_file
-        return Path(target).with_suffix(".reparent")
-
-    def _reparent_lock_path(self, session_file: Optional[Path] = None) -> Path:
-        """Stable lock path for a sidecar that is replaced atomically."""
-        path = self._reparent_path(session_file)
-        return path.with_name(f".{path.name}.lock")
-
-    def _read_reparent(self, session_file: Optional[Path] = None) -> Dict[str, Any]:
-        """Read the parent cuts for the selected session file.
-
-        The current session caches its map until the sidecar changes. An explicit
-        historical-session append reads that file's sidecar without replacing the
-        current session's in-memory map.
-        """
-        target = Path(self.session_file if session_file is None else session_file)
-        path = self._reparent_path(target)
-        if target != Path(self.session_file):
-            try:
-                with locked_file(self._reparent_lock_path(target), "a+", private=True):
-                    with locked_file(path, "r", private=True) as f:
-                        shared = json.load(f)
-            except (OSError, ValueError):
-                return {}
-            return shared if isinstance(shared, dict) else {}
-
-        try:
-            with locked_file(self._reparent_lock_path(target), "a+", private=True):
-                try:
-                    info = path.stat()
-                    signature = (info.st_mtime_ns, info.st_size)
-                    if signature == self._reparent_seen:
-                        return self._reparent
-                    with locked_file(path, "r", private=True) as f:
-                        shared = json.load(f)
-                except (OSError, ValueError):
-                    return self._reparent  # none yet, or unreadable: retry next append
-        except OSError:
-            return self._reparent
-        if isinstance(shared, dict):
-            self._reparent = shared
-            self._reparent_seen = signature
-        return self._reparent
-
-    def _edit_reparent(self, session_file: Path, add: Dict[str, Any], remove: Any = ()) -> None:
-        """Atomically add cuts to the shared file, or take some back.
-
-        A stable sibling lock coordinates readers and writers across the atomic
-        replacement. Invalid sidecar data is left untouched rather than replaced
-        with an empty map during a rollback.
-        """
-        path = self._reparent_path(session_file)
-        with locked_file(self._reparent_lock_path(session_file), "a+", private=True):
-            try:
-                with locked_file(path, "r", private=True) as f:
-                    shared = json.load(f)
-            except FileNotFoundError:
-                shared = {}
-            except json.JSONDecodeError as e:
-                raise ValueError(f"invalid JSON in parent-rewrite sidecar {path}") from e
-            if not isinstance(shared, dict):
-                raise ValueError(f"parent-rewrite sidecar must contain a JSON object: {path}")
-
-            shared = {k: v for k, v in {**shared, **add}.items() if k not in remove}
-            serialized = json.dumps(shared)
-            descriptor, temporary = tempfile.mkstemp(
-                dir=path.parent,
-                prefix=f".{path.name}.",
-                suffix=".tmp",
-            )
-            try:
-                os.close(descriptor)
-                with locked_file(temporary, "w", private=True) as f:
-                    written = f.write(serialized)
-                    if written != len(serialized):
-                        raise OSError(
-                            f"short write updating parent-rewrite sidecar {path}: "
-                            f"wrote {written} of {len(serialized)} characters"
-                        )
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(temporary, path)
-            except BaseException:
-                try:
-                    os.unlink(temporary)
-                except OSError as cleanup_error:
-                    logger.warning(
-                        "failed to remove temporary parent-rewrite sidecar %s: %s",
-                        temporary,
-                        cleanup_error,
-                    )
-                raise
-
     async def _append_to_jsonl(
         self,
         message: Dict[str, Any],
@@ -511,8 +408,8 @@ class KollaborConversationLogger:
         )
         # Bind current-session rows to the session their caller captured (the
         # row's sessionId was stamped from self.session_id at call time).
-        # reset_session takes no lock and rewrite_voice_turn holds the lock
-        # across a to_thread, so an append queued behind a rewrite can wake
+        # reset_session takes no lock and a rewrite holds the lock across a
+        # to_thread, so an append queued behind a rewrite can wake
         # up after the session was replaced: opening whatever session_file
         # points at THEN would write the old-session row into the new
         # session's file. Validate inside the lock, before opening anything.
@@ -613,15 +510,6 @@ class KollaborConversationLogger:
                             "queue history request conflicts with its durable row"
                         )
                     return existing_uuid
-
-            reparent = self._read_reparent(path)
-            parent = message.get("parentUuid")
-            seen = set()
-            while parent in reparent and parent not in seen:
-                seen.add(parent)
-                parent = reparent[parent]
-            if "parentUuid" in message:
-                message["parentUuid"] = parent
 
             row_uuid = message.get("uuid")
             if queue_transaction is not None and (
@@ -728,8 +616,8 @@ class KollaborConversationLogger:
 
         async with self._write_lock:
             if queue_transaction is not None:
-                # Match rewrite_voice_turn's lock order before entering the
-                # short synchronous provider-commit/JSONL/media transaction.
+                # Match the rewrites' lock order before entering the short
+                # synchronous provider-commit/JSONL/media transaction.
                 async with _async_session_file_lock(
                     _session_file_rewrite_lock_path(path)
                 ):
@@ -1353,8 +1241,8 @@ class KollaborConversationLogger:
                 reconstruct the same transcript row identities after resume.
             display_metadata: ACP cards, updates and stop reason for replay;
                 excluded from native provider tool-call reconstruction
-            voice_turn_id: The voice turn a reply belongs to, so a talk-over
-                can cut it here too (rewrite_voice_turn)
+            voice_turn_id: The voice turn a reply belongs to; a screen leaves
+                out its lone period (response_channels.turn_display_texts)
             session_id: The session this reply belongs to when it is not the
                 logger's current one (a turn that finished after another
                 conversation was resumed); its own log gets the record
@@ -1441,169 +1329,6 @@ class KollaborConversationLogger:
         self._save_conversation_memory()
 
         return message_uuid
-
-    async def rewrite_voice_turn(
-        self, turn_id: str, count: int, edits: Dict[int, Optional[str]]
-    ) -> Optional[Dict[str, Any]]:
-        """Apply a talk-over's cut to a voice turn's logged replies, in place.
-
-        The turn's replies are its assistant records with this voice_turn_id, in
-        order: `count` of them, or nothing changes. `edits` maps a reply's
-        position to its new text, or None to drop it (its children then thread
-        under its parent). The cut runs off the event loop. A stable per-session
-        rewrite lock serializes cuts and snapshots; a second stable lock protects
-        append, tail-copy, and swap. Appends can run while the temporary cut is
-        built, then are threaded past dropped replies inside the swap lock.
-        Returns each dropped record's uuid with its parent's, None when the log
-        was not cut.
-        """
-        async with self._write_lock:
-            path = Path(self.session_file)
-            dropped = await asyncio.to_thread(
-                self._rewrite_voice_turn_with_file_locks,
-                path,
-                turn_id,
-                count,
-                edits,
-            )
-            if dropped is None:
-                return None
-            if path == self.session_file:
-                self._reparent.update(dropped)
-            return dropped
-
-    def _rewrite_voice_turn_with_file_locks(
-        self, path: Path, turn_id: str, count: int, edits: Dict[int, Optional[str]]
-    ) -> Optional[Dict[str, Any]]:
-        """Serialize rewrites; atomically thread the final tail past the cut."""
-        with locked_file(
-            _session_file_rewrite_lock_path(path), "a+", private=True
-        ):
-            cut = self._rewrite_voice_turn(path, turn_id, count, edits)
-            if cut is None:
-                return None
-            dropped, temp, end = cut
-            try:
-                with locked_file(
-                    _session_file_write_lock_path(path), "a+", private=True
-                ):
-                    try:
-                        self._edit_reparent(path, dropped)  # new appends thread past the cut
-                        with open(path, "rb") as log, open(temp, "ab") as new:
-                            log.seek(end)
-                            # Appends during cut construction may still hang under a
-                            # reply this cut drops; rewrite their parent before swap.
-                            new.write(self._thread_past(log.read(), dropped))
-                        os.replace(temp, path)
-                    except BaseException:
-                        Path(temp).unlink(missing_ok=True)
-                        try:
-                            self._edit_reparent(path, {}, remove=dropped)
-                        except (OSError, ValueError) as e:
-                            logger.warning(
-                                "voice cut not taken back from %s: %s",
-                                self._reparent_path(path),
-                                e,
-                            )
-                        raise
-            except BaseException:
-                # Also clean up if the stable write lock itself could not be opened.
-                Path(temp).unlink(missing_ok=True)
-                raise
-            return dropped
-
-    @staticmethod
-    def _thread_past(tail: bytes, dropped: Dict[str, Any]) -> bytes:
-        """`tail` with each row's parent walked through `dropped`; other bytes kept as written."""
-        out = []
-        for line in tail.splitlines(keepends=True):
-            try:
-                record = json.loads(line)
-            except ValueError:  # includes a line still being written
-                out.append(line)
-                continue
-            parent = record.get("parentUuid") if isinstance(record, dict) else None
-            seen = set()
-            while parent in dropped and parent not in seen:
-                seen.add(parent)
-                parent = dropped[parent]
-            if isinstance(record, dict) and record.get("parentUuid") != parent:
-                record["parentUuid"] = parent
-                line = (json.dumps(record) + "\n").encode()
-            out.append(line)
-        return b"".join(out)
-
-    def _rewrite_voice_turn(
-        self, path: Path, turn_id: str, count: int, edits: Dict[int, Optional[str]]
-    ) -> Optional[tuple[Dict[str, Any], str, int]]:
-        """The cut log in a temp file: (dropped, the temp path, the bytes it covers)."""
-        try:
-            data = path.read_bytes()
-        except OSError:
-            return None
-        end = data.rfind(b"\n") + 1  # a line still being written goes with the tail
-        lines = data[:end].decode().splitlines()
-        records: List[Any] = []
-        for line in lines:
-            try:
-                records.append(json.loads(line))
-            except json.JSONDecodeError:
-                records.append(line)  # kept as written
-        replies = [
-            record
-            for record in records
-            if isinstance(record, dict)
-            and record.get("type") == "assistant"
-            and record.get("voice_turn_id") == turn_id
-        ]
-        if len(replies) != count:
-            logger.warning(
-                "voice turn %s: %d logged replies, %d in history; log not cut",
-                turn_id, len(replies), count,
-            )
-            return None
-        dropped: Dict[str, Any] = {}  # uuid: its parent
-        skip = set()
-        for position, text in edits.items():
-            record = replies[position]
-            message = record.get("message") or {}
-            calls = [
-                item
-                for item in message.get("content") or []
-                if isinstance(item, dict) and item.get("type") == "tool_use"
-            ]
-            # No empty text block: providers refuse one.
-            content = [{"type": "text", "text": text}] if text else []
-            if text is None or not (content or calls):
-                skip.add(id(record))
-                if record.get("uuid"):
-                    dropped[record["uuid"]] = record.get("parentUuid")
-                continue
-            message["content"] = [*content, *calls]
-            if isinstance(record.get("display_content"), str):
-                # The display projection is independently persisted for XML
-                # replies. Keep it in step with a voice cut, including an
-                # intentionally empty value for an XML-only reply.
-                record["display_content"] = text or ""
-        kept = []
-        for record in records:
-            if isinstance(record, dict):
-                if id(record) in skip:
-                    continue
-                parent = record.get("parentUuid")
-                while parent in dropped:
-                    parent = dropped[parent]
-                if "parentUuid" in record:
-                    record["parentUuid"] = parent
-            kept.append(record if isinstance(record, str) else json.dumps(record))
-        fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w") as f:
-                f.write("".join(line + "\n" for line in kept))
-        except BaseException:
-            Path(temp).unlink(missing_ok=True)
-            raise
-        return dropped, temp, end
 
     async def log_system_message(
         self,

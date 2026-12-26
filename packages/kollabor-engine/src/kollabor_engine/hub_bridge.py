@@ -18,7 +18,7 @@ import subprocess
 import time
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, AsyncIterator, Collection, Dict, List, Optional, Sequence, Tuple
+from typing import Any, AsyncIterator, Collection, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from kollabor_ai.session_naming import session_display_name
 from kollabor_config.config_utils import (
@@ -548,6 +548,17 @@ class HubBridge:
         """Force next get_agents() call to re-read disk."""
         self._cache = None
         self._cache_ts = 0.0
+
+
+def off_the_network(chats: Iterable[Any]) -> set[Any]:
+    """What network_daemons skips: a solo chat is off the mesh, an agent on another computer answers for that one."""
+    return {
+        key
+        for chat in chats
+        if getattr(chat, "solo", False) or getattr(chat, "device", "")
+        for key in (chat.session_id, getattr(getattr(chat, "daemon", None), "pid", 0))
+        if key
+    }
 
 
 async def network_daemons(

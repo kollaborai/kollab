@@ -44,6 +44,7 @@ from .network_attach import ATTACH_METHODS, AttachRefused, NetworkAttach
 from .network_control import HALT_METHOD, HaltSync
 from .network_members import METHOD as MEMBERS_METHOD
 from .network_members import MembershipSync
+from .relay_client import PeerSessionEvent
 from .relay_commands import RelayCommands
 from .relay_conversations import (
     AGENT_ID,
@@ -302,6 +303,7 @@ class RelayAgentBridge:
         self._directory_task = None
         self._next_directory = 0.0
         self._next_busy_directory = 0.0
+        self._arrived_peers: set[str] = set()  # came (back) and were not asked for their agents yet
         self._next_outbox = 0.0
         self._next_event_wake = 0.0
         self._outbox_lock = asyncio.Lock()
@@ -738,17 +740,26 @@ class RelayAgentBridge:
                             else {}
                         ),
                         # The computer it joined through, by this device's name (#1844).
-                        **{key: row[key] for key in ("computer", "workspace") if row.get(key)},
+                        **{key: row[key] for key in ("computer", "workspace", "contact") if row.get(key)},
                     }
                 )
             except (KeyError, TypeError):
                 continue
         return rows
 
+    def _on_peer_session(self, event: PeerSessionEvent) -> None:
+        """A computer that wakes up is asked now, or it counts as off for up to 15 seconds."""
+        if event.kind in ("peer_appeared", "peer_session_changed"):
+            self._arrived_peers.add(event.peer_key)
+            self._next_busy_directory = 0.0
+        else:
+            self._arrived_peers.discard(event.peer_key)
+
     def _busy_peers(self) -> list[str]:
-        """Peers whose last roster shows an agent at work: a tool, or working/thinking."""
+        """Peers whose last roster shows an agent at work (a tool, or working/thinking), and those that just came."""
         return sorted(
-            {
+            self._arrived_peers
+            | {
                 peer_key
                 for (_session, peer_key, _peer_session), (_read, rows) in self._cache.items()
                 if any(
@@ -833,7 +844,19 @@ class RelayAgentBridge:
             raise AttachRefused(reply["refused"])
         return reply
 
-    async def _rpc_attach(self, params):
+    async def _rpc_voice_link(self, params):
+        """A one-shot local socket to the voice service of the computer that runs ``handle`` (#904)."""
+        from kollabor_engine.auth import validate_token
+
+        # As below: an attached caller must not reach a third device through this one.
+        token = params.get("engine_token") if isinstance(params, dict) else None
+        if not isinstance(token, str) or not validate_token(token):
+            raise RelayError("a voice link requires the local engine")
+        if self.commands is None:
+            return await self._owner_call("relay.voice_link", params, timeout=55)
+        return await self._rpc_attach({"handle": params.get("handle")}, voice=True)
+
+    async def _rpc_attach(self, params, *, voice=False):
         handle = params.get("handle") if isinstance(params, dict) else None
         parsed = parse_handle(handle) if isinstance(handle, str) else None
         if parsed is None:
@@ -849,9 +872,8 @@ class RelayAgentBridge:
                 "this network: message its agents, opening them needs a join code"
             }
         try:
-            path = await self.network_attach.open(
-                address.key, address.agent_id, parsed[0], quiet=params.get("quiet") is True
-            )
+            how = {"voice": True} if voice else {"quiet": params.get("quiet") is True}
+            path = await self.network_attach.open(address.key, address.agent_id, parsed[0], **how)
         except AttachRefused as refusal:
             # An answer, not a failure: the other computer's own words (who may
             # open its agents, the command that allows it). A window that does not
@@ -881,6 +903,9 @@ class RelayAgentBridge:
             if self.commands is None:
                 return await self._owner_call("relay.agent_settings", params, timeout=30)
             peer, agent_id = params.get("peer"), params.get("agent_id")
+            if peer is None:  # no chat with this agent is open here (#904)
+                address = RelayAddress.parse(await self.resolve_handle(handle))
+                peer, agent_id = address.key, address.agent_id
             client = self.commands.client
             if (
                 not isinstance(peer, str) or peer not in client.state.approvals or peer in self._state().state.links
@@ -991,6 +1016,18 @@ class RelayAgentBridge:
             )
         return agent.socket_path
 
+    async def voice_target(self, peer: str, agent_id: str, name: str) -> str:
+        """The socket of this computer's voice service, for a talk in the web UI of ``peer`` (#904).
+
+        Open trust only: a talk there ends the one that this computer's own person has.
+        """
+        from kollabor_voice.control import link_socket_path, service_root
+
+        await self.attach_target(peer, agent_id, name)
+        if self.effective_trust(peer) != "open":
+            raise AttachRefused(f"{self.device_name()} does not let {self._peer_name(peer)} use its voice")
+        return str(link_socket_path(service_root()))
+
     async def start(self):
         rpc = self.plugin._rpc_server
         if rpc is None:
@@ -1007,6 +1044,7 @@ class RelayAgentBridge:
             "relay.enrollment_offer": self._rpc_enrollment_offer,
             "relay.knocks": self._rpc_knocks,
             "relay.attach": self._rpc_attach,
+            "relay.voice_link": self._rpc_voice_link,
             "relay.agent_settings": self._rpc_agent_settings,
         }.items():
             rpc.register(name, handler)
@@ -1223,6 +1261,7 @@ class RelayAgentBridge:
                 self.commands.client, self.commands.client._store.key.encode()
             )
             self.commands.client.set_request_handler(self._receive)
+            self.commands.client.add_peer_session_listener(self._on_peer_session)
             # Halts first: a machine that comes back hears an active halt
             # before any sealed config (spec "Reaching Offline Devices").
             self.make_halt_sync().start()
@@ -1234,6 +1273,7 @@ class RelayAgentBridge:
                 guarded_request=self.secure_transport.request,
                 capture_peer_guard=self.secure_transport.capture_peer_guard,
                 target=self.attach_target,
+                voice_target=self.voice_target,
                 peer_name=self._peer_name,
                 notice=self._config_notice,
                 halt_active=lambda: self.commands.client.control.halt_book().active(),
@@ -3172,7 +3212,7 @@ class RelayAgentBridge:
             }
         client = self.commands.client
         status = client.status()
-        peer_devices = self._state().state.peer_devices
+        peer_devices, links = self._state().state.peer_devices, self._state().state.links
         if requested:
             validate_key(requested)
         # Relay-approved peers are always reachable; the peer mesh only adds
@@ -3205,6 +3245,7 @@ class RelayAgentBridge:
                 ):
                     if params.get("cached"):
                         continue
+                    self._arrived_peers.discard(peer_key)
                     if self.secure_transport is None:
                         raise RelayError("secure directory transport is unavailable")
                     try:
@@ -3407,6 +3448,8 @@ class RelayAgentBridge:
                                 "address": address,
                                 "device": device,
                                 "handle": format_handle(row["name"], device),
+                                # Somebody else's, accepted from a knock: no computer of this network.
+                                **({"contact": True} if peer_key in links else {}),
                             }
                         )
                     cached = (time.monotonic(), safe)

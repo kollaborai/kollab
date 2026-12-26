@@ -11,7 +11,7 @@ import contextlib
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 from . import kva
@@ -60,6 +60,7 @@ class SttEvent:
     language: str | None = None
     final: bool = True
     stt_ms: int | None = None
+    keep: int = 0  # how many left-out lines the person wants remembered
 
 
 @dataclass
@@ -115,9 +116,6 @@ def map_readiness(status: dict) -> SpeechReadiness:
     if setup == "error" or status.get("error"):
         return _failed(str(status.get("error") or status.get("detail", "")))
     if stt.get("engine") != "parakeet":
-        # Never claim Parakeet when Whisper would run.
-        if stt.get("state") == "loading":
-            return SpeechReadiness("starting", str(stt.get("detail", "")))
         from .speech_settings import apple_silicon
 
         if not apple_silicon():
@@ -125,12 +123,6 @@ def map_readiness(status: dict) -> SpeechReadiness:
                 "error",
                 "Voice needs an Apple silicon Mac to hear you.",
             )
-        # The web UI keys its Install speech model button on this sentence (voice-room.tsx).
-        return SpeechReadiness(
-            "error",
-            "Voice needs a speech model on this computer.",
-            retryable=True,
-        )
     if stt.get("state") == "error" or tts.get("state") == "error":
         return _failed(str(stt.get("detail") or tts.get("detail", "")))
     if stt.get("state") == "ready" and tts.get("state") == "ready":
@@ -157,6 +149,7 @@ class SpeechAdapter:
     claim: dict = field(default_factory=dict)  # what `acquire` asked for
     streams: dict = field(default_factory=dict)
     beat: asyncio.Task | None = None
+    on_lost: Callable[[], None] | None = None  # another chat took voice (#3627)
     stats: SpeechStats = field(default_factory=SpeechStats)
 
     # -- readiness ---------------------------------------------------------
@@ -179,11 +172,12 @@ class SpeechAdapter:
 
     # -- lease: a room holds the service lease but never opens the local mic ---
 
-    async def acquire(self, voice_session_id: str) -> None:
+    async def acquire(self, voice_session_id: str, since: float | None = None) -> None:
+        """`since`: when this talk began, if it goes on after a break (speech_link.py)."""
         self.claim = {
             "client_id": f"livekit:{voice_session_id}",
             "claim_id": uuid.uuid4().hex,
-            "activated_at": time.time(),
+            "activated_at": since or time.time(),
             "capture": False,
         }
         await self._claim()
@@ -210,8 +204,14 @@ class SpeechAdapter:
     async def _heartbeat(self):
         while True:
             await asyncio.sleep(LEASE_BEAT_S)
-            with contextlib.suppress(VoiceError, OSError, TimeoutError):
+            try:
                 await self._call_as_owner("heartbeat")
+            except VoiceError as exc:
+                if exc.code in {"not_owner", "superseded"} and self.on_lost:
+                    self.on_lost()
+                    return
+            except (OSError, TimeoutError):
+                pass  # the next beat asks again
 
     async def release(self) -> None:
         if self.beat:
@@ -324,7 +324,7 @@ class SpeechAdapter:
                 if event == "speech_start":
                     yield SttEvent("speech_start")
                 elif event == "speaker_rejected":
-                    yield SttEvent("speaker_rejected")
+                    yield SttEvent("speaker_rejected", body["text"], keep=body["keep"])
                 elif event == "transcript":
                     yield SttEvent(
                         "transcript",

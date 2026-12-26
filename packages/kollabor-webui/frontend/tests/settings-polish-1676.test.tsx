@@ -30,7 +30,8 @@ describe("settings polish (#1676)", () => {
 
   it("shows the selected settings icon in the mobile page header", () => {
     const mobile = shell.slice(shell.indexOf("if (mobile)"), shell.indexOf('return <div className="grid'));
-    expect(mobile).toMatch(/<h2[^>]*>\s*<CurrentIcon area=\{current\}\s*\/>\s*\{current\?\.label\}<\/h2>/);
+    expect(shell).toMatch(/const name = page \? page\.title : <><CurrentIcon area=\{current\}\s*\/>\s*\{current\?\.label\}<\/>;/);
+    expect(mobile).toMatch(/<h2[^>]*>\{name\}<\/h2>/);
   });
 
   it("uses searchable options for dropdowns with more than twelve choices", () => {

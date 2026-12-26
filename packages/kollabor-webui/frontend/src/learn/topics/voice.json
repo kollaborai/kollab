@@ -1,12 +1,12 @@
 {
   "id": "voice",
   "title": "Voice Mode",
-  "summary": "Use the microphone explicitly, check voice readiness and stop voice when you are done.",
+  "summary": "Talk to an agent, mute the microphone for a while, and end the talk when you are done.",
   "workflows": [
     {
       "id": "start-and-stop-voice",
       "label": "Speak to the current chat",
-      "summary": "Start voice in the chat you want to respond, then release the microphone when finished.",
+      "summary": "Press the microphone in the chat that should answer you, and just talk.",
       "entry": {
         "prerequisite": "Choose the chat that should receive your speech. Starting voice activates its microphone.",
         "ui": [
@@ -17,16 +17,20 @@
       },
       "steps": [
         {
-          "action": "On the computer running Kollab, run /voice status to check voice setup and readiness."
+          "action": "Press the microphone in the message box of the chat that should answer you. In the terminal, type /voice on in that chat.",
+          "expect": "The first time, Kollab downloads voice by itself and shows how far it is. When the browser asks for the microphone, press Allow."
         },
         {
-          "action": "Run /voice on in the chat that should respond, or select the Web UI microphone button and allow browser microphone access."
+          "action": "Talk.",
+          "expect": "What you say becomes a message in that chat, and the agent answers out loud. You can talk over it."
         },
         {
-          "action": "Speak a request; the final transcript is sent to that chat as a normal turn."
+          "action": "Press the microphone again to mute it. Press it once more to go on.",
+          "expect": "Muted, it is grey with a line through it, and no sound leaves your computer or phone. The talk goes on: the agent keeps working, and you still hear it. A computer may still show the microphone as in use."
         },
         {
-          "action": "Run /voice off or press the stop control to release the microphone and cancel unplayed speech."
+          "action": "Press the X beside the microphone to end the talk. In the terminal, type /voice off. It has no mute.",
+          "expect": "Kollab lets go of the microphone and stops speaking. The chat stays, and you can keep typing."
         }
       ],
       "commands": [
@@ -50,48 +54,60 @@
       "media": {
         "kind": "image",
         "src": "/learn/voice/overview.webp",
-        "alt": "Kollab Voice Configuration showing Transcript Context and Quick Model controls",
-        "caption": "Voice Preferences chooses the model for spoken replies without enabling the microphone."
+        "alt": "Kollab Settings showing Voice: the seven voices, the microphone, How It Talks and Only My Voice",
+        "caption": "Settings → Voice: how it sounds, what it hears with and how it talks. Every choice saves by itself."
       },
-      "success": "Your final transcript becomes a normal turn in the selected chat; /voice off stops capture.",
+      "success": "What you said is in the chat as a message, the agent answered out loud, and after the X nothing listens any more.",
       "recovery": [
         {
-          "symptom": "Voice setup or a model download is not ready",
-          "action": "Run /voice status for the named missing dependency or setup state, install the stated prerequisite and use /voice retry."
+          "symptom": "Voice is still setting up, or its download stopped",
+          "action": "On the Web UI, press the ring at the top right. It shows how far the download is, what stopped it and the button that helps. In the terminal, /voice status says the same and /voice retry tries again."
         },
         {
-          "symptom": "The wrong chat responds or the microphone remains active",
-          "action": "Run /voice off in the active chat, then run /voice on in the intended chat."
+          "symptom": "The wrong chat answers",
+          "action": "Press the microphone in the chat that should answer, or type /voice on there. It takes over, because one chat at a time has voice."
         }
       ],
-      "note": "Saving Voice Configuration does not enable the microphone. On the Web UI, explicitly allow microphone access when you start voice."
+      "note": "Changing a setting does not start a talk. On the Web UI, explicitly allow microphone access when you start voice."
     },
     {
       "id": "choose-voice-models",
-      "label": "Choose voice models",
-      "summary": "Select transcription and speech engines in Voice settings without enabling the microphone.",
+      "label": "Choose how voice sounds and hears",
+      "summary": "Pick a voice, a microphone and a way of talking, and make voice listen only to you.",
       "entry": {
         "ui": [
           "Settings",
-          "Voice",
-          "Voice Preferences"
+          "Voice"
         ],
         "command": "/voice config"
       },
       "steps": [
         {
-          "action": "Open Settings → Voice → Voice Preferences → Quick Model. In the terminal use /voice config → Quick Model."
+          "action": "Open Settings → Voice. In the terminal use /voice config."
         },
         {
-          "action": "Choose Quick Model. Same as Chat keeps the active chat model; otherwise choose any configured provider’s model from /llm, such as an OpenRouter model.",
-          "expect": "Spoken replies use that provider’s own connection. Typed messages keep the chat model."
+          "action": "Press a name under Agent Voice.",
+          "expect": "You hear that voice, and the agent talks with it from its next sentence. Every change is saved at once."
         },
         {
-          "action": "In Audio and Device, choose Transcription Engine and Speech Engine, then Save for This Device."
+          "action": "Press More at Microphone, pick one and press Test.",
+          "expect": "The bars follow your voice. The pick counts for the computer or phone in front of you only."
         },
         {
-          "action": "Check /voice status for installation and readiness.",
-          "expect": "Saving does not turn on the microphone."
+          "action": "Pick Casual, Neutral or Professional under How It Talks. More holds your own instructions.",
+          "expect": "The agent talks like that from the next time you turn voice on."
+        },
+        {
+          "action": "Turn on Only My Voice, press Record Your Voice and read the text out loud.",
+          "expect": "After 30 seconds Kollab knows your voice and leaves out the TV and other people. It does not keep the recording."
+        },
+        {
+          "action": "To answer spoken words with a different model, open Settings → Providers → Profiles and choose a Profile in the Voice column.",
+          "expect": "What you say is answered over that Profile’s own connection. Typed messages keep the chat model."
+        },
+        {
+          "action": "For another model that hears or speaks, press Change at Runs On, then Download.",
+          "expect": "The one you have goes on until the new one is here. Then voice switches over by itself."
         }
       ],
       "commands": [
@@ -103,19 +119,104 @@
         {
           "syntax": "/voice context <lines>",
           "example": "/voice context 20",
-          "description": "Set how many prior transcript lines provide context; valid range is 1–50.",
-          "expect": "The chosen transcript window is used for later voice requests."
+          "description": "Set how many lines that the microphone heard go along with what you say: 1–50. It is Lines Remembered in Settings.",
+          "expect": "The next thing you say takes that many lines with it."
         }
       ],
-      "success": "The selected voice models are saved for this computer while the microphone stays off.",
+      "success": "Voice sounds and hears the way you picked, and no talk has started.",
       "recovery": [
         {
-          "symptom": "An engine is not installed or ready",
-          "action": "Check /voice status for the setup or download detail, then retry setup after resolving the named issue."
+          "symptom": "Settings → Voice shows a setup page",
+          "action": "Voice is not on this computer yet. The page sets it up and shows how far it is. In the terminal, /voice status names the step."
         },
         {
-          "symptom": "You expected settings to enable voice",
-          "action": "Start voice explicitly with /voice on; saving Voice Configuration never activates the microphone."
+          "symptom": "Only My Voice leaves you out",
+          "action": "Press More beside it and lower How Sure It Must Be, or press Record Again in a quiet room."
+        }
+      ]
+    },
+    {
+      "id": "voice-runs-on",
+      "label": "Talk on a computer that cannot run voice",
+      "summary": "Let one of your Macs hear you and speak for all of your computers.",
+      "entry": {
+        "prerequisite": "One of your computers is a Mac with an Apple chip, and both are in the same network under Settings → Network.",
+        "ui": [
+          "Settings",
+          "Voice",
+          "Runs On"
+        ]
+      },
+      "steps": [
+        {
+          "action": "Press the microphone in a chat.",
+          "expect": "Kollab finds the Mac by itself and gets both computers ready. This one needs 0.1 GB."
+        },
+        {
+          "action": "Talk.",
+          "expect": "The Mac hears you and speaks. The agent answers wherever it lives."
+        },
+        {
+          "action": "To pick the computer yourself, open Settings → Voice, press Change at Runs On and pick one.",
+          "expect": "All of your computers use that one from now on. Automatic goes back to the best one that is on."
+        }
+      ],
+      "success": "You talk in front of one computer, and Runs On names the one that hears you and speaks.",
+      "recovery": [
+        {
+          "symptom": "The microphone says that a computer is off",
+          "action": "Turn that computer on, or press Change and pick another one or Automatic."
+        },
+        {
+          "symptom": "A computer shows Closed to other computers",
+          "action": "In Kollab on that computer, open Settings → Network and set Trust to Open."
+        },
+        {
+          "symptom": "Your Mac is not on the list",
+          "action": "Open Settings → Network on both computers and check that they are in the same network."
+        }
+      ]
+    },
+    {
+      "id": "voice-on-a-server",
+      "label": "Let a server hear you and speak",
+      "summary": "Use a server with a graphics card, or an online service, in place of a Mac.",
+      "entry": {
+        "prerequisite": "The address of a server that hears and speaks, and its API key if it has one. An online service bills you for what you use.",
+        "ui": [
+          "Settings",
+          "Voice",
+          "Runs On"
+        ]
+      },
+      "steps": [
+        {
+          "action": "Open Settings → Voice and press Change at Runs On, or Choose Where It Runs while voice is not set up yet."
+        },
+        {
+          "action": "Press Your Own Server and pick what it connects with: API for most speech servers, LiveKit or WebSocket. For a company that you pay, press Online Service."
+        },
+        {
+          "action": "Type the address and what else it needs, then press Test.",
+          "expect": "Kollab has a sentence spoken there and sends the sound back. When the words are the same, voice runs there from now on, for all of your computers."
+        },
+        {
+          "action": "Press the microphone in a chat and talk.",
+          "expect": "Each line that you say goes to that server as sound, and what the agent says out loud as text. The rest of the chat does not go there."
+        },
+        {
+          "action": "To go back, press Automatic or one of your computers. The server stays on the list until you press Remove."
+        }
+      ],
+      "success": "Runs On names the server, and the agent answers you out loud.",
+      "recovery": [
+        {
+          "symptom": "The test does not pass",
+          "action": "Read the red line: it names what is wrong, for example the key or the address. Correct that field and press Test again. Voice stays where it was meanwhile."
+        },
+        {
+          "symptom": "The chat says that the server does not answer",
+          "action": "The talk goes on once it answers again. To talk without it, press Change at Runs On and pick Automatic."
         }
       ]
     },
@@ -124,7 +225,12 @@
       "label": "Background model",
       "summary": "Keep the background Dream Model separate from the model that answers speech.",
       "entry": {
-        "ui": ["Terminal", "/config", "Hub", "Dream Model"],
+        "ui": [
+          "Terminal",
+          "/config",
+          "Hub",
+          "Dream Model"
+        ],
         "command": "/config"
       },
       "steps": [

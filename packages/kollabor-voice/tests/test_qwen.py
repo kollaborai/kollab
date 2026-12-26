@@ -301,7 +301,6 @@ async def service():
         root = Path(directory)
         server = VoiceService(
             root,
-            load_assets=lambda *args: {},
             load_models=lambda _: Models(),
             recorder_factory=Recorder,
             segmenter_factory=lambda: SpeechSegmenter(lambda _: True),

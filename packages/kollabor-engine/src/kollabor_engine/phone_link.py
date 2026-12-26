@@ -481,12 +481,26 @@ CALL_FIELDS = {
 }
 
 # The only voice routes a phone may reach (sprint plan section 2): create, status,
-# events and stop. Join tickets, settings, turns and worker events stay computer-only.
+# events and stop, the computer's voice setup (#2976) and Settings > Voice (#3638). Join
+# tickets, prompts, turns and worker events stay computer-only.
 _PHONE_VOICE_ROUTES = (
     ("POST", re.compile(r"/sessions/[^/]+/voice")),
     ("GET", re.compile(r"/voice/sessions/[^/]+")),
     ("GET", re.compile(r"/voice/sessions/[^/]+/events")),
     ("DELETE", re.compile(r"/voice/sessions/[^/]+")),
+    ("GET", re.compile(r"/voice/setup")),
+    ("POST", re.compile(r"/voice/setup/(start|pause|voice)")),
+    ("GET", re.compile(r"/voice/computers")),
+    ("PUT", re.compile(r"/voice/computers")),
+    ("POST", re.compile(r"/voice/servers/(server|online)")),
+    ("DELETE", re.compile(r"/voice/servers/(server|online)")),
+    ("GET", re.compile(r"/voice/settings")),
+    ("PUT", re.compile(r"/voice/settings")),
+    ("POST", re.compile(r"/voice/models/[a-z]+")),
+    ("POST", re.compile(r"/voice/own-voice")),
+    ("DELETE", re.compile(r"/voice/own-voice")),
+    ("POST", re.compile(r"/voice/voiceprint(/sound)?")),
+    ("DELETE", re.compile(r"/voice/voiceprint(/reading)?")),
 )
 
 

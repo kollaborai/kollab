@@ -4,11 +4,10 @@ import { MENU_CARDS } from "../src/components/shell/MenuHoverCard";
 import { useIsMobile } from "../src/hooks/use-mobile";
 
 describe("shell look (#1942)", () => {
-  it("registers explanatory cards for both microphone states", () => {
-    expect(MENU_CARDS.voiceStart.title).toBe("Start Voice");
-    expect(MENU_CARDS.voiceStart.description).toMatch(/microphone/i);
-    expect(MENU_CARDS.voiceStop.title).toBe("Stop Listening");
-    expect(MENU_CARDS.voiceStop.description).toMatch(/voice off/i);
+  it("registers explanatory cards for what the microphone does", () => {
+    expect(MENU_CARDS.voiceMute.description).toMatch(/hears you/i);
+    expect(MENU_CARDS.voiceUnmute.description).toMatch(/cannot hear you/i);
+    expect(MENU_CARDS.voiceOff.description).toMatch(/keep typing/i);
   });
 
   it("uses the matchMedia mobile state on its first render", () => {

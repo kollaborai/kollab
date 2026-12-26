@@ -19,6 +19,8 @@ RECORDING_LEASE_SECONDS = 15.0
 # So a room on a busy computer may stand still for up to a minute and lose nothing (#3504).
 ROOM_LEASE_SECONDS = 60.0
 MAX_REQUEST = 128 * 1024
+# The engine to a room that wants a link to another computer: it is on, and its voice service only starts (#904).
+VOICE_STARTING = "voice_starting"
 
 
 def service_root() -> Path:
@@ -37,18 +39,31 @@ def socket_path(root: Path) -> Path:
     return path
 
 
+def link_socket_path(root: Path) -> Path:
+    """Where a room on another of the person's computers comes in (speech_link.py)."""
+    return root / "link.sock"
+
+
 def want_setup(root: Path) -> None:
     """Whoever waits for the voice setup says so again and again; the setup ends when nobody does (#2975)."""
     with contextlib.suppress(OSError):  # no voice folder: nothing to wait for
         (root / "wanted").touch()
 
 
+STOPPED_SECONDS = 2.0  # whoever waits says so every second
+
+
+def stop_setup(root: Path) -> None:
+    """End the voice setup now, unless somebody else still waits for it and says so again (#2976)."""
+    (root / "wanted").unlink(missing_ok=True)
+
+
 class SetupWanted:
-    """True until want_setup has been silent for that long. The computer's sleep does not count."""
+    """True until want_setup has been silent for that long, or until stop_setup. The computer's sleep does not count."""
 
     def __init__(self, root: Path, seconds: float):
         self.path, self.seconds = root / "wanted", seconds
-        self.mark, self.since = None, time.monotonic()
+        self.mark, self.since, self.patience = None, time.monotonic(), seconds
 
     def __call__(self) -> bool:
         try:
@@ -57,7 +72,8 @@ class SetupWanted:
             mark = None
         if mark != self.mark:
             self.mark, self.since = mark, time.monotonic()
-        return time.monotonic() - self.since < self.seconds
+            self.patience = self.seconds if mark else min(self.seconds, STOPPED_SECONDS)
+        return time.monotonic() - self.since < self.patience
 
 
 def end_setup_processes() -> None:

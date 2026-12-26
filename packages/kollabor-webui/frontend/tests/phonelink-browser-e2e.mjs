@@ -239,13 +239,13 @@ try {
   await page.getByRole("textbox", { name: "Message input" }).fill("/voice");
   await page.getByText("Voice", { exact: true }).first().waitFor({ state: "visible" });
   await page.getByRole("textbox", { name: "Message input" }).fill("");
-  await page.getByRole("button", { name: "Start voice mode" }).click();
+  await page.getByRole("button", { name: "Talk", exact: true }).click();
   await waitForMetrics((metrics) => metrics.voice_mic_frames >= 2 && metrics.voice_mic_nonzero);
   await page.waitForFunction(() => window.__phoneAudioPlayed > 0, null, { timeout: 15000 });
-  await page.getByText("Speaking", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Mute", exact: true }).waitFor();
   const beforeMute = await control("GET", "/metrics");
-  await page.getByRole("button", { name: "Microphone" }).click();
-  await page.getByText("Microphone muted", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  await page.getByRole("button", { name: "Unmute", exact: true }).waitFor();
   await page.waitForFunction(() => window.__phoneMicTracks?.[0]?.stopCount > 0);
   const muteStarted = await waitForMetrics((metrics) =>
     metrics.voice_mic_silent_frames > beforeMute.voice_mic_silent_frames,
@@ -262,8 +262,8 @@ try {
   assert.ok(playbackWhileMuted > playbackAtMuteStart, "assistant audio keeps playing while the microphone is muted");
   await shot("phonelink-call-muted-390");
 
-  await page.getByRole("button", { name: "Microphone" }).click();
-  await page.getByText("Microphone on", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Unmute", exact: true }).click();
+  await page.getByRole("button", { name: "Mute", exact: true }).waitFor();
   await page.waitForFunction(() => window.__phoneMicTracks?.length > 1 &&
     window.__phoneMicTracks[1].track.readyState === "live");
   const resumedMetrics = await waitForMetrics((metrics) =>
@@ -271,12 +271,12 @@ try {
   );
   assert.ok(resumedMetrics.voice_mic_frames > mutedMetrics.voice_mic_frames, "the live mic resumes after unmute");
   await shot("phonelink-call-unmuted-390");
-  await page.getByRole("button", { name: "Stop voice room" }).click();
+  await page.getByRole("button", { name: "Turn voice off" }).click();
   await waitForMetrics((metrics) => metrics.voice_closes > 0);
   const voiceMetrics = await control("GET", "/metrics");
-  await page.getByRole("button", { name: "Start voice mode" }).click();
+  await page.getByRole("button", { name: "Talk", exact: true }).click();
   await waitForMetrics((metrics) => metrics.voice_mic_frames > voiceMetrics.voice_mic_frames);
-  await page.getByRole("button", { name: "Stop voice room" }).click();
+  await page.getByRole("button", { name: "Turn voice off" }).click();
   const finalVoiceMetrics = await waitForMetrics((metrics) => metrics.voice_closes >= 2);
   console.error("PHONE_AUDIO_E2E", JSON.stringify({ micFrames: finalVoiceMetrics.voice_mic_frames, nonzero: finalVoiceMetrics.voice_mic_nonzero, closes: finalVoiceMetrics.voice_closes, playbackBytes: await page.evaluate(() => window.__phoneAudioPlayed) }));
   await page.getByText("synthetic-history-170", { exact: false }).first().waitFor({

@@ -37,9 +37,10 @@ content, `thread_id=binding.thread_id`, and
 `origin_context.source="livekit_voice"`; it then follows ordinary hooks,
 history, identity, admission, tools, and permissions. The same bound thread is
 used across voice turns; SessionRouter never creates a thread per utterance. A
-null `thread_id` is passed as null, preserving ordinary Engine default behavior. Assistant output is
-read from the same conversation's Engine events, represented by the canonical
-`VoiceTranscriptChunk`, and passed through `SpeechOutputPolicy` before TTS.
+null `thread_id` is passed as null, preserving ordinary Engine default behavior. The agent answers
+with its speak tool: each line comes out of `GET /voice/sessions/{id}/speech` as speech-ready sentences,
+and its written reply is never spoken (#3506). `talk_over`, `heard` and `missed` on the request say which
+line of the agent the user talked over.
 
 ## AUTHORIZED SELECTED-SESSION ROUTE
 

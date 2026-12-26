@@ -11,7 +11,7 @@ import pytest
 from kollabor.llm import llm_coordinator as coordinator_module
 from kollabor.llm.llm_coordinator import LLMService as LLMCoordinator
 from kollabor.llm.streaming_handler import StreamingHandler
-from kollabor.llm.voice_turn import voice_provider, with_overlay
+from kollabor.llm.voice_turn import voice_provider
 from kollabor_events.data_models import ConversationMessage
 from tests.unit.llm.voice_admission_helpers import make_voice_origin_context, revoke_voice_admission_context
 
@@ -63,6 +63,16 @@ def handler(api, origin, profiles=None):
     )
 
 
+def pick(api, profiles, model):
+    """The Voice column names a Profile that runs `model` on the provider "fast-voice"."""
+    config = {
+        "kollabor.llm.loadouts": {"quick": {"provider_profile": "fast-voice", "model": model}},
+        "kollabor.llm.jobs": {"voice": {"use": "quick"}},
+    }
+    api.config = SimpleNamespace(get=lambda key, default=None: config.get(key, default))
+    profiles.list_profiles = lambda: []
+
+
 async def call(streaming, history):
     event = asyncio.Event()
     event.set()
@@ -77,21 +87,16 @@ def history():
 
 
 @pytest.mark.asyncio
-async def test_voice_turn_gets_overlay_and_reasoning_for_that_call_only():
+async def test_voice_turn_gets_its_reasoning_for_that_call_only():
     api, stored = FakeApi(), history()
     # voice settings ride on the context next to the capability's identity fields
-    origin = {
-        **make_voice_origin_context(),
-        "voice_prompt_overlay": "Speak out loud.",
-        "voice_reasoning": "off",
-    }
+    origin = {**make_voice_origin_context(), "voice_reasoning": "off"}
     try:
         await call(handler(api, origin), stored)
         sent = api.calls[0]
-        assert sent["history"][0].content == "You are Lapis.\n\nSpeak out loud."
+        assert sent["history"] is stored  # the system prompt stays as it is (#3506)
         # no effort field would be the model's default, so "off" is the lowest level
         assert sent["effort"] == "low"
-        assert stored[0].content == "You are Lapis."  # the stored history never changes
         assert api._provider.config.effort == "high"  # and chat's effort comes back
     finally:
         revoke_voice_admission_context(origin)
@@ -124,39 +129,11 @@ async def test_normal_chat_is_untouched():
     api, stored = FakeApi(), history()
     await call(handler(api, None), stored)
     # a context that merely claims to be voice has no capability behind it
-    forged = {"source": "livekit_voice", "voice_prompt_overlay": "Speak.", "voice_reasoning": "off"}
+    forged = {"source": "livekit_voice", "voice_reasoning": "off"}
     await call(handler(api, forged), stored)
     for sent in api.calls:
         assert sent["history"] is stored and sent["effort"] == "high" and sent["profile"] == "chat"
     assert api.reinitialized == []
-
-
-@pytest.mark.asyncio
-async def test_voice_profile_applies_to_the_voice_call_and_chat_profile_returns():
-    api = FakeApi()
-    # the voice profile is part of the capability's identity, so it is bound to it
-    origin = make_voice_origin_context(voice_provider_profile_id="fast-voice")
-    try:
-        await call(handler(api, origin), history())
-        assert api.calls[0]["profile"] == "fast-voice"
-        assert api.reinitialized == ["fast-voice", "chat"]
-        assert api._profile.name == "chat"
-    finally:
-        revoke_voice_admission_context(origin)
-
-
-@pytest.mark.asyncio
-async def test_voice_profile_equal_to_the_active_one_switches_nothing():
-    api = FakeApi()
-    async with voice_provider(api, None, {"voice_provider_profile_id": "chat"}):
-        pass
-    assert api.reinitialized == []
-
-
-def test_overlay_without_a_system_prompt_adds_one_and_empty_overlay_changes_nothing():
-    bare = [{"role": "user", "content": "hi"}]
-    assert with_overlay(bare, "Speak.")[0] == {"role": "system", "content": "Speak."}
-    assert with_overlay(bare, "") is bare
 
 
 # --- the hidden greeting turn ------------------------------------------------------
@@ -206,9 +183,10 @@ async def test_request_identity_is_captured_inside_voice_provider_and_survives_r
     chat, voice = stored_profile("chat"), stored_profile("fast-voice")
     api = real_api_service(tmp_path, chat, monkeypatch)
     profiles = SimpleNamespace(get_profile=lambda name: {"fast-voice": voice}.get(name))
+    pick(api, profiles, "fast-voice")
     api._call_llm = AsyncMock(return_value="ok")
 
-    async with voice_provider(api, profiles, {"voice_provider_profile_id": "fast-voice"}):
+    async with voice_provider(api, profiles, {}):
         await api.call_llm(conversation_history=[])
         captured = api.last_call_identity
 
@@ -218,10 +196,10 @@ async def test_request_identity_is_captured_inside_voice_provider_and_survives_r
 
 
 @pytest.mark.asyncio
-async def test_streaming_quick_model_snapshot_survives_restore_and_prices_that_model(
+async def test_streaming_voice_model_snapshot_survives_restore_and_prices_that_model(
     tmp_path, monkeypatch
 ):
-    """The real queue bills a Quick Model call after StreamingHandler restores chat."""
+    """The real queue bills a voice model call after StreamingHandler restores chat."""
     from unittest.mock import AsyncMock
 
     from kollabor_ai.cost_calculator import calculate_cost
@@ -246,7 +224,7 @@ async def test_streaming_quick_model_snapshot_survives_restore_and_prices_that_m
         api.last_token_usage = {"prompt_tokens": 1000, "completion_tokens": 500}
         api.last_token_usage_is_estimated = False
         api.last_stop_reason = "stop"
-        return "Quick Model response"
+        return "Voice model response"
 
     api._call_llm = AsyncMock(side_effect=provider_call)
     quick_profile.get_provider.return_value = "openai"
@@ -377,9 +355,9 @@ async def test_voice_cleanup_does_not_restore_over_a_model_choice_made_mid_turn(
     in_turn, resume = asyncio.Event(), asyncio.Event()
 
     async def voice_turn() -> None:
-        voice = {"voice_provider_profile_id": "fast-voice"}
         pm = SimpleNamespace(get_profile=lambda name: ModelProfile(name, "voice-model"))
-        async with voice_provider(api, pm, voice):
+        pick(api, pm, "voice-model")
+        async with voice_provider(api, pm, {}):
             in_turn.set()
             await resume.wait()  # paused before cleanup
 
@@ -402,7 +380,8 @@ async def test_voice_cleanup_still_restores_chat_when_nothing_changed_mid_turn()
     api = ModelApi()
     original = api._profile
     pm = SimpleNamespace(get_profile=lambda name: ModelProfile(name, "voice-model"))
-    async with voice_provider(api, pm, {"voice_provider_profile_id": "fast-voice"}):
+    pick(api, pm, "voice-model")
+    async with voice_provider(api, pm, {}):
         assert api._provider.model == "voice-model"
     assert api._profile is original
     assert api._provider.model == "original"
@@ -459,10 +438,11 @@ async def test_voice_cleanup_keeps_a_switch_to_the_profile_the_turn_runs_on(tmp_
     chat, fast = stored_profile("chat"), stored_profile("fast-voice")
     api = real_api_service(tmp_path, chat, monkeypatch)
     profiles = SimpleNamespace(get_profile=lambda name: {"fast-voice": fast}.get(name))
+    pick(api, profiles, "fast-voice")
     in_turn, resume = asyncio.Event(), asyncio.Event()
 
     async def voice_turn() -> None:
-        async with voice_provider(api, profiles, {"voice_provider_profile_id": "fast-voice"}):
+        async with voice_provider(api, profiles, {}):
             in_turn.set()
             await resume.wait()
 
@@ -507,8 +487,9 @@ async def test_voice_cleanup_restores_chat_after_an_oauth_rebuild_mid_turn(tmp_p
 
     monkeypatch.setattr(api, "_refresh_oauth_token", refresh)
     profiles = SimpleNamespace(get_profile=lambda name: {"fast-voice": fast}.get(name))
+    pick(api, profiles, "rebuilt")
 
-    async with voice_provider(api, profiles, {"voice_provider_profile_id": "fast-voice"}):
+    async with voice_provider(api, profiles, {}):
         assert api._profile is fast
         built.clear()
         rejected = fast.api_key

@@ -56,14 +56,18 @@ async def request_device_settings(session, operation: str, data: dict) -> dict:
     if not session.device or binding is None:
         raise HTTPException(409, "Reopen the remote agent to load its settings")
     socket, peer, agent_id = binding
+    return await ask_device(socket, session.session_id, operation, data, peer=peer, agent_id=agent_id)
+
+
+async def ask_device(socket: str, handle: str, operation: str, data: dict, **agent: str) -> dict:
+    """One operation on the computer that runs the agent `handle`, through the agent here that listens on `socket`."""
     try:
         reply = await local_relay_rpc(
             socket, "relay.agent_settings",
             {
                 "engine_token": get_token() or read_token_from_disk(),
-                "handle": session.session_id,
-                "peer": peer,
-                "agent_id": agent_id,
+                "handle": handle,
+                **agent,
                 "operation": operation,
                 "data": data,
             },

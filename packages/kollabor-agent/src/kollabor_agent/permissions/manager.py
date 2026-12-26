@@ -634,6 +634,9 @@ class PermissionManager:
         if self._approval_mode == ApprovalMode.TRUST_ALL:
             return False
 
+        if tool_type == "speak":
+            return False  # only the agent's own words, and how it asks for a yes (#3506)
+
         if self._approval_mode == ApprovalMode.CONFIRM_ALL:
             return True
 
