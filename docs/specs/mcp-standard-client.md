@@ -1115,7 +1115,10 @@ streams, or a real provider; the keyring in the process fixture is simulated.
   The experimental route now uses that coordinator. Fixtures exercise matching
   and same-name unrelated sessions, changed settings or daemon image,
   cancellation, remote-device exclusion, and a timed-out RPC delivered later.
-  They do not establish installed-daemon, abrupt-crash or real-keyring behavior.
+  An in-process fixture also exercises the engine's attach client and agent
+  socket server over a Unix socket, through the removal route and RPC handler.
+  These fixtures do not establish installed-daemon, abrupt-crash, Windows or
+  real-keyring behavior.
 - Delete only the inventoried generations and their legacy records. Keep the
   inventory and active pointer until all corresponding secret removals have been
   confirmed in every applicable store; an unavailable keyring, locked vault,

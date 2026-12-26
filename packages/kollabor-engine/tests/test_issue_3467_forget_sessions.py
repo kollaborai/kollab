@@ -1,6 +1,9 @@
 """Experimental sign-in removal drains only the intended local sessions."""
 
 import asyncio
+import os
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -8,6 +11,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from kollabor_engine import server as engine_server
+from kollabor_engine.daemon_pool import DaemonHandle
 from kollabor_engine.routes import mcp
 
 import kollabor_agent.mcp_integration as integration_module
@@ -19,6 +23,8 @@ from kollabor.state.remote import RemoteStateService
 from kollabor_agent.mcp_connection_lease import MCPConnectionBusy, MCPConnectionRegistry
 from kollabor_rpc import RpcCallerContext, RpcServer
 from kollabor_rpc.errors import RpcTimeoutError
+from kollabor_tui.display_tap import DisplayTap
+from plugins.hub.messenger import AgentSocketServer
 
 
 @pytest.fixture
@@ -131,6 +137,41 @@ async def test_removal_drains_matching_session_through_daemon_rpc(context):
     assert "fixture" not in integration.server_connections
     connection.close.assert_awaited_once()
     assert not vault
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix socket transport fixture")
+@pytest.mark.asyncio
+async def test_removal_drains_through_attached_agent_socket(context, monkeypatch):
+    client, vault, sessions, _integrations, _root = context
+    endpoint, revision = await create_registered(client)
+    integration, connection = await add_session(context, "agent", endpoint)
+    rpc_server = RpcServer()
+    register_state_handlers(rpc_server, sessions["agent"].state, daemon_image="fixture-image")
+    socket_dir = Path(tempfile.mkdtemp(prefix="k3467sock-", dir="/tmp"))
+    monkeypatch.setattr("plugins.hub.messenger.get_socket_dir", lambda: socket_dir)
+
+    async def on_message(_message):
+        pass
+
+    server = AgentSocketServer(agent_id="fixture-image", on_message=on_message)
+    server._rpc_server = rpc_server
+    server._display_tap = DisplayTap(history_size=10)
+    handle = DaemonHandle("fixture-session", "fixture-agent", None)
+    try:
+        path = await server.start()
+        await handle.connect(path)
+        assert handle._daemon_image == "fixture-image"
+        sessions["agent"].state = handle.state
+        sessions["agent"].daemon = handle
+        response = await client.post("/mcp/servers/fixture/forget-authorization", json={"revision": revision})
+        assert response.status_code == 200
+        assert "fixture" not in integration.server_connections
+        connection.close.assert_awaited_once()
+        assert not vault
+    finally:
+        await handle.close(stop_process=False)
+        await server.stop()
+        socket_dir.rmdir()
 
 
 @pytest.mark.asyncio
