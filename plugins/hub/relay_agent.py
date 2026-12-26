@@ -44,6 +44,7 @@ from .network_attach import ATTACH_METHODS, AttachRefused, NetworkAttach
 from .network_control import HALT_METHOD, HaltSync
 from .network_members import METHOD as MEMBERS_METHOD
 from .network_members import MembershipSync
+from .relay_client import PeerSessionEvent
 from .relay_commands import RelayCommands
 from .relay_conversations import (
     AGENT_ID,
@@ -302,6 +303,7 @@ class RelayAgentBridge:
         self._directory_task = None
         self._next_directory = 0.0
         self._next_busy_directory = 0.0
+        self._arrived_peers: set[str] = set()  # came (back) and were not asked for their agents yet
         self._next_outbox = 0.0
         self._next_event_wake = 0.0
         self._outbox_lock = asyncio.Lock()
@@ -745,10 +747,19 @@ class RelayAgentBridge:
                 continue
         return rows
 
+    def _on_peer_session(self, event: PeerSessionEvent) -> None:
+        """A computer that wakes up is asked now, or it counts as off for up to 15 seconds."""
+        if event.kind in ("peer_appeared", "peer_session_changed"):
+            self._arrived_peers.add(event.peer_key)
+            self._next_busy_directory = 0.0
+        else:
+            self._arrived_peers.discard(event.peer_key)
+
     def _busy_peers(self) -> list[str]:
-        """Peers whose last roster shows an agent at work: a tool, or working/thinking."""
+        """Peers whose last roster shows an agent at work (a tool, or working/thinking), and those that just came."""
         return sorted(
-            {
+            self._arrived_peers
+            | {
                 peer_key
                 for (_session, peer_key, _peer_session), (_read, rows) in self._cache.items()
                 if any(
@@ -1250,6 +1261,7 @@ class RelayAgentBridge:
                 self.commands.client, self.commands.client._store.key.encode()
             )
             self.commands.client.set_request_handler(self._receive)
+            self.commands.client.add_peer_session_listener(self._on_peer_session)
             # Halts first: a machine that comes back hears an active halt
             # before any sealed config (spec "Reaching Offline Devices").
             self.make_halt_sync().start()
@@ -3233,6 +3245,7 @@ class RelayAgentBridge:
                 ):
                     if params.get("cached"):
                         continue
+                    self._arrived_peers.discard(peer_key)
                     if self.secure_transport is None:
                         raise RelayError("secure directory transport is unavailable")
                     try:

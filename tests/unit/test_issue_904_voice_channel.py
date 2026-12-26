@@ -18,6 +18,7 @@ from plugins.hub.relay_agent import RelayAgentBridge
 from plugins.hub.relay_state import RelayError
 from plugins.hub.secure_conversation import MAX_WIRE_PACKET_BYTES
 from tests.unit.test_network_attach import Pair, _opened
+from tests.unit.test_network_members import approve_all, close_net, make_net
 from tests.unit.test_relay_agent_bridge import handle
 
 
@@ -140,7 +141,7 @@ async def test_a_talk_ends_when_trust_is_taken_back(devices):
 
 @pytest.mark.asyncio
 async def test_both_ends_may_close_at_once():
-    """A talk ends on both ends. Each one waited until the other had heard of it, and all else between the two waited too."""
+    """A talk ends on both ends. Each waited until the other heard of it, and all else between the two waited too."""
     pair = Pair(latency=0.05)
     await pair.start_agent()
     await _opened(pair)
@@ -212,3 +213,33 @@ async def test_another_agent_here_passes_it_on_to_the_one_with_the_network(monke
 
     reply = await RelayAgentBridge._rpc_voice_link(Window(), {"engine_token": "engine", "handle": "onyx@studio"})
     assert reply == {"socket_path": "/tmp/one.sock"} and asked == [("relay.voice_link", "onyx@studio")]
+
+
+@pytest.mark.asyncio
+async def test_a_computer_that_comes_back_is_seen_at_once(tmp_path):
+    """Its agents and its voice were off for everybody until the next full read, up to 15 seconds."""
+    wire, nodes = await make_net(tmp_path, "mac", "srv-b", "srv-c")
+    a, b, c = nodes
+    approve_all(*nodes)
+
+    def relay_names(*there):
+        a.client._set_peers(
+            {"type": "peers", "peers": [{"key": n.key, "session": n.client._session_id} for n in there]}
+        )
+
+    async def seen():
+        return {row["device"] for row in await a.bridge.remote_agents()}
+
+    try:
+        await a.bridge._rpc_directory({"peer": ""})
+        assert await seen() == {"srv-b", "srv-c"} and not a.bridge._busy_peers()
+        relay_names(c)
+        assert not a.bridge._busy_peers(), "nobody asks one that is off"
+        b.client._session_id = "f" * 32
+        a.bridge._next_busy_directory = float("inf")
+        relay_names(b, c)
+        assert a.bridge._busy_peers() == [b.key] and a.bridge._next_busy_directory == 0
+        await a.bridge._refresh_busy_peers(a.bridge._busy_peers())
+        assert await seen() == {"srv-b", "srv-c"} and not a.bridge._busy_peers(), "and asked once"
+    finally:
+        await close_net(wire, nodes)
