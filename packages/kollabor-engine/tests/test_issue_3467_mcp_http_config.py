@@ -113,7 +113,8 @@ async def test_session_can_connect_server_added_after_agent_started(monkeypatch)
 
     from kollabor.state.local import LocalStateService
 
-    integration = SimpleNamespace(mcp_servers={}, session_servers={})
+    lock = asyncio.Lock()
+    integration = SimpleNamespace(mcp_servers={}, session_servers={}, _mcp_reload_lock=lambda: lock)
     integration._load_mcp_config = lambda: integration.mcp_servers.update(
         {
             "new": {"type": "http", "url": "https://example.com/mcp", "enabled": False},

@@ -67,10 +67,12 @@ async def test_session_connect_keeps_saved_disabled_server_disabled(tmp_path, mo
     manager.save_config(
         {"servers": {"memory": {"command": "memory-server", "enabled": False}}}
     )
+    lock = asyncio.Lock()
     integration = SimpleNamespace(
         mcp_servers={"memory": {"command": "memory-server", "enabled": False}},
         session_servers={},
         connect_mcp_server=_noop,
+        _mcp_reload_lock=lambda: lock,
     )
     state = LocalStateService(SimpleNamespace(mcp_integration=integration), None)
     state._mcp_manager = lambda: manager
