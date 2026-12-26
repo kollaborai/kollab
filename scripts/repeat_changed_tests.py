@@ -86,8 +86,9 @@ def run_test_file(
         "-m",
         "not quarantine",
         *(["-o", "asyncio_mode=auto"] if path.startswith(PACKAGE_SUITES) else []),  # as ci.yml runs them
-        # As the unit shards run them; the option is defined in tests/conftest.py, so root suite only.
-        # conftest refuses it outside GitHub-hosted CI, so local runs leave host scans skipped.
+        # Host scans stay with the unit suite: a live integration file takes minutes per run, and twenty
+        # runs do not fit this job. ci.yml runs those files once per change in the supporting Python job.
+        # conftest refuses the option outside GitHub-hosted CI, so local runs leave host scans skipped.
         *(["--allow-host-process-enumeration"] if host_scans and path.startswith(f"{ROOT_UNIT_SUITE}/") else []),
         path,
     ]
