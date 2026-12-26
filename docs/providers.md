@@ -300,6 +300,9 @@ Optional headers for OpenRouter rankings:
 
 ## Custom / OpenAI-Compatible
 
+Servers may omit token usage or return it as null. Responses still succeed;
+unreported prompt and completion token counts are treated as unknown.
+
 Any OpenAI-compatible endpoint: Ollama, LM Studio, vLLM, or custom APIs.
 
 ### Environment Variables

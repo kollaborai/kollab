@@ -4,8 +4,15 @@ import ctypes
 import errno
 import os
 import struct
+import sys
 
 import psutil
+
+_LIBPROC = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True) if sys.platform == "darwin" else None
+if _LIBPROC is not None:
+    _LIBPROC.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+    _LIBPROC.proc_pidfdinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+    _LIBPROC.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
 
 
 class _FD(ctypes.Structure):
@@ -14,7 +21,6 @@ class _FD(ctypes.Structure):
 
 def _libproc_pids(lib):
     """List PIDs independently of psutil's process-table enumeration."""
-    lib.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
     ctypes.set_errno(0)
     count = lib.proc_listallpids(None, 0)
     if count <= 0:
@@ -43,13 +49,15 @@ def _libproc_processes(lib):
             continue
 
 
-def pty_holders(path: str, identity: tuple[int, int], earliest: float, processes=None):
+def pty_holders(path: str, identity: tuple[int, int], earliest: float, processes=None, owned=()):
     """Return identity-checked same-user processes holding the allocated slave vnode."""
-    lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-    lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
-    lib.proc_pidfdinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+    lib = _LIBPROC
+    if lib is None:
+        raise OSError("libproc is unavailable")
     for process in _libproc_processes(lib) if processes is None else processes:
         try:
+            if process.pid in owned or process in owned:
+                continue
             if process.pid == os.getpid() or process.uids().real != os.getuid() or process.create_time() < earliest:
                 continue
             size = lib.proc_pidinfo(process.pid, 1, 0, None, 0)  # PROC_PIDLISTFDS

@@ -4,12 +4,13 @@ import {
   biometricLabel,
   readBiometricSettings,
   saveBiometricSettings,
+  type BiometricLabel,
   type BiometricSettings,
 } from "@/phonelink/biometric";
 
 export function BiometricSettingsPanel() {
   const [settings, setSettings] = useState(() => readBiometricSettings(true));
-  const [label, setLabel] = useState<"Face ID" | "Fingerprint">("Face ID");
+  const [label, setLabel] = useState<BiometricLabel>("Face ID");
 
   useEffect(() => {
     let active = true;

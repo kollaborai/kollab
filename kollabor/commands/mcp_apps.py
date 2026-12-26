@@ -70,7 +70,7 @@ def _listing(service: AppsService, rows: list[dict], limit: int | None = None) -
 def _registry_listing(found: dict) -> str:
     """MCP Registry hits. The "not reviewed" note is said once, not on every line."""
     lines = ["MCP Registry"]
-    lines += [_line({**row, "note": "" if row["note"] == NOT_REVIEWED else row["note"]}) for row in found["rows"]]
+    lines += [_line({**row, "note": row["note"].replace(NOT_REVIEWED, "").strip()}) for row in found["rows"]]
     if found["note"]:
         lines.append(f"  {found['note']}")
     if any(row["state"] == "available" for row in found["rows"]):

@@ -16,9 +16,10 @@ export interface SearchResult {
 
 interface SearchPanelProps {
   workspace: string;
+  onFileSelect?: () => void;
 }
 
-export function SearchPanel({ workspace }: SearchPanelProps) {
+export function SearchPanel({ workspace, onFileSelect }: SearchPanelProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -88,6 +89,7 @@ export function SearchPanel({ workspace }: SearchPanelProps) {
   const handleResultClick = useCallback(
     async (result: SearchResult) => {
       if (!activePaneId) return;
+      onFileSelect?.();
 
       // construct full path from relative path
       const fullPath = result.path.startsWith("/")
@@ -98,7 +100,7 @@ export function SearchPanel({ workspace }: SearchPanelProps) {
       // reveal the match once the file is open
       if (opened) setPendingReveal({ path: fullPath, line: result.line, column: result.column });
     },
-    [activePaneId, workspace, setPendingReveal],
+    [activePaneId, onFileSelect, workspace, setPendingReveal],
   );
 
   // group results by file

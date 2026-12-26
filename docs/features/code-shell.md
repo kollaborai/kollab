@@ -10,7 +10,8 @@ The web UI's session panel has three views beside Chat, Trajectory and Gallery. 
 The daemon of the session serves all three. A session opened from another computer shows that computer's files, its git
 repository and its shell, the same ones its user gets. Design and wire contract: `docs/specs/floating-code-shell.md`.
 Terminal output is pushed over the attached daemon stream, so an idle terminal makes no polling RPCs. Engine terminal links
-are owned by the app lifecycle and end promptly when their request, session, or app closes.
+are owned by the app lifecycle and end promptly when their request, session, or app closes. On macOS, background
+process discovery runs at most once per second per terminal; closing a terminal checks more frequently while reaping jobs.
 Direct terminal WebSocket connections complete their handshake before the socket's auth message is checked.
 
 The Git and Code views stay mounted so open files and shells survive switching back to Chat, but their background Git
@@ -162,3 +163,5 @@ the same daemon would refuse the request again.
 ## Worktrees
 
 The Code and Git views list the agent computer's linked Git worktrees in the folder selector, which can also browse any readable folder on that computer. A single delivered assignment that names an available linked worktree opens it initially. When no unique assignment is available, the daemon's folder opens first. Selecting a folder changes the editor and Git view; terminal shells still start in the daemon's folder.
+
+On a phone, Git opens with the list of changes. A tap on a file or a commit opens it and closes the list; the button beside the word **Git** shows the list again. The buttons that stage and unstage a file always show on a touch screen.
