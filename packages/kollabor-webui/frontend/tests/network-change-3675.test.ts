@@ -47,4 +47,13 @@ describe("the files of a test's page", () => {
     await expect((await requestsOf())("/src/main.tsx", "script", gone)).rejects.toThrow("closed");
     await expect((await requestsOf(true))("/src/main.tsx", "script", gone)).resolves.toBeDefined();
   });
+
+  it.each([
+    "route.fulfill: Fetch response has been disposed",
+    "route.fetch: Request context disposed.",
+    "route.fetch: Target page, context or browser has been closed",
+  ])("ignores a file that is on its way while the browser closes: %s", async (message) => {
+    const closing = async () => { throw new Error(message); };
+    await expect((await requestsOf())("/src/main.tsx", "script", closing)).resolves.toBeDefined();
+  });
 });
