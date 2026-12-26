@@ -1,5 +1,5 @@
 import { answerNotedPermission } from "@/permission-respond";
-import { whenPhoneUnlocked } from "@/phonelink/biometric";
+import { isBiometricApprovalRequiredError, whenPhoneUnlocked } from "@/phonelink/biometric";
 import { nativeNotifications, notificationTapQueue, answerFromNotification } from "@/phonelink/notifications";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
@@ -357,6 +357,13 @@ function SessionViews({ session, shown, setView, refreshSignal, agentIsCurrent, 
   </>;
 }
 
+/** What the chat says when a button on a notification did not answer the command. */
+const ANSWER_NOTICES: Record<string, (agent: string) => string> = {
+  stale: (agent) => `${agent} no longer waits for this approval.`,
+  unsent: () => "Couldn't send the decision. If the command still waits, answer it here.",
+  offline: () => "Your computer is offline. Nothing was approved.",
+};
+
 function RuntimeShell({
   session,
   profiles,
@@ -520,11 +527,7 @@ function RuntimeShell({
       </ShellHeader>
       {notificationNotice ? (
         <NoticeBar onDismiss={onDismissNotificationNotice}>
-          {notificationNotice === "stale"
-            ? `${sessionLabel} no longer waits for this approval.`
-            : notificationNotice === "unsent"
-              ? "Couldn't send the decision. If the command still waits, answer it here."
-              : "Your computer is offline. Nothing was approved."}
+          {ANSWER_NOTICES[notificationNotice]?.(sessionLabel) ?? notificationNotice}
         </NoticeBar>
       ) : null}
       <div data-slot="session-background" className="flex min-h-0 flex-1 dark:bg-black">
@@ -1909,7 +1912,12 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           if (result && result !== "answered" && activeIdRef.current === sessionId) {
             setNotificationNotice({ session: sessionId, text: result });
           }
-        } catch { /* Authentication was cancelled; leave the card open. */ }
+        } catch (reason) {
+          // Nothing was sent. The card stays open and says the same after a tap on its own button.
+          if (isBiometricApprovalRequiredError(reason) && activeIdRef.current === sessionId) {
+            setNotificationNotice({ session: sessionId, text: reason.message });
+          }
+        }
       })();
     });
     notificationQueue.current = queue;
