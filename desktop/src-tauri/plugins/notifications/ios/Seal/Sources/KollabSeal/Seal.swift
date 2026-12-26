@@ -7,6 +7,7 @@ public struct NotificationMessage: Decodable {
     public let body: String
     public let session: String
     public let kind: String
+    public let approval: String?
 }
 
 public enum SealError: Error {

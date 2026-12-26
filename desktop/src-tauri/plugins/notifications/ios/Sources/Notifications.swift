@@ -6,11 +6,11 @@ import UIKit
 import UserNotifications
 import WebKit
 
-private struct Opened: Encodable { let session: String? }
+private struct Opened: Encodable { let session: String?; let approval: String?; let answer: String?; let at: Double? }
 
 final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
     private var waiting: [Invoke] = []
-    private var opened: String?
+    private var opened: Opened?
     private var generation = 0
     private var appDelegate: UIApplicationDelegate?
     private let service = "ai.kollabor.kollab.notifications"
@@ -48,6 +48,10 @@ final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
             let status = SecItemDelete(query as CFDictionary)
             UserDefaults.standard.set(status == errSecSuccess || status == errSecItemNotFound, forKey: installed)
         }
+        let allow = UNNotificationAction(identifier: "allow", title: "Allow once", options: [.foreground])
+        let deny = UNNotificationAction(identifier: "deny", title: "Deny", options: [.foreground, .destructive])
+        let category = UNNotificationCategory(identifier: "approval", actions: [allow, deny], intentIdentifiers: [])
+        UNUserNotificationCenter.current().setNotificationCategories([category])
         UNUserNotificationCenter.current().delegate = self
         guard let delegate = UIApplication.shared.delegate else { return }
         let cls: AnyClass = object_getClass(delegate)!
@@ -140,14 +144,18 @@ final class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
     }
     @objc func takeOpened(_ invoke: Invoke) {
         DispatchQueue.main.async {
-            let session = self.opened; self.opened = nil
-            invoke.resolve(Opened(session: session))
+            let opened = self.opened; self.opened = nil
+            invoke.resolve(opened ?? Opened(session: nil, approval: nil, answer: nil, at: nil))
         }
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) { completionHandler([]) }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         if let session = response.notification.request.content.userInfo["session"] as? String {
-            DispatchQueue.main.async { self.opened = session; self.trigger("opened", data: ["session": session]) }
+            let action = response.actionIdentifier
+            let answer = action == "allow" || action == "deny" ? action : nil
+            let approval = response.notification.request.content.userInfo["approval"] as? String
+            let opened = Opened(session: session, approval: approval, answer: answer, at: Date().timeIntervalSince1970 * 1000)
+            DispatchQueue.main.async { self.opened = opened; self.trigger("opened", data: ["session": session]) }
         }
         completionHandler()
     }

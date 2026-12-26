@@ -29,6 +29,10 @@ final class NotificationService: UNNotificationServiceExtension {
         content.body = message.body
         content.threadIdentifier = message.session
         content.userInfo = ["session": message.session, "kind": message.kind]
+        if let approval = message.approval, !approval.isEmpty {
+            content.categoryIdentifier = "approval"
+            content.userInfo["approval"] = approval
+        }
         finish(content)
     }
 
