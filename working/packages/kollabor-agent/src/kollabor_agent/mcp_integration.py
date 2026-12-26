@@ -1,0 +1,2113 @@
+"""MCP (Model Context Protocol) integration for LLM core service.
+
+Provides integration with MCP servers for tool discovery and execution,
+enabling the LLM to interact with external tools and services.
+
+Implements MCP JSON-RPC 2.0 protocol over stdio for:
+- Server initialization handshake
+- tools/list for tool discovery
+- tools/call for tool execution
+"""
+
+import asyncio
+import json
+import logging
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import uuid
+from contextlib import suppress
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
+from kollabor_config.config_utils import (
+    get_config_directory_candidates,
+    get_local_config_directory,
+)
+from kollabor_events.models import EventType
+
+from .runtime import get_agent_tool_scope, room_reply_allowed_by_run
+
+if TYPE_CHECKING:
+    from kollabor_events.bus import EventBus
+
+logger = logging.getLogger(__name__)
+
+# Keep large MCP tool results usable while bounding per-connection stdout memory.
+MAX_MCP_FRAME_BYTES = 16 * 1024 * 1024
+
+
+def _valid_json_rpc_id(value: Any) -> bool:
+    return isinstance(value, str) or type(value) is int
+
+
+def _valid_json_rpc_params(message: Dict[str, Any]) -> bool:
+    params = message.get("params")
+    return "params" not in message or isinstance(params, (dict, list))
+
+
+def _valid_json_rpc_error(error: Any) -> bool:
+    return (
+        isinstance(error, dict)
+        and type(error.get("code")) is int
+        and isinstance(error.get("message"), str)
+    )
+
+
+def split_command(command: str) -> list[str]:
+    """Split a configured MCP command into the argv that starts it.
+
+    Windows (#428): POSIX shlex drops backslashes (``C:\\srv`` becomes ``C:srv``), so
+    split in Windows mode and drop the quotes around a token. CreateProcess never
+    searches PATHEXT, so resolve the program with ``shutil.which`` (``npx`` finds
+    ``npx.cmd``).
+    """
+    if os.name != "nt":
+        return shlex.split(command)
+    # ponytail: a quote inside a token is not unescaped; parse with CommandLineToArgvW if configs need it.
+    parts = [
+        (
+            part[1:-1]
+            if len(part) > 1 and part[0] == part[-1] and part[0] in "\"'"
+            else part
+        )
+        for part in shlex.split(command, posix=False)
+    ]
+    if parts:
+        parts[0] = shutil.which(parts[0]) or parts[0]
+    return parts
+
+
+class MCPRequestTimeoutError(TimeoutError):
+    """Raised when an MCP JSON-RPC request times out and closes the connection."""
+
+
+class MCPRequestInterruptedError(RuntimeError):
+    """Raised when a shared MCP session closes while a request is pending."""
+
+
+def _get_loop():
+    """Return the running event loop, or create one if none is running."""
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.new_event_loop()
+
+
+def _get_version() -> str:
+    """Get application version without circular import."""
+    try:
+        from importlib.metadata import version
+
+        return version("kollabor")
+    except Exception:
+        return "1.0.0"
+
+
+def _normalize_mcp_input_schema(input_schema: Any) -> Optional[Dict[str, Any]]:
+    """Return a provider-safe object schema, or ``None`` for malformed input."""
+    if input_schema is None:
+        return {"type": "object", "properties": {}, "required": []}
+    if not isinstance(input_schema, dict):
+        return None
+
+    schema = dict(input_schema)
+    schema_type = schema.get("type")
+    if schema_type is None:
+        schema["type"] = "object"
+    elif schema_type != "object":
+        return None
+
+    properties = schema.get("properties", {})
+    if properties is None:
+        properties = {}
+    if not isinstance(properties, dict):
+        return None
+    if any(
+        not isinstance(name, str) or not isinstance(property_schema, dict)
+        for name, property_schema in properties.items()
+    ):
+        return None
+    schema["properties"] = properties
+
+    required = schema.get("required", [])
+    if required is None:
+        required = []
+    if not isinstance(required, list):
+        return None
+    if any(
+        not isinstance(name, str) or name not in properties for name in required
+    ):
+        return None
+    schema["required"] = required
+    return schema
+
+
+# What a person installs to get a program that MCP servers start with.
+_PART_OF = {"node": "Node.js", "npm": "Node.js", "npx": "Node.js", "bunx": "Bun", "uvx": "uv"}
+_NO_PROGRAM = "Its settings do not name a program that Kollab can start."
+_CANCELLED = "The start was cancelled."
+_STOPPED = "It started, but then it stopped."
+
+
+class MCPServerConnection:
+    """Manages a connection to an MCP server via stdio."""
+
+    DEFAULT_REQUEST_TIMEOUT = 300.0
+    DEFAULT_STARTUP_TIMEOUT = 15.0
+    MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+
+    def __init__(
+        self,
+        server_name: str,
+        command: str,
+        cwd: Optional[Path] = None,
+        extra_env: Optional[dict[str, str]] = None,
+        request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+        startup_timeout: float = DEFAULT_STARTUP_TIMEOUT,
+    ):
+        self.server_name = server_name
+        self.command = command
+        self.cwd = cwd
+        self.extra_env = extra_env or {}
+        self.request_timeout = request_timeout
+        self.startup_timeout = startup_timeout
+        self.process: Optional[asyncio.subprocess.Process] = None
+        self.initialized = False
+        # Why the server did not start, for a person: no output or message of the
+        # server, which can hold a secret.
+        self.start_error = ""
+        self._closing = False
+        self._read_buffer = b""
+        self._pending_requests: Dict[str, asyncio.Future] = {}
+        self._pending_request_written: Dict[str, bool] = {}
+        self._reader_task: Optional[asyncio.Task] = None
+        self._stderr_task: Optional[asyncio.Task] = None
+        self._stderr_bytes = 0
+        self._write_lock = asyncio.Lock()
+        self._close_lock = asyncio.Lock()
+
+    def _start_failure(self, error: Exception, program: str) -> str:
+        """Why the program did not start, for a person. `program` is empty when the command could not be read."""
+        if not program.strip():
+            if isinstance(error, ValueError):
+                return "Its command is cut off: a quote is not closed, or it ends with a backslash."
+            return _NO_PROGRAM
+        if not isinstance(error, OSError):
+            return "Its program could not be started."
+        if self.cwd and error.filename == str(self.cwd):
+            return "The folder it starts in is missing or cannot be opened."
+        name = Path(program).name or program
+        if isinstance(error, FileNotFoundError):  # also for a script that is there, when what it runs on is not
+            part_of = f" {name} is part of {_PART_OF[name]}." if name in _PART_OF else ""
+            return f"This computer is missing {name} or a program that it needs.{part_of}"
+        if isinstance(error, PermissionError):
+            return f"This computer does not let Kollab run the program {name}."
+        return f"Its program could not be started: {(error.strerror or type(error).__name__).rstrip('.')}."
+
+    async def connect(self) -> bool:
+        """Start the MCP server process."""
+        program = ""
+        try:
+            command_parts = split_command(self.command)
+            program = command_parts[0]
+            env = {**os.environ, **self.extra_env}
+            self.process = await asyncio.create_subprocess_exec(
+                *command_parts,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=str(self.cwd) if self.cwd else None,
+                env=env,
+            )
+            self._closing = False
+            logger.info(f"Started MCP server process: {self.server_name}")
+            self._stderr_bytes = 0
+            if self.process.stderr:
+                self._stderr_task = asyncio.create_task(
+                    self._drain_stderr(self.process.stderr),
+                    name=f"mcp_stderr:{self.server_name}",
+                )
+            self._ensure_reader_task()
+            self.start_error = ""
+            return True
+        except Exception as e:
+            self.start_error = self._start_failure(e, program)
+            logger.error(f"Failed to start MCP server {self.server_name}: {e}")
+            return False
+
+    async def initialize(self) -> bool:
+        """Send MCP initialize request and wait for response."""
+        if not self.process:
+            logger.error(f"MCP server {self.server_name} process not available")
+            return False
+
+        request = {
+            "jsonrpc": "2.0",
+            "id": str(uuid.uuid4()),
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "kollab", "version": _get_version()},
+            },
+        }
+
+        logger.debug(f"Sending initialize request to {self.server_name}")
+        try:
+            response = await self._send_request(request, timeout=self.startup_timeout)
+        except (MCPRequestTimeoutError, MCPRequestInterruptedError):
+            response = None
+
+        if response is None:
+            self.start_error = (
+                f"It gave no answer when it started. Kollab waits up to {self.startup_timeout:g} seconds."
+            )
+            logger.warning(
+                f"MCP server {self.server_name} initialization failed: "
+                f"No response (timeout, connection lost, or process crashed)"
+            )
+            # A dropped connection can be seen before the child is reaped. Give the
+            # exit a moment so its status is reported, unless close() is already
+            # ending the connection.
+            if (
+                self.process
+                and self.process.returncode is None
+                and not self._close_lock.locked()
+            ):
+                try:
+                    await asyncio.wait_for(self.process.wait(), timeout=1)
+                except asyncio.TimeoutError:
+                    pass
+            # Check if process is still running
+            if self.process and self.process.returncode is not None:
+                self.start_error = f"It stopped while it was starting (exit code {self.process.returncode})."
+                if self.process.returncode == 127:  # a shell's code for a command that it cannot find
+                    self.start_error += " Mostly that means that a program it needs is missing."
+                logger.error(
+                    f"MCP server {self.server_name} process exited with code {self.process.returncode}. "
+                    f"Check if the server command is correct and the MCP server binary exists."
+                )
+                if self._stderr_task:
+                    try:
+                        await asyncio.wait_for(asyncio.shield(self._stderr_task), timeout=1)
+                    except asyncio.TimeoutError:
+                        pass
+                    except asyncio.CancelledError:
+                        current_task = asyncio.current_task()
+                        if current_task is not None and current_task.cancelling():
+                            raise
+                logger.error(
+                    "MCP server %s emitted %d diagnostic bytes (content omitted)",
+                    self.server_name,
+                    self._stderr_bytes,
+                )
+            return False
+
+        # Check for error response
+        if "error" in response:
+            error_info = response["error"]
+            error_msg = error_info.get("message", "Unknown error")
+            error_code = error_info.get("code", "unknown")
+            self.start_error = "It answered the start with an error."
+            logger.error(
+                f"MCP server {self.server_name} returned error response: "
+                f"[{error_code}] {error_msg}"
+            )
+            return False
+
+        # Check for success response
+        if "result" in response:
+            self.initialized = True
+            logger.info(f"MCP server {self.server_name} initialized successfully")
+
+            # Send initialized notification
+            notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+            await self._send_notification(notification)
+            return True
+
+        # Unexpected response format
+        self.start_error = "It gave an answer that Kollab cannot read."
+        logger.warning(
+            f"MCP server {self.server_name} initialization failed: "
+            f"Unexpected response format (no 'result' or 'error' key): {response!r}"
+        )
+        return False
+
+    async def list_tools(self) -> List[Dict[str, Any]]:
+        """Request tools list from server."""
+        if not self.initialized:
+            return []
+
+        request = {
+            "jsonrpc": "2.0",
+            "id": str(uuid.uuid4()),
+            "method": "tools/list",
+            "params": {},
+        }
+
+        try:
+            response = await self._send_request(request, timeout=self.startup_timeout)
+        except (MCPRequestTimeoutError, MCPRequestInterruptedError):
+            return []
+        answer = response or {}
+        if "error" in answer and answer["error"]["code"] == -32601:
+            return []  # it offers something else than tools
+        result = answer.get("result")
+        tools = result.get("tools") if isinstance(result, dict) else None
+        if not isinstance(tools, list):
+            logger.warning("MCP server %s did not answer with a list of tools", self.server_name)
+            self.initialized = False  # the caller ends the start
+            return []
+        logger.info(f"Got {len(tools)} tools from {self.server_name}")
+        return tools
+
+    async def call_tool(
+        self,
+        tool_name: str,
+        arguments: Dict[str, Any],
+        timeout: float | None = None,
+    ) -> Dict[str, Any]:
+        """Call a tool on the server."""
+        if not self.initialized:
+            return {"error": "Server not initialized"}
+
+        request = {
+            "jsonrpc": "2.0",
+            "id": str(uuid.uuid4()),
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": arguments},
+        }
+
+        try:
+            response = await self._send_request(request, timeout=timeout)
+        except MCPRequestTimeoutError as e:
+            return {"error": str(e)}
+        except MCPRequestInterruptedError as e:
+            return {"error": str(e)}
+        if response:
+            if "result" in response:
+                return response["result"]  # type: ignore[no-any-return]
+            elif "error" in response:
+                return {"error": response["error"].get("message", "Unknown error")}  # type: ignore[no-any-return]
+
+        return {"error": "No response from server"}
+
+    async def _send_request(
+        self,
+        request: Dict[str, Any],
+        timeout: float | None = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Send JSON-RPC request and wait for response."""
+        if not self.process or not self.process.stdin:
+            return None
+
+        request_id = request.get("id")
+        if request_id is None:
+            request_id = str(uuid.uuid4())
+            request["id"] = request_id
+        request_id = str(request_id)
+
+        loop = asyncio.get_running_loop()
+        response_future = loop.create_future()
+        self._pending_requests[request_id] = response_future
+        self._pending_request_written[request_id] = False
+        self._ensure_reader_task()
+        effective_timeout = self.request_timeout if timeout is None else float(timeout)
+
+        try:
+            message = json.dumps(request) + "\n"
+            async with asyncio.timeout(effective_timeout):
+                async with self._write_lock:
+                    stdin = self.process.stdin if self.process else None
+                    if (
+                        self._closing
+                        or request_id not in self._pending_requests
+                        or stdin is None
+                        or stdin.is_closing()
+                    ):
+                        raise MCPRequestInterruptedError(
+                            "MCP request interrupted because the shared MCP connection "
+                            "is closing; the request was not written"
+                        )
+                    self._pending_request_written[request_id] = True
+                    stdin.write(message.encode())
+                    await stdin.drain()
+                return await response_future
+        except asyncio.TimeoutError:
+            timeout_display = self._format_timeout(effective_timeout)
+            logger.warning(
+                "MCP request timed out after %s seconds for %s",
+                timeout_display,
+                self.server_name,
+            )
+            self._closing = True
+            if not response_future.done():
+                response_future.cancel()
+            was_written = self._pending_request_written.get(request_id, False)
+            detail = (
+                "the outcome may be unknown because the request was written"
+                if was_written
+                else "the request was not written"
+            )
+            await self.close()
+            raise MCPRequestTimeoutError(
+                f"MCP request timed out after {timeout_display} seconds; {detail}"
+            )
+        except asyncio.CancelledError:
+            logger.warning(
+                f"MCP request cancelled for {self.server_name}; closing connection"
+            )
+            self._closing = True
+            if not response_future.done():
+                response_future.cancel()
+            await self.close()
+            raise
+        except MCPRequestInterruptedError:
+            raise
+        except Exception as e:
+            logger.error(f"Error sending request to {self.server_name}: {e}")
+            return None
+        finally:
+            self._pending_requests.pop(request_id, None)
+            self._pending_request_written.pop(request_id, None)
+
+    @staticmethod
+    def _format_timeout(timeout: float) -> str:
+        """Format timeout seconds without noisy trailing zeros."""
+        return f"{timeout:g}"
+
+    async def _send_notification(self, notification: Dict[str, Any]) -> None:
+        """Send JSON-RPC notification (no response expected)."""
+        if not self.process or not self.process.stdin:
+            return
+
+        try:
+            message = json.dumps(notification) + "\n"
+            async with self._write_lock:
+                self.process.stdin.write(message.encode())
+                await self.process.stdin.drain()
+        except Exception as e:
+            logger.error(f"Error sending notification to {self.server_name}: {e}")
+
+    def _ensure_reader_task(self) -> None:
+        """Start the single stdout reader for this connection if needed."""
+        if self._reader_task is not None and not self._reader_task.done():
+            return
+        if not self.process or not self.process.stdout:
+            return
+        self._reader_task = asyncio.create_task(
+            self._reader_loop(), name=f"mcp_reader:{self.server_name}"
+        )
+
+    async def _drain_stderr(self, stream: asyncio.StreamReader) -> None:
+        """Prevent pipe backpressure without retaining untrusted diagnostics."""
+        try:
+            while chunk := await stream.read(4096):
+                self._stderr_bytes = min(self._stderr_bytes + len(chunk), 2**63 - 1)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Could not read MCP server %s diagnostics", self.server_name)
+
+    async def _reader_loop(self) -> None:
+        """Read JSON-RPC messages and resolve pending request futures by id."""
+        if not self.process or not self.process.stdout:
+            return
+
+        try:
+            while True:
+                oversized_frame = False
+                while b"\n" in self._read_buffer:
+                    line, self._read_buffer = self._read_buffer.split(b"\n", 1)
+                    if len(line) > MAX_MCP_FRAME_BYTES:
+                        oversized_frame = True
+                        break
+                    if not line.strip():
+                        continue
+                    try:
+                        message = json.loads(line.decode("utf-8", errors="replace"))
+                    except json.JSONDecodeError:
+                        logger.debug(
+                            "Ignoring invalid JSON frame from MCP server %s",
+                            self.server_name,
+                        )
+                        continue
+                    server_error_response = self._dispatch_incoming_message(message)
+                    if server_error_response is not None:
+                        async with self._write_lock:
+                            stdin = self.process.stdin if self.process else None
+                            if (
+                                self._closing
+                                or stdin is None
+                                or stdin.is_closing()
+                            ):
+                                continue
+                            stdin.write(
+                                (json.dumps(server_error_response) + "\n").encode()
+                            )
+                            await stdin.drain()
+                if len(self._read_buffer) > MAX_MCP_FRAME_BYTES:
+                    oversized_frame = True
+                if oversized_frame:
+                    error_message = (
+                        "MCP server frame exceeded the "
+                        f"{MAX_MCP_FRAME_BYTES}-byte limit"
+                    )
+                    logger.warning(
+                        "MCP server %s sent a frame over the %d-byte limit",
+                        self.server_name,
+                        MAX_MCP_FRAME_BYTES,
+                    )
+                    for request_id, future in list(self._pending_requests.items()):
+                        if not future.done():
+                            future.set_result(
+                                {
+                                    "jsonrpc": "2.0",
+                                    "id": request_id,
+                                    "error": {"code": -32000, "message": error_message},
+                                }
+                            )
+                    break
+
+                read_size = min(
+                    4096,
+                    MAX_MCP_FRAME_BYTES - len(self._read_buffer) + 1,
+                )
+                chunk = await self.process.stdout.read(read_size)
+                if not chunk:
+                    break
+                self._read_buffer += chunk
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"MCP reader failed for {self.server_name}: {e}")
+        finally:
+            self._closing = True
+            self._interrupt_pending_requests("the MCP server closed its output stream")
+            # EOF or a reader failure means the stdio process is no longer a
+            # usable MCP session. Leave the process object for the normal
+            # cleanup path, but make the integration's reconnect gate see the
+            # dead connection and discard any partial JSON before reconnecting.
+            if self.initialized:
+                logger.warning(
+                    "MCP server %s reader closed; marking connection inactive",
+                    self.server_name,
+                )
+            self.initialized = False
+            self._read_buffer = b""
+
+    def _interrupt_pending_requests(self, reason: str) -> None:
+        for request_id, future in list(self._pending_requests.items()):
+            if not future.done():
+                was_written = self._pending_request_written.get(request_id, False)
+                detail = (
+                    "the outcome may be unknown because the request was written"
+                    if was_written
+                    else "the request was not written"
+                )
+                future.set_exception(
+                    MCPRequestInterruptedError(
+                        f"MCP request interrupted because {reason}; {detail}"
+                    )
+                )
+            self._pending_requests.pop(request_id, None)
+            self._pending_request_written.pop(request_id, None)
+
+    def _dispatch_incoming_message(
+        self, message: Any
+    ) -> Optional[Dict[str, Any]]:
+        """Validate and dispatch JSON-RPC responses; reject unsupported requests."""
+        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+            logger.debug("Ignoring malformed JSON-RPC frame from %s", self.server_name)
+            return None
+
+        if "method" in message:
+            method = message["method"]
+            if (
+                not isinstance(method, str)
+                or "result" in message
+                or "error" in message
+                or not _valid_json_rpc_params(message)
+            ):
+                logger.debug(
+                    "Ignoring malformed JSON-RPC request from %s", self.server_name
+                )
+                if "id" not in message:
+                    return None
+                response_id = message.get("id")
+                if not _valid_json_rpc_id(response_id):
+                    response_id = None
+                return {
+                    "jsonrpc": "2.0",
+                    "id": response_id,
+                    "error": {"code": -32600, "message": "Invalid Request"},
+                }
+            if "id" not in message:
+                logger.debug("Ignoring MCP notification from %s", self.server_name)
+                return None
+
+            response_id = message["id"]
+            if not _valid_json_rpc_id(response_id):
+                logger.debug(
+                    "Rejecting JSON-RPC request with malformed id from %s",
+                    self.server_name,
+                )
+                return {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": "Invalid Request"},
+                }
+            return {
+                "jsonrpc": "2.0",
+                "id": response_id,
+                "error": {"code": -32601, "message": "Method not found"},
+            }
+
+        response_id = message.get("id")
+        if (
+            not _valid_json_rpc_id(response_id)
+            or ("result" in message) == ("error" in message)
+            or ("error" in message and not _valid_json_rpc_error(message["error"]))
+            or "params" in message
+        ):
+            logger.debug(
+                "Ignoring malformed JSON-RPC response from %s", self.server_name
+            )
+            return None
+
+        future = self._pending_requests.get(str(response_id))
+        if future is None:
+            logger.debug(
+                "Ignoring unmatched MCP response from %s",
+                self.server_name,
+            )
+            return None
+        if not future.done():
+            future.set_result(message)
+        return None
+
+    async def close(self) -> None:
+        """Close the server connection.
+
+        Explicitly closes transports to prevent Python 3.12 asyncio
+        __del__ warnings (BaseSubprocessTransport._closed AttributeError).
+        """
+        async with self._close_lock:
+            await self._close_impl()
+
+    async def _close_impl(self) -> None:
+        """Close the connection; caller must hold ``_close_lock``."""
+        self._closing = True
+        if self.process:
+            self._interrupt_pending_requests("the shared MCP connection was closed")
+            if self._reader_task and not self._reader_task.done():
+                self._reader_task.cancel()
+                try:
+                    await self._reader_task
+                except asyncio.CancelledError:
+                    pass
+                except Exception as e:
+                    logger.debug("MCP reader shutdown failed for %s: %s", self.server_name, e)
+            self._reader_task = None
+
+            try:
+                # Close stdin first to signal server
+                if self.process.stdin and not self.process.stdin.is_closing():
+                    self.process.stdin.close()
+            except Exception as exc:
+                logger.debug(
+                    "Could not close stdin for MCP server %s: %s",
+                    self.server_name,
+                    exc,
+                )
+
+            try:
+                self.process.terminate()
+                await asyncio.wait_for(self.process.wait(), timeout=5)
+            except asyncio.TimeoutError:
+                try:
+                    self.process.kill()
+                    await self.process.wait()
+                except Exception as exc:
+                    logger.debug(
+                        "Force kill failed for MCP server %s during shutdown: %s",
+                        self.server_name,
+                        exc,
+                    )
+            except Exception as e:
+                logger.warning(f"Error closing MCP server {self.server_name}: {e}")
+            finally:
+                if self._stderr_task:
+                    if not self._stderr_task.done():
+                        self._stderr_task.cancel()
+                    try:
+                        await self._stderr_task
+                    except asyncio.CancelledError:
+                        pass
+                    self._stderr_task = None
+                # Explicitly close transports to prevent __del__ gc warnings
+                for transport in (
+                    self.process.stdin,
+                    self.process.stdout,
+                    self.process.stderr,
+                ):
+                    if transport and hasattr(transport, "close"):
+                        try:
+                            transport.close()
+                        except Exception as exc:
+                            logger.debug(
+                                "Could not close %s transport for MCP server %s: %s",
+                                type(transport).__name__,
+                                self.server_name,
+                                exc,
+                            )
+                self.process = None
+            self.initialized = False
+            logger.info(f"Closed MCP server connection: {self.server_name}")
+
+
+class MCPIntegration:
+    """MCP server and tool integration.
+
+    Manages discovery, registration, and execution of MCP tools,
+    bridging external services with the LLM core service.
+
+    Uses proper MCP JSON-RPC protocol for server communication.
+    """
+
+    def __init__(
+        self,
+        event_bus: Optional["EventBus"] = None,
+        workspace: Optional[str | Path] = None,
+        user_token: Optional[str] = None,
+        session_id: str = "",
+        agent_manager: Any = None,
+    ):
+        """Initialize MCP integration.
+
+        Args:
+            event_bus: Optional event bus for emitting MCP lifecycle events
+            workspace: Base workspace for local config, discovery, and server cwd
+            user_token: Session JWT to inject as MENTIKO_SESSION_TOKEN into MCP subprocess env
+            session_id: Engine session ID to inject as MENTIKO_SESSION_ID into MCP subprocess env
+            agent_manager: Optional agent manager for bundle-scoped built-in tools
+        """
+        self.mcp_servers: Dict[str, Dict[str, Any]] = {}
+        # What this session decided, on top of the configuration: a server is on or off, or a client brought it.
+        self.session_servers: Dict[str, Dict[str, Any]] = {}
+        self.tool_registry: Dict[str, Dict[str, Any]] = {}
+        self.server_connections: Dict[str, MCPServerConnection] = {}
+        self.start_errors: Dict[str, str] = {}  # by server, from its last start
+        # Connections are tracked while they are being established as well as
+        # after they are registered.  ESC cancellation must be able to close a
+        # server that is still blocked in initialize/tools-list.
+        self._active_connections: set[MCPServerConnection] = set()
+        self._cancel_requested = False
+        self.event_bus = event_bus
+        self.user_token = user_token
+        self.session_id = session_id
+        self._agent_manager = agent_manager
+        self._run_tools: Optional[List[str]] = None
+        self.workspace = Path(workspace).expanduser().resolve() if workspace else Path.cwd().resolve()
+
+        # MCP configuration directories (local project first, then global)
+        self.local_mcp_dirs = [
+            get_local_config_directory(self.workspace) / "mcp",
+        ]
+        self.global_mcp_dirs = [
+            directory / "mcp" for directory in get_config_directory_candidates()
+        ]
+
+        # Load from both local and global configs
+        self._load_mcp_config()
+
+        logger.info("MCP Integration initialized")
+
+    def _mcp_enabled(self) -> bool:
+        """Return whether MCP is enabled for this process.
+
+        The application applies launch-only overrides to the in-memory config
+        dictionary carried by the event bus.  Reading that shared dictionary
+        here keeps discovery, schema exposure, reloads, and execution behind
+        the same switch without persisting the override.
+        """
+        config = getattr(self.event_bus, "config", None)
+        if isinstance(config, dict):
+            plugins = config.get("plugins", {})
+            if isinstance(plugins, dict):
+                mcp = plugins.get("mcp", {})
+                if isinstance(mcp, dict) and "enabled" in mcp:
+                    return bool(mcp["enabled"])
+        return True
+
+    def _load_mcp_config(self):
+        """Load MCP configuration from Kollab config directories."""
+        # Load from global config first (lower priority)
+        for mcp_dir in self.global_mcp_dirs:
+            self._load_config_from_dir(mcp_dir, "global")
+
+        # Load from local config second (higher priority, can override)
+        for mcp_dir in self.local_mcp_dirs:
+            self._load_config_from_dir(mcp_dir, "local")
+
+        logger.info(f"Loaded {len(self.mcp_servers)} total MCP server configurations")
+
+    def configured_server(self, name: str) -> Optional[Dict[str, Any]]:
+        """A server as the configuration files hold it now.
+
+        One that _load_mcp_config leaves out counts too, so that its start can say what is wrong.
+        """
+        server = None
+        for mcp_dir in [*self.global_mcp_dirs, *self.local_mcp_dirs]:  # the project's own comes last and wins
+            with suppress(OSError, ValueError, AttributeError):
+                found = json.loads((mcp_dir / "mcp_settings.json").read_text()).get("servers", {}).get(name)
+                server = found if isinstance(found, dict) else server
+        return server
+
+    def apply_session_servers(self) -> None:
+        """Put what this session decided on top of the configuration."""
+        for name, own in self.session_servers.items():
+            self.mcp_servers[name] = {**(self.mcp_servers.get(name) or self.configured_server(name) or {}), **own}
+
+    def _validate_server_config(
+        self, server_name: str, config: Dict[str, Any]
+    ) -> List[str]:
+        """Validate MCP server configuration.
+
+        Args:
+            server_name: Name of the server for error messages
+            config: Server configuration dictionary
+
+        Returns:
+            List of error messages (empty if valid)
+        """
+        errors = []
+
+        # Check required fields
+        if "type" not in config:
+            errors.append(f"{server_name}: Missing 'type' field")
+        elif config["type"] != "stdio":
+            errors.append(
+                f"{server_name}: Invalid type '{config.get('type')}' (only 'stdio' supported)"
+            )
+
+        if (
+            "command" not in config
+            or not isinstance(config["command"], str)
+            or not config["command"].strip()
+        ):
+            errors.append(f"{server_name}: Missing or empty 'command' field")
+        else:
+            # Validate command exists
+            command = config["command"]
+            try:
+                # Extract the command executable (first word before any args)
+                cmd_parts = split_command(command)
+                if cmd_parts:
+                    executable = cmd_parts[0]
+                    # Check if executable exists in PATH
+                    if not shutil.which(executable):
+                        errors.append(
+                            f"{server_name}: Command '{executable}' not found in PATH. "
+                            f"Ensure the MCP server is installed and accessible."
+                        )
+            except ValueError as e:
+                errors.append(f"{server_name}: Invalid command format: {e}")
+
+        if "args" in config and (
+            not isinstance(config["args"], list)
+            or any(not isinstance(arg, str) for arg in config["args"])
+        ):
+            errors.append(f"{server_name}: 'args' field must be an array of strings")
+
+        # Check optional field types
+        if "enabled" in config and not isinstance(config["enabled"], bool):
+            errors.append(
+                f"{server_name}: 'enabled' field must be boolean (true/false)"
+            )
+
+        if "env" in config and not isinstance(config["env"], dict):
+            errors.append(f"{server_name}: 'env' field must be an object")
+
+        return errors
+
+    @staticmethod
+    def _settings_error(config: Dict[str, Any]) -> str:
+        """Why Kollab does not start a server with these settings, for a person. Empty when it does."""
+        command, args = config.get("command"), config.get("args", [])
+        if config.get("type") != "stdio" or not isinstance(command, str) or not command.strip():
+            return _NO_PROGRAM
+        if not isinstance(args, list) or any(not isinstance(arg, str) for arg in args):
+            return "Its arguments are not a list of texts."
+        if not isinstance(config.get("env", {}), dict):
+            return "Its environment variables are not names with values."
+        return ""
+
+    @staticmethod
+    def _command_from_config(config: Dict[str, Any]) -> Optional[str]:
+        """Build the command line used to launch a configured MCP server.
+
+        Older configs put executable arguments directly in ``command`` while
+        newer configs keep them in an ``args`` array. Preserve the old form
+        and append the new form with shell-safe quoting so the subprocess
+        launcher receives both.
+        """
+        command = config.get("command")
+        if not isinstance(command, str) or not command.strip():
+            return None
+
+        command = command.strip()
+        args = config.get("args")
+        if args is None or args == []:
+            return command
+        if not isinstance(args, list) or any(not isinstance(arg, str) for arg in args):
+            return None
+
+        try:
+            command_parts = split_command(command)
+        except ValueError:
+            return command  # the start fails on it and says why
+        # Windows quotes for split_command's Windows mode (#428); POSIX keeps shlex.
+        join = subprocess.list2cmdline if os.name == "nt" else shlex.join
+        return join([*command_parts, *args])
+
+    def _load_config_from_dir(self, config_dir: Path, config_type: str):
+        """Load MCP config from a specific directory.
+
+        Args:
+            config_dir: Directory to load config from
+            config_type: Type of config (local/global) for logging
+        """
+        try:
+            mcp_settings = config_dir / "mcp_settings.json"
+            if mcp_settings.exists():
+                with open(mcp_settings, "r") as f:
+                    config = json.load(f)
+                    servers = config.get("servers", {})
+
+                    # Validate each server config before loading
+                    valid_servers = {}
+                    validation_errors = []
+                    for server_name, server_config in servers.items():
+                        errors = self._validate_server_config(
+                            server_name, server_config
+                        )
+                        if errors:
+                            validation_errors.extend(errors)
+                            for error in errors:
+                                logger.warning(f"MCP config error: {error}")
+                            # Skip invalid servers
+                            logger.warning(
+                                f"MCP server '{server_name}' skipped due to validation errors"
+                            )
+                        else:
+                            valid_servers[server_name] = server_config
+
+                    # Only load valid servers
+                    self.mcp_servers.update(valid_servers)
+                    loaded_count = len(valid_servers)
+                    skipped_count = len(servers) - loaded_count
+
+                    if skipped_count > 0:
+                        logger.warning(
+                            f"Loaded {loaded_count} valid MCP servers from {config_type} config "
+                            f"({skipped_count} skipped due to errors)"
+                        )
+                    else:
+                        logger.info(
+                            f"Loaded {loaded_count} MCP servers from {config_type} config"
+                        )
+        except json.JSONDecodeError as e:
+            error_msg = f"Invalid JSON in {config_type} MCP config: {e}"
+            logger.error(error_msg)
+            logger.error(f"Config file: {config_dir / 'mcp_settings.json'}")
+            logger.error(
+                f"Hint: Run: python -m json.tool {config_dir / 'mcp_settings.json'}"
+            )
+        except Exception as e:
+            logger.warning(f"Failed to load {config_type} MCP config: {e}")
+
+    async def discover_mcp_servers(self) -> Dict[str, Any]:
+        """Auto-discover available MCP servers and their tools.
+
+        Connects to each configured stdio server using MCP protocol,
+        initializes it, and queries available tools.
+
+        Returns:
+            Dictionary of discovered MCP servers and their capabilities
+        """
+        if not self._mcp_enabled():
+            logger.info("MCP disabled for this process; skipping discovery")
+            return {}
+
+        if getattr(self, "_cancel_requested", False):
+            logger.info("MCP discovery cancelled before it started")
+            return {}
+
+        # Emit discovery start event
+        if self.event_bus:
+            await self.event_bus.emit_with_hooks(
+                EventType.MCP_SERVER_DISCOVER,
+                {"server_count": len(self.mcp_servers)},
+                source="mcp_integration",
+            )
+
+        discovered: Dict[str, Any] = {}
+
+        # Check for local MCP servers (manifest-based)
+        await self._discover_local_servers(discovered)
+
+        # Connect to discovered local servers
+        for server_name, server_info in list(discovered.items()):
+            if getattr(self, "_cancel_requested", False):
+                logger.info("MCP discovery cancelled while connecting local servers")
+                break
+            if server_info.get("status") == "local":
+                # Extract command from manifest
+                manifest = server_info.get("manifest", {})
+                command = self._command_from_config(manifest)
+
+                if command:
+                    # Connect and register tools
+                    tools = await self._connect_and_list_tools(server_name, command)
+                    # Update server info with connection results
+                    discovered[server_name] = {
+                        "name": server_name,
+                        "type": "local",
+                        "tools": [t.get("name") for t in tools],
+                        "tool_count": len(tools),
+                        "status": "connected" if tools else "no_tools",
+                        "path": server_info.get("path"),
+                        "manifest": manifest,
+                    }
+                    logger.info(
+                        f"Connected to local MCP server: {server_name} with {len(tools)} tools"
+                    )
+                    self._push_env_mcp_connect(server_name, len(tools))
+                    await self._auto_grant_mcp_tools(server_name, tools)
+                else:
+                    logger.warning(
+                        f"Local MCP server {server_name} has no command in manifest"
+                    )
+                    discovered[server_name]["status"] = "invalid"
+
+        # Connect to configured stdio servers using MCP protocol
+        for server_name, server_config in self.mcp_servers.items():
+            if getattr(self, "_cancel_requested", False):
+                logger.info(
+                    "MCP discovery cancelled while connecting configured servers"
+                )
+                break
+            if not server_config.get("enabled", True):
+                logger.debug(f"Skipping disabled MCP server: {server_name}")
+                continue
+
+            self.start_errors[server_name] = self._settings_error(server_config)
+            if not self.start_errors[server_name]:
+                command = self._command_from_config(server_config)
+                if command:
+                    tools = await self._connect_and_list_tools(server_name, command)
+                    if self._cancel_requested:  # Kollab ended it, whatever it looked like from here
+                        self.start_errors[server_name] = _CANCELLED
+                    discovered[server_name] = {
+                        "name": server_name,
+                        "type": "stdio",
+                        "tools": [t.get("name") for t in tools],
+                        "tool_count": len(tools),
+                        "status": "connected" if tools else "no_tools",
+                    }
+                    if tools:
+                        self._push_env_mcp_connect(server_name, len(tools))
+                        await self._auto_grant_mcp_tools(server_name, tools)
+
+        # Emit discovery completed event
+        if self.event_bus:
+            await self.event_bus.emit_with_hooks(
+                EventType.MCP_SERVER_DISCOVERED,
+                {"discovered_count": len(discovered), "servers": discovered},
+                source="mcp_integration",
+            )
+
+        return discovered
+
+    async def reload_mcp_servers(self) -> Dict[str, Any]:
+        """Reload MCP configuration and reconnect enabled servers.
+
+        This is the explicit hot-reload path used by `/mcp reload`. It
+        closes active connections, clears stale in-memory configuration,
+        reloads local/global config files, then runs normal discovery.
+
+        Returns:
+            Summary counts for configured, discovered, and reconnected
+            servers after the reload.
+        """
+        self._cancel_requested = False
+
+        if not self._mcp_enabled():
+            await self.shutdown()
+            await self._refresh_native_tools_after_reload()
+            return {
+                "configured": len(self.mcp_servers),
+                "discovered": 0,
+                "reconnected": 0,
+                "failed": 0,
+                "failed_servers": [],
+                "cancelled": False,
+            }
+
+        await self.shutdown()
+        self.start_errors = {}
+        self.mcp_servers.clear()
+        self._load_mcp_config()
+        self.apply_session_servers()
+        try:
+            discovered = await self.discover_mcp_servers()
+        finally:
+            # Discovery replaces the MCP registry. Refresh the native API
+            # snapshot after every reload, including partial/failed reloads,
+            # so removed or newly discovered tools cannot remain stale in the
+            # next LLM request.
+            await self._refresh_native_tools_after_reload()
+
+        configured_enabled = {
+            name
+            for name, config in self.mcp_servers.items()
+            if config.get("enabled", True)
+        }
+        reconnected = {
+            name
+            for name in configured_enabled
+            if (
+                connection := self.server_connections.get(name)
+            ) is not None
+            and connection.initialized
+        }
+        failed_servers = sorted(configured_enabled - reconnected)
+        cancelled = self._cancel_requested
+        self._cancel_requested = False
+
+        return {
+            "configured": len(self.mcp_servers),
+            "discovered": len(discovered) if isinstance(discovered, dict) else 0,
+            "reconnected": len(reconnected),
+            "failed": len(failed_servers),
+            "failed_servers": failed_servers,
+            # Without an error of its own it connected and stopped since, for example while the next one started.
+            "failed_reasons": {name: self.start_errors.get(name, _CANCELLED) or _STOPPED for name in failed_servers},
+            "cancelled": cancelled,
+        }
+
+    async def disconnect_mcp_server(self, server_name: str) -> None:
+        """Disconnect one server for this integration without changing config."""
+        if not isinstance(self.mcp_servers.get(server_name), dict):
+            raise ValueError(f"MCP server {server_name!r} is not configured")
+
+        connection = self.server_connections.pop(server_name, None)
+        try:
+            if connection is not None and self.event_bus:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_SERVER_DISCONNECT,
+                    {"server_name": server_name, "name": server_name},
+                    source="mcp_integration",
+                )
+        finally:
+            try:
+                if connection is not None:
+                    await connection.close()
+            finally:
+                if connection is not None:
+                    self._active_connections.discard(connection)
+                self.session_servers[server_name] = {**self.session_servers.get(server_name, {}), "enabled": False}
+                self.tool_registry = {
+                    tool_name: tool
+                    for tool_name, tool in self.tool_registry.items()
+                    if tool.get("server") != server_name
+                }
+                await self._refresh_native_tools_after_reload()
+
+    async def _refresh_native_tools_after_reload(self) -> None:
+        """Refresh the native tool schema snapshot after MCP state changes.
+
+        ``discover_mcp_servers`` updates ``tool_registry`` but native API
+        requests consume the separate snapshot held by ``NativeToolsHandler``.
+        The LLM service is registered on the event bus after construction, so
+        resolving it here keeps all reload callers (tool, slash command, and
+        state service) on the same refresh path without coupling MCP to the
+        concrete handler class.
+        """
+        if self.event_bus is None or not hasattr(self.event_bus, "get_service"):
+            return
+
+        try:
+            llm_service = self.event_bus.get_service("llm_service")
+        except Exception as exc:
+            logger.debug("Unable to resolve LLM service after MCP reload: %s", exc)
+            return
+        if llm_service is None:
+            return
+
+        refresh = getattr(llm_service, "_load_native_tools", None)
+        if not callable(refresh):
+            native_tools = getattr(llm_service, "_native_tools", None)
+            refresh = getattr(native_tools, "load_tools", None)
+        if not callable(refresh):
+            return
+
+        try:
+            await refresh()
+            logger.info("Refreshed native tool schemas after MCP reload")
+        except Exception as exc:
+            # MCP connectivity remains useful even if the optional native
+            # schema refresh fails; the next request can retry loading it.
+            logger.warning("Failed to refresh native tools after MCP reload: %s", exc)
+
+    async def cancel_active_connections(self) -> None:
+        """Stop in-flight MCP work so an ESC request returns promptly.
+
+        Only a server still starting or waiting on a request is closed; an
+        idle one keeps running, since a cancelled turn that never called it
+        has nothing to stop there.
+        """
+        self._cancel_requested = True
+
+        connections: list[MCPServerConnection] = []
+        for connection in [
+            *self.server_connections.values(),
+            *getattr(self, "_active_connections", set()),
+        ]:
+            busy = connection._pending_requests or not connection.initialized
+            if busy and not any(existing is connection for existing in connections):
+                connections.append(connection)
+
+        if connections:
+            await asyncio.gather(
+                *(connection.close() for connection in connections),
+                return_exceptions=True,
+            )
+
+    def _push_env_mcp_connect(self, server_name: str, tool_count: int) -> None:
+        """Push a capability env event for MCP server connection.
+
+        The connect flow must not fail because the env rail is down, but
+        the outage must be visible.
+        """
+        try:
+            from kollabor_ai.notifications.producer import push_env
+
+            delivered = push_env(
+                self.event_bus,
+                "capability",
+                f"+mcp:{server_name} ({tool_count} tools)",
+                kind="mcp_connect",
+                collapse_key=f"mcp:{server_name}",
+            )
+        except Exception as exc:  # import or unexpected failure
+            delivered = False
+            logger.warning(
+                "mcp-connect env notification for %s could not be sent (%s)",
+                server_name,
+                exc,
+            )
+        if not delivered:
+            logger.warning(
+                "mcp-connect env notification for %s was NOT delivered",
+                server_name,
+            )
+
+    async def _auto_grant_mcp_tools(
+        self,
+        server_name: str,
+        tools: List[Dict[str, Any]],
+    ) -> None:
+        """Fire inject_tool_grant for each tool when conditions are met.
+
+        Skips when:
+          - event_bus is missing (isolated test setup)
+          - llm_service is not registered yet (early boot)
+          - _first_turn_complete is False (boot-time connect — tools are
+            already in the initial system prompt; per-tool grants would
+            be noise)
+          - config key plugins.mcp.auto_grant_mcp_tools is false
+
+        Each grant updates bundle scope + injects a [notification]
+        system message + pushes a +tool:<name> env-queue event via the
+        producer wired in kollab-8os.
+        """
+        if self.event_bus is None:
+            return
+        try:
+            llm_service = self.event_bus.get_service("llm_service")
+        except Exception:
+            return
+        if llm_service is None:
+            return
+
+        if not getattr(llm_service, "_first_turn_complete", False):
+            return
+
+        config = getattr(llm_service, "config", None)
+        if config is not None:
+            try:
+                enabled = config.get("plugins.mcp.auto_grant_mcp_tools", True)
+            except Exception:
+                enabled = True
+            if not enabled:
+                return
+
+        reason = f"mcp server {server_name} connected"
+        for tool in tools:
+            name = tool.get("name")
+            if not name:
+                continue
+            try:
+                await llm_service.inject_tool_grant(name, reason=reason)
+            except Exception as e:
+                logger.debug(
+                    f"_auto_grant_mcp_tools: failed to grant {name}: {e}"
+                )
+
+    async def _connect_and_list_tools(
+        self, server_name: str, command: str
+    ) -> List[Dict[str, Any]]:
+        """Connect to an MCP server and list its tools.
+
+        Uses proper MCP JSON-RPC protocol:
+        1. Start server process
+        2. Send initialize request
+        3. Send tools/list request
+        4. Register discovered tools
+
+        Args:
+            server_name: Name of the server
+            command: Command to start the server
+
+        Returns:
+            List of tool definitions from the server
+        """
+        # Emit server connection attempt event
+        if self.event_bus:
+            await self.event_bus.emit_with_hooks(
+                EventType.MCP_SERVER_CONNECT,
+                {"server_name": server_name, "command": command},
+                source="mcp_integration",
+            )
+
+        # Close existing connection if any
+        if server_name in self.server_connections:
+            await self.server_connections[server_name].close()
+
+        server_config = self.mcp_servers.get(server_name, {})
+        configured_env = server_config.get("env", {})
+        if not isinstance(configured_env, dict):
+            configured_env = {}
+
+        # Preserve per-server runtime configuration (for example the web URL
+        # and shared inbox key) while letting an explicit engine/session
+        # credential take precedence over ambient or config values.
+        extra_env = {
+            str(key): str(value)
+            for key, value in configured_env.items()
+            if value is not None
+        }
+
+        # Create new connection, injecting session auth into subprocess env
+        connection = MCPServerConnection(
+            server_name,
+            command,
+            cwd=self.workspace,
+            extra_env=extra_env,
+        )
+        self._active_connections.add(connection)
+
+        # Fall back to the ambient env when the caller didn't pass an explicit
+        # token/id. A mentiko chain-run agent is launched via application.py,
+        # which constructs MCPIntegration WITHOUT user_token/session_id — but
+        # the mentiko engine exports these into the agent's environment.
+        # Without this fallback the MCP subprocess gets an empty token and
+        # every ops call fails "session auth required". Explicit integration
+        # values take precedence over both sources.
+        if self.user_token or os.environ.get("MENTIKO_SESSION_TOKEN"):
+            extra_env["MENTIKO_SESSION_TOKEN"] = self.user_token or os.environ[
+                "MENTIKO_SESSION_TOKEN"
+            ]
+        if self.session_id or os.environ.get("MENTIKO_SESSION_ID"):
+            extra_env["MENTIKO_SESSION_ID"] = self.session_id or os.environ[
+                "MENTIKO_SESSION_ID"
+            ]
+
+        if not await connection.connect():
+            self.start_errors[server_name] = connection.start_error
+            self._active_connections.discard(connection)
+            logger.warning(f"Failed to connect to MCP server: {server_name}")
+            if self.event_bus:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_SERVER_ERROR,
+                    {
+                        "server_name": server_name,
+                        "error": "Failed to start server process",
+                    },
+                    source="mcp_integration",
+                )
+            return []
+
+        if not await connection.initialize():
+            self.start_errors[server_name] = connection.start_error
+            logger.warning(f"Failed to initialize MCP server: {server_name}")
+            await connection.close()
+            self._active_connections.discard(connection)
+            if self.event_bus:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_SERVER_ERROR,
+                    {"server_name": server_name, "error": "Initialization failed"},
+                    source="mcp_integration",
+                )
+            return []
+
+        # List tools
+        tools = await connection.list_tools()
+
+        # list_tools owns request timeout cleanup. A timed-out or cancelled
+        # connection has already been closed, and one whose answer holds no list
+        # of tools ends here. Neither must be registered as successfully
+        # reconnected just because it returned an empty list.
+        async def ended(reason: str) -> None:
+            self.start_errors[server_name] = reason
+            await connection.close()
+            self._active_connections.discard(connection)
+            if self.event_bus:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_SERVER_ERROR,
+                    {"server_name": server_name, "error": reason},
+                    source="mcp_integration",
+                )
+
+        if not connection.initialized:
+            await ended("It started, but did not list its tools.")
+            return []
+
+        # Emit server connected event
+        if self.event_bus:
+            await self.event_bus.emit_with_hooks(
+                EventType.MCP_SERVER_CONNECTED,
+                {"server_name": server_name, "command": command},
+                source="mcp_integration",
+            )
+            if not connection.initialized:  # it stopped while the hooks ran
+                await ended(_STOPPED)
+                return []
+
+        # Register tools
+        valid_tools: List[Dict[str, Any]] = []
+        for tool in tools:
+            if not isinstance(tool, dict):
+                logger.warning("Skipping malformed MCP tool from %s", server_name)
+                continue
+
+            tool_name = tool.get("name")
+            input_schema = _normalize_mcp_input_schema(tool.get("inputSchema"))
+            if not isinstance(tool_name, str) or not tool_name:
+                logger.warning("Skipping MCP tool with invalid name from %s", server_name)
+                continue
+            if input_schema is None:
+                logger.warning(
+                    "Skipping MCP tool %s from %s with invalid inputSchema",
+                    tool_name,
+                    server_name,
+                )
+                continue
+
+            description = tool.get("description", "")
+            if description is None:
+                description = ""
+            elif not isinstance(description, str):
+                description = str(description)
+
+            registered_tool = {
+                **tool,
+                "inputSchema": input_schema,
+            }
+            self.tool_registry[tool_name] = {
+                "server": server_name,
+                "definition": {
+                    "name": tool_name,
+                    "description": description,
+                    "parameters": input_schema,
+                },
+                "enabled": True,
+            }
+            valid_tools.append(registered_tool)
+            logger.info(f"Registered MCP tool: {tool_name} from {server_name}")
+
+            # Emit tool registration event
+            if self.event_bus:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_TOOL_REGISTER,
+                    {
+                        "tool_name": tool_name,
+                        "server_name": server_name,
+                        "definition": registered_tool,
+                    },
+                    source="mcp_integration",
+                )
+
+        # Keep connection open for tool calls
+        self.server_connections[server_name] = connection
+        self._active_connections.discard(connection)
+
+        return valid_tools
+
+    async def _discover_local_servers(self, discovered: Dict):
+        """Discover locally running MCP servers."""
+        # Check common MCP server locations
+        common_paths = [
+            Path.home() / ".mcp" / "servers",
+            Path("/usr/local/mcp/servers"),
+            self.workspace / ".mcp" / "servers",
+        ]
+
+        for path in common_paths:
+            if path.exists():
+                for server_dir in path.iterdir():
+                    if server_dir.is_dir():
+                        manifest = server_dir / "manifest.json"
+                        if manifest.exists():
+                            try:
+                                with open(manifest, "r") as f:
+                                    server_info = json.load(f)
+                                    server_name = server_info.get(
+                                        "name", server_dir.name
+                                    )
+                                    discovered[server_name] = {
+                                        "name": server_name,
+                                        "path": str(server_dir),
+                                        "manifest": server_info,
+                                        "status": "local",
+                                    }
+                                    logger.info(
+                                        f"Discovered local MCP server: {server_name}"
+                                    )
+                            except Exception as e:
+                                logger.warning(
+                                    f"Failed to load manifest from {server_dir}: {e}"
+                                )
+
+    async def _validate_server(self, server_config: Dict) -> bool:
+        """Validate that an MCP server is accessible.
+
+        Args:
+            server_config: Server configuration dictionary
+
+        Returns:
+            True if server is accessible, False otherwise
+        """
+        # Basic validation - can be extended with actual connection test
+        required_fields = (
+            ["command"] if server_config.get("type") == "stdio" else ["url"]
+        )
+        return all(field in server_config for field in required_fields)
+
+    async def _get_server_capabilities(self, server_config: Dict) -> List[str]:
+        """Get capabilities of an MCP server.
+
+        Args:
+            server_config: Server configuration dictionary
+
+        Returns:
+            List of server capabilities
+        """
+        capabilities = []
+
+        # For stdio servers, we can query capabilities
+        if server_config.get("type") == "stdio":
+            try:
+                command = self._command_from_config(server_config)
+                if not command:
+                    return capabilities or ["unknown"]
+                result = await self._execute_server_command(command, "--list-tools")
+                if result:
+                    # Parse tool list from output
+                    tools = result.split("\n")
+                    capabilities.extend([t.strip() for t in tools if t.strip()])
+            except Exception as e:
+                logger.warning(f"Failed to get server capabilities: {e}")
+
+        return capabilities or ["unknown"]
+
+    async def register_mcp_tool(
+        self, tool_name: str, server: str, tool_definition: Optional[Dict] = None
+    ) -> bool:
+        """Register an MCP tool for LLM use.
+
+        Args:
+            tool_name: Name of the tool
+            server: Server providing the tool
+            tool_definition: Optional tool definition/schema
+
+        Returns:
+            True if registration successful
+        """
+        try:
+            self.tool_registry[tool_name] = {
+                "server": server,
+                "definition": tool_definition or {},
+                "enabled": True,
+            }
+            logger.info(f"Registered MCP tool: {tool_name} from {server}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to register MCP tool {tool_name}: {e}")
+            return False
+
+    async def call_mcp_tool(
+        self,
+        tool_name: str,
+        params: Dict[str, Any],
+        timeout: float | None = None,
+    ) -> Dict[str, Any]:
+        """Execute an MCP tool call using proper MCP protocol.
+
+        Args:
+            tool_name: Name of the tool to execute
+            params: Parameters for the tool
+            timeout: Optional per-call timeout in seconds
+
+        Returns:
+            Tool execution result
+        """
+        if not self._mcp_enabled():
+            return {"error": "MCP is disabled for this process"}
+
+        if tool_name not in self.tool_registry:
+            return {
+                "error": f"Tool '{tool_name}' not found",
+                "available_tools": list(self.tool_registry.keys()),
+            }
+
+        tool_info = self.tool_registry[tool_name]
+        server_name = tool_info["server"]
+
+        if not tool_info["enabled"]:
+            return {"error": f"Tool '{tool_name}' is disabled"}
+
+        # Emit tool call pre event
+        if self.event_bus:
+            await self.event_bus.emit_with_hooks(
+                EventType.MCP_TOOL_CALL_PRE,
+                {"tool_name": tool_name, "server_name": server_name, "params": params},
+                source="mcp_integration",
+            )
+
+        # Get active connection
+        connection = self.server_connections.get(server_name)
+        if not connection or not connection.initialized:
+            # Try to reconnect
+            server_config = self.mcp_servers.get(server_name, {})
+            command = self._command_from_config(server_config)
+            if command:
+                await self._connect_and_list_tools(server_name, command)
+                connection = self.server_connections.get(server_name)
+
+            if not connection or not connection.initialized:
+                error_result = {
+                    "error": f"No active connection to server '{server_name}'"
+                }
+                # Emit error event
+                if self.event_bus:
+                    await self.event_bus.emit_with_hooks(
+                        EventType.MCP_SERVER_ERROR,
+                        {"server_name": server_name, "error": "No active connection"},
+                        source="mcp_integration",
+                    )
+                return error_result
+
+        try:
+            result = await connection.call_tool(tool_name, params, timeout=timeout)
+            logger.info(f"Executed MCP tool: {tool_name}")
+
+            # Emit tool call post event
+            if self.event_bus:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_TOOL_CALL_POST,
+                    {
+                        "tool_name": tool_name,
+                        "server_name": server_name,
+                        "result": result,
+                    },
+                    source="mcp_integration",
+                )
+
+            return result
+        except Exception as e:
+            logger.error(f"Failed to execute MCP tool {tool_name}: {e}")
+
+            error_result = {"error": str(e)}
+
+            # Emit error event
+            if self.event_bus:
+                await self.event_bus.emit_with_hooks(
+                    EventType.MCP_SERVER_ERROR,
+                    {
+                        "server_name": server_name,
+                        "tool_name": tool_name,
+                        "error": str(e),
+                    },
+                    source="mcp_integration",
+                )
+
+            return error_result
+
+    async def _execute_stdio_tool(
+        self, server_config: Dict, tool_name: str, params: Dict
+    ) -> Dict[str, Any]:
+        """Execute a tool via stdio MCP server.
+
+        Args:
+            server_config: Server configuration
+            tool_name: Tool to execute
+            params: Tool parameters
+
+        Returns:
+            Tool execution result
+        """
+        command = self._command_from_config(server_config) or ""
+        if not command:
+            return {"error": "No command specified for stdio server"}
+
+        # Validate tool_name to prevent command injection
+        # Only allow alphanumeric, underscore, hyphen, and dot
+        if not re.match(r"^[a-zA-Z0-9_\-\.]+$", tool_name):
+            return {"error": f"Invalid tool name: {tool_name}"}
+
+        # Build command as list (safer than shell=True)
+        # Parse the command string and add tool arguments
+        try:
+            command_parts = split_command(command)
+        except ValueError as e:
+            return {"error": f"Invalid command format: {e}"}
+
+        command_parts.extend(["--tool", tool_name])
+
+        # Add parameters as JSON input
+        input_json = json.dumps(params)
+
+        def run_subprocess():
+            """Run subprocess in thread to avoid blocking event loop."""
+            return subprocess.run(
+                command_parts,
+                shell=False,
+                input=input_json,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+
+        try:
+            # Run blocking subprocess in executor to not freeze event loop
+            loop = _get_loop()
+            result = await loop.run_in_executor(None, run_subprocess)
+
+            if result.returncode == 0:
+                # Try to parse JSON output
+                try:
+                    return json.loads(result.stdout)  # type: ignore[no-any-return]
+                except json.JSONDecodeError:
+                    return {"output": result.stdout}
+            else:
+                return {
+                    "error": result.stderr
+                    or f"Tool exited with code {result.returncode}"
+                }
+
+        except subprocess.TimeoutExpired:
+            return {"error": "Tool execution timed out"}
+        except Exception as e:
+            return {"error": f"Failed to execute tool: {e}"}
+
+    async def _execute_http_tool(
+        self, server_config: Dict, tool_name: str, params: Dict
+    ) -> Dict[str, Any]:
+        """Execute a tool via HTTP MCP server.
+
+        Args:
+            server_config: Server configuration
+            tool_name: Tool to execute
+            params: Tool parameters
+
+        Returns:
+            Tool execution result
+        """
+        # This would implement HTTP-based MCP tool calls
+        # For now, return a placeholder
+        return {
+            "status": "not_implemented",
+            "message": "HTTP MCP servers not yet implemented",
+        }
+
+    async def _execute_server_command(self, command: str, *args) -> Optional[str]:
+        """Execute a server command and return output.
+
+        Args:
+            command: Base command to execute
+            *args: Additional arguments
+
+        Returns:
+            Command output or None if failed
+        """
+        try:
+            full_command = [command] + list(args)
+            result = subprocess.run(
+                full_command, capture_output=True, text=True, timeout=5
+            )
+            if result.returncode == 0:
+                return result.stdout
+            return None
+        except Exception as e:
+            logger.warning(f"Failed to execute server command: {e}")
+            return None
+
+    def list_available_tools(self) -> List[Dict[str, Any]]:
+        """List all available MCP tools.
+
+        Returns:
+            List of available tools with their information
+        """
+        if not self._mcp_enabled():
+            return []
+
+        tools = []
+        for tool_name, tool_info in self.tool_registry.items():
+            tools.append(
+                {
+                    "name": tool_name,
+                    "server": tool_info["server"],
+                    "enabled": tool_info["enabled"],
+                    "definition": tool_info.get("definition", {}),
+                }
+            )
+        return tools
+
+    def get_tool_definitions_for_api(self) -> List[Dict[str, Any]]:
+        """Convert MCP and built-in tools to API tool schema format.
+
+        Returns generic format that adapters (OpenAI/Anthropic) auto-convert:
+        - OpenAI wraps in: {type: "function", function: {...}}
+        - Anthropic uses: {name, description, input_schema}
+
+        Returns:
+            List of tool definitions in generic API format
+        """
+        tools = []
+        mcp_enabled = self._mcp_enabled()
+        allowed_mcp_tools = self._get_bundle_tool_list() if mcp_enabled else None
+        mcp_tool_entries = self.tool_registry.items() if mcp_enabled else ()
+
+        # Add MCP tools from registry
+        for tool_name, tool_info in mcp_tool_entries:
+            if not tool_info.get("enabled", True):
+                continue
+
+            if allowed_mcp_tools is not None:
+                allowed = set(allowed_mcp_tools)
+                server_name = str(tool_info.get("server", ""))
+                permitted = (
+                    "mcp" in allowed
+                    or "mcp-tool" in allowed
+                    or tool_name in allowed
+                    or f"mcp:{server_name}:{tool_name}" in allowed
+                )
+                if not permitted:
+                    continue
+
+            definition = tool_info.get("definition", {})
+            if not isinstance(definition, dict):
+                logger.warning(
+                    "Skipping MCP tool %s with malformed definition", tool_name
+                )
+                continue
+
+            raw_parameters = definition.get("parameters")
+            if raw_parameters is None:
+                raw_parameters = definition.get("inputSchema")
+            parameters = _normalize_mcp_input_schema(raw_parameters)
+            if parameters is None:
+                logger.warning(
+                    "Skipping MCP tool %s with invalid input schema", tool_name
+                )
+                continue
+
+            tools.append(
+                {
+                    "name": tool_name,
+                    "description": str(
+                        definition.get("description", f"MCP tool: {tool_name}") or ""
+                    ),
+                    "parameters": parameters,
+                }
+            )
+
+        mcp_tool_count = len(tools)
+
+        # Add built-in tools from unified registry
+        registry_tools = self._get_registry_tools()
+        if registry_tools is not None:
+            tools.extend(registry_tools)
+        else:
+            logger.warning(
+                "Registry tools unavailable and no fallback — skipping built-in tools"
+            )
+
+        logger.debug(
+            f"Prepared {len(tools)} tools for API ({mcp_tool_count} MCP + built-ins)"
+        )
+        return tools
+
+    def _get_bundle_tool_list(self) -> Optional[List[str]]:
+        """Get the list of tool names allowed by the current agent bundle.
+
+        Returns None if no bundle is active (legacy: grant all tools).
+        Returns a list of canonical tool names (hyphenated) from the
+        bundle's agent.json "tools" field.
+        """
+        # Try to get from agent_manager if available
+        agent_manager = getattr(self, '_agent_manager', None)
+        tools = None
+        if agent_manager:
+            active_agent = agent_manager.get_active_agent()
+            tools = get_agent_tool_scope(active_agent)
+
+        # The per-run CLI scope only narrows the bundle's declared list.
+        run_tools = getattr(self, "_run_tools", None)
+        if run_tools is None:
+            return tools
+        if tools is None:
+            return list(run_tools)
+        return [name for name in tools if name in run_tools]
+
+    def set_run_tool_scope(self, allowed_tools: Optional[List[str]]) -> None:
+        """Set a per-run scope used when exposing native tool schemas."""
+        if allowed_tools is not None and "*" in allowed_tools:
+            allowed_tools = None
+        self._run_tools = list(allowed_tools) if allowed_tools is not None else None
+
+    def room_reply_schema(self) -> dict[str, Any] | None:
+        """A room invitation adds one control channel to the role, within run limits."""
+        from .tool_registry import get_registry
+
+        if not room_reply_allowed_by_run(self._run_tools):
+            return None
+        config = getattr(self, "config", None)
+        if config and not config.get("kollabor.tool_registry.use_registry", True):
+            return None
+        tool = get_registry().get("room-reply")
+        return tool.to_json_schema() if tool and tool.expose_native else None
+
+    def _get_registry_tools(self) -> Optional[List[Dict[str, Any]]]:
+        """Get built-in tools from the unified tool registry.
+
+        Returns None if the registry is not available (falls back
+        to hardcoded definitions). Returns a list of generic tool
+        dicts compatible with OpenAI/Anthropic adapters.
+
+        Enabled by default. Set config kollabor.tool_registry.use_registry
+        to False to fall back to hardcoded definitions.
+        """
+        try:
+            config = getattr(self, 'config', None)
+            use_registry = (
+                config.get("kollabor.tool_registry.use_registry", True)
+                if config
+                else True
+            )
+            if not use_registry:
+                return None
+
+            from kollabor_agent.tool_registry import get_registry
+
+            registry = get_registry()
+
+            # Scope to bundle tools if available
+            allowed = self._get_bundle_tool_list()
+            if allowed is not None:
+                tools = registry.get_for_bundle(allowed)
+            else:
+                tools = registry.list()
+
+            result = []
+            for tool in tools:
+                if not tool.expose_native:
+                    continue
+                schema = tool.to_json_schema()
+                result.append({
+                    "name": schema["name"],
+                    "description": schema["description"],
+                    "parameters": schema["parameters"],
+                })
+            return result
+        except Exception as e:
+            logger.warning(f"Registry tools unavailable, falling back: {e}")
+            return None
+
+
+    # NOTE: _get_file_operation_tools() removed — all built-in tool
+    # definitions now come from the unified tool registry via
+    # _get_registry_tools(). See tool_definitions/ package.
+
+    def enable_tool(self, tool_name: str) -> bool:
+        """Enable an MCP tool.
+
+        Args:
+            tool_name: Name of the tool to enable
+
+        Returns:
+            True if tool was enabled
+        """
+        if tool_name in self.tool_registry:
+            self.tool_registry[tool_name]["enabled"] = True
+            logger.info(f"Enabled MCP tool: {tool_name}")
+            return True
+        return False
+
+    def disable_tool(self, tool_name: str) -> bool:
+        """Disable an MCP tool.
+
+        Args:
+            tool_name: Name of the tool to disable
+
+        Returns:
+            True if tool was disabled
+        """
+        if tool_name in self.tool_registry:
+            self.tool_registry[tool_name]["enabled"] = False
+            logger.info(f"Disabled MCP tool: {tool_name}")
+            return True
+        return False
+
+    async def shutdown(self):
+        """Shutdown MCP integration and close all server connections."""
+        for server_name, connection in self.server_connections.items():
+            try:
+                # Emit MCP_SERVER_DISCONNECT for config hooks
+                if self.event_bus:
+                    await self.event_bus.emit_with_hooks(
+                        EventType.MCP_SERVER_DISCONNECT,
+                        {"server_name": server_name, "name": server_name},
+                        source="mcp_integration",
+                    )
+            except Exception as e:
+                logger.warning(
+                    "Error emitting MCP disconnect hook for %s: %s", server_name, e
+                )
+
+            try:
+                await connection.close()
+                logger.debug(f"Closed MCP server connection: {server_name}")
+            except Exception as e:
+                logger.warning(f"Error closing MCP connection {server_name}: {e}")
+
+        self.server_connections.clear()
+        self._active_connections.clear()
+        self.tool_registry.clear()
+        logger.info("MCP Integration shutdown complete")

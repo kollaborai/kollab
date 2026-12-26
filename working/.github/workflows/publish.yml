@@ -1,0 +1,253 @@
+name: Publish release
+
+# Run the reviewed controller on main; an existing release tag selects source.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing annotated release tag (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
+      version: ${{ steps.source.outputs.version }}
+      source_sha: ${{ steps.source.outputs.source_sha }}
+      tag_object: ${{ steps.source.outputs.tag_object }}
+      controller_sha: ${{ steps.source.outputs.controller_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Resolve reviewed source and immutable tag object
+        id: source
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          WORKFLOW_REF: ${{ github.ref }}
+          CONTROLLER_SHA: ${{ github.sha }}
+        run: python scripts/release_publish.py source --tag "$RELEASE_TAG" --workflow-ref "$WORKFLOW_REF" --controller "$CONTROLLER_SHA" --output "$GITHUB_OUTPUT"
+
+  source-validation:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Check tagged versions and changelog copies
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          python scripts/check_version_parity.py --expected "$RELEASE_TAG"
+          cmp CHANGELOG.md kollabor/updates/CHANGELOG.md
+
+  binaries:
+    needs: [validate, source-validation]
+    uses: ./.github/workflows/binaries.yml
+    with:
+      version: ${{ needs.validate.outputs.version }}
+      source_ref: ${{ needs.validate.outputs.source_sha }}
+      # Releases ship Developer ID signed, notarized macOS apps (#2602). A
+      # missing or partial Apple secret set fails the build before it starts.
+      apple_signing_mode: developer-id
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+
+  mobile:
+    needs: [validate, source-validation]
+    uses: ./.github/workflows/mobile.yml
+    with:
+      upload: true
+      source_ref: ${{ needs.validate.outputs.source_sha }}
+    secrets: inherit
+
+  build-packages:
+    needs: [validate, binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: frontend-dist
+          path: ${{ runner.temp }}/kollab-frontend
+      - name: Build ten packages from the exact tag with the selected frontend
+        env:
+          KOLLAB_FRONTEND_DIST: ${{ runner.temp }}/kollab-frontend
+        run: |
+          for pkg in kollabor-events kollabor-ai kollabor-rpc kollabor-config kollabor-plugins kollabor-tui kollabor-agent kollabor-engine kollabor-webui; do
+            uv build --package "$pkg" --out-dir "$RUNNER_TEMP/pypi-dist"
+          done
+          uv build --out-dir "$RUNNER_TEMP/pypi-dist"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pypi-distributions
+          path: ${{ runner.temp }}/pypi-dist/*
+          if-no-files-found: error
+
+  publish-packages:
+    needs: [validate, build-packages]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-publish
+      url: https://pypi.org/project/kollab/
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.controller_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pypi-distributions
+          path: dist
+      - name: Verify all package metadata, existing digests and tag identity
+        id: plan
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
+          TAG_OBJECT: ${{ needs.validate.outputs.tag_object }}
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release_publish.py plan-pypi --tag "$RELEASE_TAG" --source "$SOURCE_SHA" --tag-object "$TAG_OBJECT" --dist dist --upload upload --output "$GITHUB_OUTPUT"
+      - name: Publish workspace packages with the repository PyPI token
+        if: steps.plan.outputs.workspace_count != '0'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: upload/workspace/
+          user: __token__
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          attestations: false
+      - name: Verify workspace publication before exposing the root package
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: python scripts/release_publish.py verify-pypi --tag "$RELEASE_TAG" --dist dist --workspace-only
+      - name: Publish kollab with the repository PyPI token after its dependencies
+        if: steps.plan.outputs.root_count != '0'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: upload/root/
+          user: __token__
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          attestations: false
+      - name: Verify the complete published package set
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: python scripts/release_publish.py verify-pypi --tag "$RELEASE_TAG" --dist dist
+
+  release:
+    needs: [validate, binaries, publish-packages]
+    runs-on: ubuntu-latest
+    environment: github-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.controller_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: kollab-*
+          path: dist/bin
+          merge-multiple: true
+      - name: Publish a complete draft without replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
+          TAG_OBJECT: ${{ needs.validate.outputs.tag_object }}
+        run: python scripts/release_publish.py github --tag "$RELEASE_TAG" --source "$SOURCE_SHA" --tag-object "$TAG_OBJECT" --dist dist/bin
+
+  notify-site:
+    needs: [validate, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check site GitHub App configuration
+        id: site-app-config
+        env:
+          APP_CLIENT_ID: ${{ vars.SITE_RELEASE_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.SITE_RELEASE_APP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          if [[ -n "$APP_CLIENT_ID" && -n "$APP_PRIVATE_KEY" ]]; then
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+            echo '::warning::Site GitHub App is not configured; scheduled reconciliation must discover this release.'
+          fi
+      - name: Create a dispatch-only GitHub App token
+        id: site-app
+        if: steps.site-app-config.outputs.configured == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ vars.SITE_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SITE_RELEASE_APP_PRIVATE_KEY }}
+          owner: kollaborai
+          repositories: kollabor.ai
+          permission-contents: write
+      - name: Notify the site of the published source
+        env:
+          GH_TOKEN: ${{ steps.site-app.outputs.token }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::warning::Site dispatch token is unavailable; the site reconciliation job must discover this release.'
+            echo 'Site dispatch token was unavailable; check the site reconciliation job.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          payload=$(jq -n --arg tag "$RELEASE_TAG" --arg sha "$SOURCE_SHA" \
+            '{event_type:"kollab-release-published",client_payload:{tag:$tag,source_sha:$sha}}')
+          if ! printf '%s' "$payload" | gh api --method POST repos/kollaborai/kollabor.ai/dispatches --input -; then
+            echo '::warning::Site dispatch failed after publication; the site reconciliation job must discover this release.'
+            echo 'Site dispatch failed; check the site reconciliation job.' >> "$GITHUB_STEP_SUMMARY"
+          fi
