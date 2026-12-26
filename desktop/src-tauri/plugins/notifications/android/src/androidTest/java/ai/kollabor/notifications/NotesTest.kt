@@ -64,9 +64,9 @@ class NotesTest {
     @Test fun aTapCountsOnce() {
         // Android hands the same intent over again when it brings Kollab back from the recent apps.
         val tap = Intent().putExtra("kollab.session", "chat-1").putExtra("kollab.tap", UUID.randomUUID().toString())
-        assertEquals("chat-1", Notes.tapped(context, tap))
+        assertEquals("chat-1", Notes.tapped(context, tap)?.session)
         assertNull(Notes.tapped(context, Intent(tap)))
-        assertEquals("chat-1", Notes.tapped(context, Intent(tap).putExtra("kollab.tap", UUID.randomUUID().toString())))
+        assertEquals("chat-1", Notes.tapped(context, Intent(tap).putExtra("kollab.tap", UUID.randomUUID().toString()))?.session)
         assertNull(Notes.tapped(context, Intent()))
         assertNull(Notes.tapped(context, null))
     }

@@ -1,5 +1,6 @@
 package ai.kollabor.notifications
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -15,13 +16,15 @@ import org.json.JSONObject
 object Notes {
     @Volatile var inFront = false
     /** The chat of a tapped notification, once: Android hands over the same intent again when it brings Kollab back from the recent apps. */
-    fun tapped(context: Context, intent: Intent?): String? {
+    data class Opened(val session: String, val approval: String?, val answer: String?, val at: Long)
+    fun tapped(context: Context, intent: Intent?): Opened? {
         val session = intent?.getStringExtra("kollab.session") ?: return null
         val tap = intent.getStringExtra("kollab.tap") ?: return null
         val prefs = context.getSharedPreferences("kollab-notifications", Context.MODE_PRIVATE)
         if (tap == prefs.getString("tap", null)) return null
         prefs.edit().putString("tap", tap).apply()
-        return session
+        NotificationManagerCompat.from(context).cancel(session, 0)
+        return Opened(session, intent.getStringExtra("kollab.approval"), intent.getStringExtra("kollab.answer"), System.currentTimeMillis())
     }
     fun show(context: Context, data: Map<String, String>) {
         if (inFront) return
@@ -29,6 +32,7 @@ object Notes {
         var title = "Kollab"
         var body = "An agent has news for you."
         var session: String? = null
+        var approval: String? = null
         try {
             val json = JSONObject(openSeal(Base64.decode(data.getValue("sealed"), Base64.DEFAULT), key))
             require(json.getInt("v") == 1)
@@ -37,6 +41,7 @@ object Notes {
             val b = json.getString("body").takeIf { it.isNotBlank() } ?: error("body")
             val s = json.getString("session").takeIf { it.isNotBlank() } ?: error("session")
             title = t; body = b; session = s
+            approval = json.optString("approval").takeIf { it.isNotBlank() }
         } catch (_: Exception) { }
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return
@@ -53,6 +58,19 @@ object Notes {
         val builder = NotificationCompat.Builder(context, "agents").setSmallIcon(R.drawable.notification_mark)
             .setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true).setContentIntent(pending).setPriority(NotificationCompat.PRIORITY_DEFAULT)
-        try { manager.notify(session, 0, builder.build()) } catch (_: SecurityException) { }
+        val notification = builder.build()
+        if (approval != null && session != null && launch != null) {
+            val actions = listOf("allow" to "Allow once", "deny" to "Deny").mapIndexed { index, (answer, label) ->
+                val actionIntent = Intent(launch).setAction("ai.kollabor.notifications.$answer.$session")
+                    .putExtra("kollab.session", session).putExtra("kollab.tap", UUID.randomUUID().toString())
+                    .putExtra("kollab.approval", approval).putExtra("kollab.answer", answer)
+                val actionPending = PendingIntent.getActivity(context, 31 * session.hashCode() + index + 1, actionIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                val actionBuilder = Notification.Action.Builder(0, label, actionPending)
+                if (Build.VERSION.SDK_INT >= 31) actionBuilder.setAuthenticationRequired(true)
+                actionBuilder.build()
+            }
+            notification.actions = actions.toTypedArray()
+        }
+        try { manager.notify(session, 0, notification) } catch (_: SecurityException) { }
     }
 }

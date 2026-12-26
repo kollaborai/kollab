@@ -29,7 +29,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 class NotificationsPlugin(private val host: Activity) : Plugin(host) {
     private val handler = Handler(Looper.getMainLooper())
     private val pending = mutableSetOf<Invoke>()
-    private var opened: String? = null
+    private var opened: Notes.Opened? = null
     private fun finish(invoke: Invoke, action: () -> Unit) {
         if (pending.remove(invoke)) action()
     }
@@ -88,9 +88,9 @@ class NotificationsPlugin(private val host: Activity) : Plugin(host) {
         }
     }
     private fun readIntent(intent: Intent?) {
-        val session = Notes.tapped(host, intent) ?: return
-        opened = session
-        trigger("opened", JSObject().put("session", session))
+        val tap = Notes.tapped(host, intent) ?: return
+        opened = tap
+        trigger("opened", JSObject().put("session", tap.session))
     }
     override fun load(webView: WebView) {
         // The page can load after Kollab came to the front. Then the first onResume is gone already.
@@ -101,7 +101,7 @@ class NotificationsPlugin(private val host: Activity) : Plugin(host) {
     override fun onResume(activity: AppCompatActivity) { Notes.inFront = true }
     override fun onPause(activity: AppCompatActivity) { Notes.inFront = false }
     @Command fun takeOpened(invoke: Invoke) {
-        val result = JSObject().put("session", opened)
+        val result = JSObject().put("session", opened?.session).put("approval", opened?.approval).put("answer", opened?.answer).put("at", opened?.at)
         opened = null
         invoke.resolve(result)
     }
