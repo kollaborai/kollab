@@ -133,6 +133,10 @@ class TurnWatchdog:
         # Mode B — orphaned-queue: idle but work is waiting. Require two
         # consecutive checks so a just-enqueued message that the normal drain
         # is about to handle is not misread as orphaned.
+        if getattr(qp, "spend_paused", False) is True:  # its messages wait on purpose (#2168)
+            self._orphan_strikes = 0
+            return None
+
         queue = getattr(qp, "processing_queue", None)
         queue_has_work = queue is not None and not queue.empty()
         if not getattr(qp, "is_processing", False) and queue_has_work:

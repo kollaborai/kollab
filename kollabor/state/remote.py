@@ -542,6 +542,20 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return PermissionSnapshot.from_dict(result)
 
+    async def get_spend_limit(self) -> dict[str, Any]:
+        return await self._spend_limit_call("state.get_spend_limit", {})
+
+    async def set_spend_limit(self, limit_usd: int | None) -> dict[str, Any]:
+        return await self._spend_limit_call("state.set_spend_limit", {"limit_usd": limit_usd})
+
+    async def _spend_limit_call(self, name: str, params: dict[str, Any]) -> dict[str, Any]:
+        result = await self._rpc.call(name, params, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError(f"{name} expected dict, got {type(result).__name__}")
+        if result.get("error"):
+            _raise_for_error(result)
+        return result
+
     # === Agents (phase 4.5) ===
 
     async def get_active_agent(self) -> AgentSnapshot:
