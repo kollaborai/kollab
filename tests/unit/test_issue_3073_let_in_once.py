@@ -8,7 +8,7 @@ import asyncio
 import json
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from nacl.signing import SigningKey
@@ -152,6 +152,33 @@ async def test_a_guest_names_one_agent_and_a_second_agent_is_refused(tmp_path):
     guests = _disk(tmp_path).guests
     assert guests == {_SENDER: {"agent": "operator", "expires": NOW + HOUR}}
     assert _SECOND in bridge.commands.knocks.ringing
+    await bridge.close()
+
+
+@pytest.mark.asyncio
+async def test_guest_is_removed_when_its_conversation_turn_ends(tmp_path):
+    from tests.unit.test_issue_3071_contact_trust import AGENT, wire
+
+    plugin, bridge = _bridge(tmp_path)
+    bridge.directory.agents = lambda _workspace: [
+        SimpleNamespace(agent_id="local-agent", name="operator", is_coordinator=False),
+        SimpleNamespace(agent_id="other-agent", name="reviewer", is_coordinator=False),
+    ]
+    plugin.on_network_turn_end = Mock()
+    _ring(bridge)
+    await _act(bridge, "accept_once", {"id": _KNOCK, "agent": "operator"})
+
+    payload = wire(
+        bridge, _SENDER, 701, agent=AGENT, agent_id="local-agent",
+        turn_end={"replies": 1, "failed": False},
+    )
+    await bridge._receive(_SENDER, "message", payload, _secure=True)
+    record = bridge.store.task(payload["id"])
+    await bridge._deliver_open_message(record)
+
+    disk = _disk(tmp_path)
+    assert disk.guests == {} and disk.approvals == [] and disk.links == []
+    assert _grants(bridge) == []
     await bridge.close()
 
 
