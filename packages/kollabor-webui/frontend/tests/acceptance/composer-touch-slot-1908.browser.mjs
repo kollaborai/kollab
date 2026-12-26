@@ -30,7 +30,7 @@ const SIZES = [
   { width: 1440, height: 1000, touch: false },
 ];
 const CONTROLS = [
-  "Add Attachment", "Start voice mode", "Stop listening", "Send message",
+  "Add Attachment", "Talk", "Mute", "Turn voice off", "Send message",
   "Send message while generating", "Stop generating",
 ];
 

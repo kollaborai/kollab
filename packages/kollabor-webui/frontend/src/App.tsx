@@ -130,7 +130,7 @@ import {
   pluginViewAvailable,
   pluginViewGone,
 } from "@/plugins/surfaces";
-import { VoiceRoomProvider } from "./voice/voice-room";
+import { useVoiceFace, VoiceRoomProvider } from "./voice/voice-room";
 import { agentName, sessionHeading } from "@/utils/session-display";
 import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
@@ -458,7 +458,10 @@ function RuntimeShell({
   const commands = catalogIsAuthoritative
     ? commandCatalog.commands
     : welcomeCommand ? [welcomeCommand] : [];
-  const activity = threadActivityOf(store.rows, store.inputs, store.running, store.connection === "failed") ?? eventActivity;
+  const talks = useVoiceFace();
+  // The voice goes on after the text is done: until it ends the agent is talking.
+  const activity = talks === "speaking" ? talks
+    : threadActivityOf(store.rows, store.inputs, store.running, store.connection === "failed") ?? eventActivity ?? talks;
   const usageLabel = session.harness && session.acp_usage?.size !== undefined
     ? `${formatContextTokens(session.acp_usage.used ?? 0)}/${formatContextTokens(session.acp_usage.size)} Tokens${session.acp_usage.cost?.amount !== undefined ? ` · ${formatCost(session.acp_usage.cost)}` : ""}`
     : null;

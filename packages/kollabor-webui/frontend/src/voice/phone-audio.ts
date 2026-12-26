@@ -11,6 +11,7 @@
 //   synchronously inside start() before any network await
 
 import type { CallPacket, PhoneTransport } from "../phonelink/phone-transport";
+import { loudness } from "./microphone";
 import workletSource from "./phone-audio-worklet.js?raw";
 
 export const MIC_RATE = 16_000;
@@ -245,6 +246,8 @@ export interface PhoneAudio {
   setMuted(muted: boolean): Promise<void>;
   stop(): Promise<void>;
   onError(cb: (error: Error) => void): void;
+  /** How loud the person is right now, 0 to 1. */
+  readonly level: number;
   /** Cumulative response-audio bytes the bounded play queue dropped. */
   readonly droppedBytes: number;
   /** Response-audio bytes currently buffered for playback. */
@@ -314,6 +317,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
     timer: ReturnType<typeof setTimeout> } | null = null;
   let muteTimer: ReturnType<typeof setInterval> | null = null;
   let micFramesDropped = 0;
+  let level = 0;
 
   const fail = (e: Error) => {
     for (const cb of errorCbs) {
@@ -476,6 +480,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
     if (msg.type !== "mic" || !msg.pcm) return;
     if (muted) return;
     const chunk = new Float32Array(msg.pcm);
+    level = Math.max(loudness(chunk), level * 0.98); // a chunk is 3 ms: fall slowly, or the glow flickers
     const resampled =
       ctx.sampleRate === MIC_RATE ? chunk : micResampler.push(chunk);
     for (const frame of assembler.push(resampled)) {
@@ -503,6 +508,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
     }
     queuedSamples = 0;
     pendingSamples = 0;
+    level = 0;
     if (node) {
       node.port.onmessage = null;
       node.onprocessorerror = null;
@@ -719,6 +725,9 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       errorCbs.push(cb);
     },
 
+    get level() {
+      return level;
+    },
     get droppedBytes() {
       return dropped + remoteDropped;
     },

@@ -738,6 +738,7 @@ class Worker:
             await self.wait_ready()
             self.state("starting", "Loading turn detection")
             self.models = self.models or await asyncio.to_thread(load_models)
+            self.adapter.on_lost = self._lost
             await self.adapter.acquire(cfg.voice_session_id)
             await self.room.connect(cfg.livekit_url, cfg.worker_token)
             self.agent = KollabAgent(self)
@@ -768,6 +769,11 @@ class Worker:
             raise
         finally:
             await self.shutdown()
+
+    def _lost(self) -> None:
+        """Another chat took voice: end here, or this page goes on showing that Kollab hears it (#3627)."""
+        self.error("not_owner", "Voice is active in another chat")
+        self.stopping.set()
 
     def build_session(self) -> AgentSession:
         session = AgentSession(

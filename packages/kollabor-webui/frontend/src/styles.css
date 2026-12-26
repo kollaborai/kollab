@@ -433,6 +433,51 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
   border-top-right-radius: 0;
 }
 
+/* Behind the message box's microphone while Kollab listens: it breathes, and grows with the voice of whoever
+   talks (--voice-level, 0 to 1, from voice-buttons.tsx). */
+.voice-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: var(--highlight);
+  opacity: 0.35;
+  scale: 1.25;
+}
+
+.voice-glow[data-talking] {
+  scale: calc(1.1 + 0.75 * var(--voice-level, 0));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .voice-ring[data-spins] {
+    animation: voice-turn 1s linear infinite;
+  }
+
+  .voice-glow:not([data-talking]) {
+    animation: voice-breathe 1.9s ease-out infinite;
+  }
+
+  .voice-glow[data-talking] {
+    transition: scale 100ms linear;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-glow[data-talking] {
+    scale: 1.45;
+  }
+}
+
+@keyframes voice-turn {
+  from { rotate: -90deg; }
+  to { rotate: 270deg; }
+}
+
+@keyframes voice-breathe {
+  0% { scale: 1; opacity: 0.55; }
+  75%, 100% { scale: 1.45; opacity: 0; }
+}
+
 /* Subtle inline streaming indicator replacing the oversized stock markdown dot. */
 @keyframes kollab-stream-pulse {
   0%, 100% { opacity: 0.9; transform: scale(1); }

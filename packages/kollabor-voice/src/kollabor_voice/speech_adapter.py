@@ -11,7 +11,7 @@ import contextlib
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 from . import kva
@@ -125,7 +125,7 @@ def map_readiness(status: dict) -> SpeechReadiness:
                 "error",
                 "Voice needs an Apple silicon Mac to hear you.",
             )
-        # The web UI keys its Install speech model button on this sentence (voice-room.tsx).
+        # The web UI offers to install the model on this sentence (needsSpeechModel in room-state.ts).
         return SpeechReadiness(
             "error",
             "Voice needs a speech model on this computer.",
@@ -157,6 +157,7 @@ class SpeechAdapter:
     claim: dict = field(default_factory=dict)  # what `acquire` asked for
     streams: dict = field(default_factory=dict)
     beat: asyncio.Task | None = None
+    on_lost: Callable[[], None] | None = None  # another chat took voice (#3627)
     stats: SpeechStats = field(default_factory=SpeechStats)
 
     # -- readiness ---------------------------------------------------------
@@ -210,8 +211,14 @@ class SpeechAdapter:
     async def _heartbeat(self):
         while True:
             await asyncio.sleep(LEASE_BEAT_S)
-            with contextlib.suppress(VoiceError, OSError, TimeoutError):
+            try:
                 await self._call_as_owner("heartbeat")
+            except VoiceError as exc:
+                if exc.code in {"not_owner", "superseded"} and self.on_lost:
+                    self.on_lost()
+                    return
+            except (OSError, TimeoutError):
+                pass  # the next beat asks again
 
     async def release(self) -> None:
         if self.beat:

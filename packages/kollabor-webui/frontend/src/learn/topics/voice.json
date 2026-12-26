@@ -26,7 +26,7 @@
           "action": "Speak a request; the final transcript is sent to that chat as a normal turn."
         },
         {
-          "action": "Run /voice off or press the stop control to release the microphone and cancel unplayed speech."
+          "action": "Run /voice off, or press the X beside the microphone in the Web UI, to release the microphone and cancel unplayed speech."
         }
       ],
       "commands": [
