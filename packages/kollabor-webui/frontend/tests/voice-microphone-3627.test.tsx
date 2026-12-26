@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { composerButtons } from "@/components/assistant-ui/thread";
 import { MENU_CARDS } from "@/components/shell/MenuHoverCard";
 import {
-  loudness, microphoneLook, setupShare, talkLine, voiceFace, voiceNotice, type Microphone,
+  loudness, microphoneLook, setupLine, setupShare, talkLine, voiceFace, voiceNotice, type Microphone,
 } from "@/voice/microphone";
 import { VoiceButtons } from "@/voice/voice-buttons";
 import { VoiceRoomController } from "@/voice/room-controller";
@@ -73,6 +73,20 @@ describe("what the microphone looks like", () => {
     expect(setupShare(room({ download: { model: "parakeet", bytesDone: 1, bytesTotal: 0 } }))).toBeNull();
     expect(setupShare(room({ state: "starting" }))).toBeNull();
   });
+});
+
+describe("the line while voice starts", () => {
+  const minutes = "Setting up voice. The first time takes a few minutes.";
+  const download = { model: "parakeet", bytesDone: 900e6, bytesTotal: 2.5e9 };
+  it.each([
+    ["a model downloads", { state: "downloading_models", download }, "Setting up voice: 900 MB of 2.5 GB."],
+    ["voice support installs", { detail: "Installing voice support (first time only, a few minutes)" }, minutes],
+    ["everything downloads", { detail: "Downloading voice, 1.2 of 5.0 GB" }, minutes],
+    ["a file downloads", { detail: "vibevoice / model.safetensors" }, minutes],
+    ["a file is checked", { detail: "Verifying vibevoice / model.safetensors" }, null],
+    ["the models only load", { detail: "Preparing transcription and speech" }, null],
+    ["nothing is said yet", {}, null],
+  ] as const)("%s", (_, state, line) => expect(setupLine(room({ state: "starting", ...state }))).toBe(line));
 });
 
 describe("the buttons in the message box", () => {
