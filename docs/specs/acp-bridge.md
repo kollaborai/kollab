@@ -93,7 +93,7 @@ runs for these versions and any later update.
 
 | Profile | Log in with | ACP adapter |
 |---|---|---|
-| `claude-code` | `npm install -g @anthropic-ai/claude-code`, then `claude` and `/login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.89.0 --no-save @agentclientprotocol/claude-agent-acp@0.89.0` |
+| `claude-code` | `npm install -g @anthropic-ai/claude-code`, then `claude` and `/login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.119.2 --no-save @agentclientprotocol/claude-agent-acp@0.119.2` |
 | `codex-cli` | `npm install -g @openai/codex`, then `codex login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/codex-2.5.0 --no-save @agentclientprotocol/codex-acp@2.5.0` |
 
 Which CLI the adapter drives (#2705). For `claude-agent-acp` and `codex-acp`
@@ -147,6 +147,10 @@ When an existing managed 2.1.1 session moves to an identified Codex adapter,
 kollab attempts to resume the same session. If the selected adapter cannot be
 identified or resume fails, startup reports the problem and retains the saved
 binding instead of silently replacing it with a fresh session.
+The built-in Claude Code command follows the same rules for managed 0.89.0 and
+0.119.2; both report turn usage. 0.119.2 is the pin because it answers ACP
+`initialize` for protocol 2 as well as protocol 1 (handshake check only; kollab
+still requests protocol 1, and the live rows below were not rerun on it).
 On Windows the managed executable is npm's `.cmd` launcher. Kollab recognizes
 the checked npm Node-shim templates only when their complete contents and
 declared package bin agree; modified or unknown wrappers remain unverified.
@@ -397,7 +401,7 @@ claude@home-server` and `hub_ask` settle on it.
 | `user_message_chunk` | only inside a load replay, which is swallowed |
 | the rest | logged |
 
-For recognized installed Codex 2.5.0 and Claude 0.89.0 adapter packages, settle
+For recognized installed Codex 2.5.0 and Claude 0.89.0 or 0.119.2 adapter packages, settle
 their prompt-response usage once and carry it through the session snapshot to
 local and attached status widgets. Recognition reads the resolved executable's
 package name and version, without running it for detection. Unknown versions,
