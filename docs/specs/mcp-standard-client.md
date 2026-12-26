@@ -368,6 +368,14 @@ dynamic client registration. This establishes the discovery path only: an
 authenticated registration, consent, tool call and refresh against DSK still
 need verification using the user's own authorization.
 
+An isolated loopback issuer fixture exercises protected-resource discovery,
+client registration, a state-bound callback and PKCE exchange with the real
+encrypted vault. It calls a registered MCP tool, disconnects, then reconnects
+with an expired stored token and verifies refresh-token rotation and another
+tool call. The callback is driven by a test HTTP client, the keyring is
+disabled, and the issuer and MCP server are synthetic; this does not verify a
+browser, operating-system keyring, installed daemon, or the deployed DSK flow.
+
 ### Remote-device authorization contract
 
 The current implementation deliberately limits browser sign-in to the agent's
