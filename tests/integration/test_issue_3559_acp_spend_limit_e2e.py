@@ -1,7 +1,7 @@
 """The spend limit with a real engine and a real agent that runs a program like Claude Code or Codex (#3559).
 
 The program is a small script in this file. Like Claude Code it says at the end of a turn what its process has cost so
-far, $1.05 more each time; ``silent`` makes it say nothing, like Codex. CI does not run this file. It takes about a
+far, $1.05 more each time; ``silent`` makes it say nothing, like Codex. CI runs this file only in a pull request that changes it. It takes about a
 minute:
 
     python -m pytest tests/integration/test_issue_3559_acp_spend_limit_e2e.py
@@ -160,6 +160,7 @@ def test_a_paused_chat_stays_paused_over_a_restart_and_counts_on(chat):
     chat.api("POST", f"{chat.chat}/restart-agent")
     # Once for the empty chat of a new process, and again when that has loaded the old chat.
     wait_for("the program's start for the old chat", lambda: chat.logged(start) == starts + 2)
+    wait_for("the engine's way to the new process", lambda: chat.api("GET", f"{chat.chat}/context"))
     assert chat.spend == before
     chat.say("are you there")
     time.sleep(2.5)  # as above

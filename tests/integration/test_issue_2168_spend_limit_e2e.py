@@ -1,7 +1,7 @@
 """The spend limit with a real engine and a real agent whose model costs $1.05 a call (#2168).
 
 The model is a small server in this file. The engine and the agent get a home, a hub folder and a project of their own,
-so nothing here touches this computer's agents, its keyring or the internet. CI does not run this file. It takes about
+so nothing here touches this computer's agents, its keyring or the internet. CI runs this file only in a pull request that changes it. It takes about
 half a minute:
 
     python -m pytest tests/integration/test_issue_2168_spend_limit_e2e.py
@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -74,7 +75,9 @@ class Stack:
         }))
         env = ui_stack.stack_env(base / "home", REPO)
         env["KOLLAB_HUB_SOCKET_ROOT"] = str(ui_stack.hub_dir(base))
-        self.port = ui_stack.free_port(7500)
+        with socket.socket() as any_free:  # not from a fixed number up: files like this one run at the same time
+            any_free.bind(("127.0.0.1", 0))
+            self.port = any_free.getsockname()[1]
         self.log = base / "engine.log"
         with self.log.open("w") as log:
             subprocess.Popen(
@@ -133,8 +136,11 @@ class Stack:
         """Send a message; what the engine answers until the turn ends goes to ``replies``."""
 
         def send():
-            with self._open("POST", f"{self.chat}/message", {"content": text}, 600) as reply:
-                self.replies.append(reply.read().decode())
+            try:
+                with self._open("POST", f"{self.chat}/message", {"content": text}, 600) as reply:
+                    self.replies.append(reply.read().decode())
+            except urllib.error.HTTPError as error:
+                print(f"not sent: {text!r}: {error.code} {error.read().decode()}")
 
         threading.Thread(target=send, daemon=True).start()
 
