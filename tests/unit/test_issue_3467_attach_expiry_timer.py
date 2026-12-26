@@ -50,7 +50,6 @@ def agent(monkeypatch, tmp_path):
     return state, integration, clock, scheduled
 
 
-@pytest.mark.xfail(strict=True, raises=MissingExpiryTimer, reason="Idle expiration is not scheduled")
 @pytest.mark.asyncio
 async def test_idle_expiry_cleans_without_an_external_reap(agent):
     state, integration, clock, scheduled = agent
@@ -67,7 +66,6 @@ async def test_idle_expiry_cleans_without_an_external_reap(agent):
     connection.close.assert_awaited_once()
 
 
-@pytest.mark.xfail(strict=True, raises=MissingExpiryTimer, reason="Idle expiration is not scheduled")
 @pytest.mark.asyncio
 async def test_confirmed_attach_cancels_its_expiry_timer(agent):
     state, integration, _clock, scheduled = agent
@@ -80,7 +78,6 @@ async def test_confirmed_attach_cancels_its_expiry_timer(agent):
     await integration.shutdown()
 
 
-@pytest.mark.xfail(strict=True, raises=MissingExpiryTimer, reason="Idle expiration is not scheduled")
 @pytest.mark.asyncio
 async def test_failed_expiry_cleanup_is_scheduled_for_retry(agent):
     state, integration, clock, scheduled = agent

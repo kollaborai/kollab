@@ -26,7 +26,7 @@ import re
 from contextlib import asynccontextmanager, nullcontext
 from copy import deepcopy
 from datetime import datetime
-from typing import Any, Callable, List
+from typing import Any, Awaitable, Callable, List
 
 from kollabor.user_input_source import (
     HUMAN_USER_INPUT_SOURCES,
@@ -74,6 +74,28 @@ from .snapshots import (
 from .web_message_queue_worker import ConversationIdentity
 
 logger = logging.getLogger(__name__)
+_MCP_ATTACH_REAPER_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _schedule_mcp_attach_callback(delay: float, callback: Callable[[], Awaitable[None]]) -> asyncio.TimerHandle:
+    loop = asyncio.get_running_loop()
+
+    def start() -> None:
+        task = loop.create_task(callback())
+        _MCP_ATTACH_REAPER_TASKS.add(task)
+
+        def done(completed: asyncio.Task[Any]) -> None:
+            _MCP_ATTACH_REAPER_TASKS.discard(completed)
+            try:
+                completed.result()
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.warning("Expired MCP attach cleanup task failed")
+
+        task.add_done_callback(done)
+
+    return loop.call_later(delay, start)
 
 
 def _mcp_attach_value_supported(value: Any, *, depth: int = 0, seen: set[int] | None = None) -> bool:
@@ -1449,6 +1471,54 @@ class LocalStateService(StateService):
             details.setdefault(name, {"connected": False, "tool_ids": [], "start_error": reason})
         return details
 
+    @staticmethod
+    def _cancel_mcp_attach_timer(integration: Any, operation: str) -> None:
+        timers = getattr(integration, "_mcp_attach_timers", {})
+        entry = timers.pop(operation, None)
+        if entry is not None:
+            entry[1].cancel()
+
+    def _schedule_mcp_attach_timer(self, integration: Any, operation: str, delay: float) -> None:
+        timers = getattr(integration, "_mcp_attach_timers", None)
+        if timers is None:
+            timers = integration._mcp_attach_timers = {}
+        marker = object()
+
+        async def expire() -> None:
+            entry = timers.get(operation)
+            if entry is None or entry[0] is not marker:
+                return
+            timers.pop(operation, None)
+            try:
+                async with integration._mcp_reload_lock():
+                    tracker = integration._mcp_mutations
+                    try:
+                        remaining = tracker.remaining(operation)
+                    except ValueError:
+                        return
+                    if remaining <= 0:
+                        result = await self._reap_expired_mcp_attaches_unlocked(integration)
+                        if result["conflicts"]:
+                            logger.warning("Expired MCP attach cleanup preserved later changes or needs retry")
+                    try:
+                        remaining = tracker.remaining(operation)
+                    except ValueError:
+                        return
+                    self._schedule_mcp_attach_timer(integration, operation, 30 if remaining <= 0 else remaining)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("Expired MCP attach cleanup could not finish")
+                try:
+                    integration._mcp_mutations.remaining(operation)
+                    self._schedule_mcp_attach_timer(integration, operation, 30)
+                except (ValueError, RuntimeError):
+                    pass
+
+        handle = _schedule_mcp_attach_callback(delay, expire)
+        self._cancel_mcp_attach_timer(integration, operation)
+        timers[operation] = (marker, handle)
+
     async def begin_mcp_attach(self, names: list[str]) -> str:
         """Capture agent-local state for an owned attach without exporting settings."""
         if (not isinstance(names, list) or not names or len(names) > 128
@@ -1471,7 +1541,13 @@ class LocalStateService(StateService):
                     "override": deepcopy(override), "original": connection,
                     "expected": connection, "owned": None, "attempted": False,
                 }
-            return integration._mcp_mutations.begin(names, lifetime=7200, data=records, preserve_expired=True)
+            operation = integration._mcp_mutations.begin(names, lifetime=7200, data=records, preserve_expired=True)
+            try:
+                self._schedule_mcp_attach_timer(integration, operation, 7200)
+            except Exception:
+                integration._mcp_mutations.finish(operation)
+                raise ValueError("MCP attach cleanup could not be scheduled") from None
+            return operation
 
     async def attach_mcp_server(self, operation: str, name: str) -> None:
         """Connect one server while attributing its writes to an attach."""
@@ -1578,6 +1654,7 @@ class LocalStateService(StateService):
             )
             if not retry_needed:
                 tracker.finish(operation)
+                self._cancel_mcp_attach_timer(integration, operation)
             return {"conflicts": conflicts}
 
     async def _reap_expired_mcp_attaches_unlocked(self, integration: Any) -> dict[str, Any]:
@@ -1594,6 +1671,7 @@ class LocalStateService(StateService):
                 pending += 1
             else:
                 tracker.finish_expired(operation)
+                self._cancel_mcp_attach_timer(integration, operation)
                 reaped += 1
         return {"reaped": reaped, "pending": pending, "conflicts": conflicts}
 
@@ -1619,6 +1697,7 @@ class LocalStateService(StateService):
                         or connection is not record["expected"] or not connection or not connection.initialized):
                     raise ValueError("MCP attach is not confirmed")
             tracker.finish(operation)
+            self._cancel_mcp_attach_timer(integration, operation)
 
     async def capture_mcp_overrides(self, names: list[str]) -> dict[str, dict[str, bool | None]]:
         if len(names) > 128 or any(not isinstance(name, str) or not name or len(name) > 64 for name in names):

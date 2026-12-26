@@ -88,6 +88,14 @@ class MCPMutationTracker:
                 raise ValueError("MCP attach is no longer available")
             return watch.data
 
+    def remaining(self, operation: str) -> float:
+        with self._lock:
+            self._expire()
+            watch = self._watches.get(operation) if isinstance(operation, str) else None
+            if watch is None:
+                raise ValueError("MCP attach is no longer available")
+            return max(0.0, watch.expires_at - self._now())
+
     def _watch(self, operation: str, name: str) -> _Watch:
         self._expire()
         watch = self._watches.get(operation)
