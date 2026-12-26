@@ -7,7 +7,7 @@ import { openChatStoreHarness, publish, row } from "./acceptance/chat-store-brow
 
 const output = path.resolve(process.argv[2] ?? "queue-edit-proof");
 mkdirSync(output, { recursive: true });
-const harness = await openChatStoreHarness("live-pending-input", { readyTimeoutMs: 120_000, navigationTimeoutMs: 120_000 });
+const harness = await openChatStoreHarness("issue-2166-queue-edit", { waitForOptimizer: false });
 const { page } = harness;
 try {
   await publish(page, "input.state", { id: "running", state: "started", turn_id: "turn-1" });
@@ -24,6 +24,7 @@ try {
   await composer.fill("Existing draft");
   await edit.click();
   await page.waitForFunction(() => document.querySelector('textarea[aria-label="Message input"]')?.value === "Existing draft\n\nPlease check the revised plan.");
+  await page.getByRole("list", { name: "Queued messages" }).getByText("Please check the revised plan.").waitFor({ state: "detached" });
   assert.equal(await composer.evaluate((element) => document.activeElement === element && element.selectionStart === element.value.length), true);
   assert.deepEqual(harness.pageErrors, []);
   console.log("PASS: queued text appends to the draft and focuses the cursor at the end.");

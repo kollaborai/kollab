@@ -11,6 +11,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-cor
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 export async function openChatStoreHarness(fixture, options = {}) {
+  const { waitForOptimizer = true, ...pageOptions } = options;
   const cacheDir = mkdtempSync(path.join(os.tmpdir(), "kollab-chat-store-vite-"));
   let vite;
   let browser;
@@ -82,14 +83,14 @@ export async function openChatStoreHarness(fixture, options = {}) {
       server: { host: "127.0.0.1", port: 0, strictPort: false },
     });
     await vite.listen();
-    await vite.environments.client.depsOptimizer?.scanProcessing;
+    if (waitForOptimizer) await vite.environments.client.depsOptimizer?.scanProcessing;
     address = vite.httpServer?.address();
     assert.ok(address && typeof address !== "string", "Vite did not bind a local port");
     browser = await chromium.launch({
       headless: true,
       executablePath: process.env.CHROME_PATH ?? chromium.executablePath(),
     });
-    const opened = await openPage(options);
+    const opened = await openPage(pageOptions);
     return {
       ...opened,
       newPage: openPage,

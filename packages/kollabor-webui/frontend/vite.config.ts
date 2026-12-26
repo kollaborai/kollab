@@ -144,7 +144,27 @@ const PHONE_BUILDS: Record<string, { entry: string; name: string; plugins: Plugi
 
 export default defineConfig(({ mode }) => {
   const phone = PHONE_BUILDS[mode];
-  if (!phone) return mainConfig;
+  if (!phone) {
+    if (mode === "test") {
+      return {
+        ...mainConfig,
+        test: {
+          // Vitest suites; Node's built-in test runner remains for older tests.
+          maxWorkers: 4,
+          include: [
+            "tests/**/*.test.ts",
+            "tests/**/*.test.tsx",
+            "tests/**/*.test.mjs",
+            "src/**/*.test.ts",
+            "src/**/*.test.tsx",
+          ],
+          exclude: [...configDefaults.exclude, ...nodeTestSuites(frontendDir)],
+          environment: "node",
+        },
+      };
+    }
+    return mainConfig;
+  }
   return {
     ...mainConfig,
     plugins: phone.plugins,
@@ -226,18 +246,5 @@ const mainConfig = defineConfig({
       "/hub": "http://127.0.0.1:7433",
       "/prompts": "http://127.0.0.1:7433",
     },
-  },
-  test: {
-    // Vitest suites; Node's built-in test runner remains for older tests.
-    maxWorkers: 4,
-    include: [
-      "tests/**/*.test.ts",
-      "tests/**/*.test.tsx",
-      "tests/**/*.test.mjs",
-      "src/**/*.test.ts",
-      "src/**/*.test.tsx",
-    ],
-    exclude: [...configDefaults.exclude, ...nodeTestSuites(frontendDir)],
-    environment: "node",
   },
 });
