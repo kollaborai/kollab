@@ -57,10 +57,13 @@ def _default_profiles() -> Any:
 
 
 def _default_config() -> Any:
+    """The shared configuration as it is now: other programs write the file too, an agent after each answer."""
     from kollabor_config.config_utils import get_global_config_path
     from kollabor_config.service import ConfigService
 
-    return ConfigService(get_global_config_path(), fast_mode=True)
+    config = ConfigService(get_global_config_path(), fast_mode=True, initialize=False)
+    config.reload()
+    return config
 
 
 class VoiceSettingsService:
@@ -78,9 +81,7 @@ class VoiceSettingsService:
     # --- lazy collaborators (nothing opens a file at import) ---
 
     def _cfg(self) -> Any:
-        if self._config is None:
-            self._config = _default_config()
-        return self._config
+        return self._config or _default_config()
 
     def _store(self) -> Any:
         if self._prompts is None:
@@ -117,9 +118,10 @@ class VoiceSettingsService:
 
         from .voice_control import llm_disclosure
 
-        pick = resolve(self._cfg(), self._profiles(), "voice")
+        config = self._cfg()
+        pick = resolve(config, self._profiles(), "voice")
         remote, host = llm_disclosure(self.answering_profile())
-        job = "voice" if get_jobs(self._cfg())["voice"].use else "default"
+        job = "voice" if get_jobs(config)["voice"].use else "default"
         return {"with": pick.name if pick else None, "job": job, "remote": remote, "host": host}
 
     # --- how the agent talks ---
