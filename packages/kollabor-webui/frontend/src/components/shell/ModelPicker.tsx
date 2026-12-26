@@ -7,6 +7,7 @@ import { ProviderMark, hasMark, profileMarkKey } from "@/components/icons/Provid
 import { choiceLabel, matchesChoice, sameChoice, withoutUnaddedBuiltins } from "@/components/shell/model-choice";
 import { loadModelChoices, rowsForProfiles, useModelChoices } from "@/components/shell/model-choices";
 import { cliHarness } from "@/utils/cli-harness";
+import { touchFirst } from "@/utils/touch-first";
 import { cn } from "@/lib/utils";
 import { providerProfileLabel } from "@/components/panels/provider-profile-label";
 
@@ -250,7 +251,7 @@ export function ModelPicker({
         setRail(key);
         setQuery("");
         setActive(0);
-        search.current?.focus();
+        if (!touchFirst()) search.current?.focus();
       }}
       className={cn(
         "grid size-9 shrink-0 place-items-center rounded-lg transition-colors outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring",
@@ -315,7 +316,7 @@ export function ModelPicker({
             <SearchNormal1Filled className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
             <input
               ref={search}
-              autoFocus
+              autoFocus={!touchFirst()}
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
