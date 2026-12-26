@@ -156,8 +156,17 @@ export function reduceVoiceEvent(s: VoiceRoomState, e: VoiceEventEnvelope): Voic
         pendingTranscripts: folded.pending,
       };
     }
-    case "voice.error":
-      return { ...s, cursor, error: str(p.message) ?? "Voice failed.", retryable: p.retryable === true };
+    case "voice.error": {
+      // Another chat has voice: this talk is over, though its worker takes seconds to close the room.
+      const over = p.code === "not_owner";
+      return {
+        ...s,
+        cursor,
+        state: over ? "error" : s.state,
+        error: str(p.message) ?? "Voice failed.",
+        retryable: over || p.retryable === true,
+      };
+    }
     case "voice.cursor_reset": {
       const snap = p.snapshot as VoiceSessionView | undefined;
       const fresh = p.reason === "generation_changed";
