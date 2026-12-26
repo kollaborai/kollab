@@ -809,6 +809,7 @@ architecture guidance, see [AGENTS.md](https://github.com/kollaborai/kollab/blob
 - [ACP Agents](https://github.com/kollaborai/kollab/blob/main/docs/features/acp.md) — Claude Code and Codex as agents, Kollab inside Zed and other ACP clients
 - [Apps](https://github.com/kollaborai/kollab/blob/main/docs/features/apps.md)
 - [Voice Mode](https://github.com/kollaborai/kollab/blob/main/docs/features/voice-mode.md)
+- [Voice on a Server](https://github.com/kollaborai/kollab/blob/main/docs/guides/voice-server.md)
 - [Hub Quick Start](https://github.com/kollaborai/kollab/blob/main/docs/guides/hub-quick-start.md)
 - [Tasks and Checkpoints](https://github.com/kollaborai/kollab/blob/main/docs/features/tasks.md)
 - [Tool Calling](https://github.com/kollaborai/kollab/blob/main/docs/features/tools/overview.md)

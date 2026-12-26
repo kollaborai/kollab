@@ -343,6 +343,26 @@ describe("a saved server", () => {
     expect(input("Address").value).toBe("");
   });
 
+  it("keeps what was pressed last while the answer to an older press comes", async () => {
+    const engine = new Engine(own());
+    const answers: (() => void)[] = [];
+    const real = engine.json.getMockImplementation()!;
+    engine.json.mockImplementation(async (path, init) => {
+      if (init?.method === "PUT") await new Promise<void>((done) => answers.push(done));
+      return real(path, init);
+    });
+    await page(engine);
+    await press(row("Your Own Server"));
+    await press(row("Automatic"));
+    for (const older of [true, false]) {
+      answers.shift()!();
+      await after(0);
+      expect(row("Automatic").getAttribute("aria-pressed"), older ? "the older answer" : "the last one").toBe("true");
+      expect(row("Your Own Server").getAttribute("aria-pressed")).toBe("false");
+    }
+    expect(engine.computers.choice).toBe("");
+  });
+
   it("brings what this computer needs for a talk", async () => {
     const engine = new Engine(own());
     engine.use("server");
