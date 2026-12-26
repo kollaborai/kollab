@@ -167,6 +167,12 @@ export const MENU_CARDS = {
     icon: Microphone2Filled,
     color: MENU_COLORS.session,
   },
+  voiceSetup: {
+    title: "Voice Is Setting Up",
+    description: "Press to see the setup again.",
+    icon: Microphone2Filled,
+    color: MENU_COLORS.session,
+  },
   voiceMute: {
     title: "Mute",
     description: "Kollab hears you now.",

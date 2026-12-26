@@ -28,6 +28,7 @@ import {
   type PluginViewKey,
 } from "./registry";
 import { isOpenTarget, useRemote, type DeclaredRow } from "./sdk";
+import { VoiceSetupRing } from "@/voice/setup-ring";
 
 /** Kollab knows this plugin is unwell: its code failed to load here, or a part of it failed in kollab. */
 const unwell = (record: PluginRecord) => record.status === "failed" || record.entry.state === "error";
@@ -189,6 +190,7 @@ export function PluginPage({ pluginId, pageId, onExit }: { pluginId: string; pag
         <h1 ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 truncate text-lg font-semibold outline-none">
           {title}
         </h1>
+        <VoiceSetupRing />
         <TooltipIconButton tooltip={`Close ${title}`} className="size-8 pointer-coarse:size-11" onClick={onExit}>
           <CloseCircleFilled className="size-4" aria-hidden="true" />
         </TooltipIconButton>

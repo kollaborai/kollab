@@ -1951,7 +1951,7 @@ const SEND_NOW_KEYS = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test
  * microphone's place while there is something to send; once voice is on the microphone stays where it is (#3627).
  */
 export const composerButtons = (empty: boolean, working: boolean, microphone: Microphone | null) => {
-  const voiceOn = microphone !== null && microphone.look !== "off";
+  const voiceOn = microphone !== null && microphone.look !== "off" && microphone.look !== "setup";
   return {
     stop: working,
     send: !empty || !microphone,

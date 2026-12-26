@@ -89,6 +89,11 @@ export class VoiceRoomController {
     this.set({ state: isActive(this.state) ? state : "idle", error: null, trouble: null, micError: null });
   }
 
+  /** Voice cannot start here at all. */
+  refuse(why: string) {
+    this.set({ ...initialRoomState, state: "error", error: why });
+  }
+
   /** The browser will not ask for the microphone again: only its own setting helps. */
   denied() {
     this.set({ trouble: "denied" });

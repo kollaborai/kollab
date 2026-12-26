@@ -7,7 +7,9 @@ import {
 import { VoiceRoomController } from "./room-controller";
 import { isActive, roomReachable } from "./room-state";
 import { voiceApi } from "./voice-api";
+import { useVoiceSetup } from "./setup-ring";
 import { VoiceNoticeLine } from "./voice-buttons";
+import { setupPending, shareOf, trouble } from "./voice-setup";
 import { createPhoneAudio, phoneCallTransport } from "./phone-audio";
 import type { PhoneTransport } from "../phonelink/phone-transport";
 import { inPhoneApp } from "../utils/page-route";
@@ -41,6 +43,8 @@ export function VoiceRoomProvider({
     [api, sessionId],
   );
   useEffect(() => () => void value.controller.stop("session_switch"), [value]);
+  const { setup } = useVoiceSetup();
+  useEffect(() => setup?.chat(() => void value.controller.start(sessionId, null)), [setup, value, sessionId]);
   return <VoiceRoomContext.Provider value={value}>{children}</VoiceRoomContext.Provider>;
 }
 
@@ -76,23 +80,41 @@ export function useVoiceFace(): "thinking" | "speaking" | null {
 /** The microphone in the message box, for a page that can reach the voice room. It is this browser's, or the phone's. */
 export function useMicrophone(): Microphone | null {
   const { ctx, room } = useVoiceRoom();
+  const { setup, status } = useVoiceSetup();
   return useMemo(() => {
     if (!ctx || !room || !REACHABLE) return null;
     const { controller, sessionId } = ctx;
     const look = microphoneLook(room);
+    if (look === "off" && setup && status && setupPending(status)) {
+      // Voice is not on the computer yet: the press opens its setup, and the ring shows how far that is (#2976).
+      const begun = status.state !== "needed";
+      return {
+        look: begun ? "setup" : "off",
+        share: shareOf(status),
+        waits: trouble(status) !== null,
+        talking: false,
+        press: { does: begun ? "setup" : "talk", run: setup.open },
+        turnOff: null,
+        level: controller.level,
+        about: talkLine(null, inPhoneApp(window.location.pathname)),
+      };
+    }
+    const start = () => status?.state === "unsupported"
+      ? controller.refuse("Voice needs an Apple silicon Mac to hear you.")
+      : void controller.start(sessionId, null);
     return {
       look,
       share: setupShare(room),
       talking: look === "on" && (room.userSpeaking || room.state === "hearing"),
       press:
         look === "starting" ? null
-        : look === "off" ? { does: "talk", run: () => void controller.start(sessionId, null) }
+        : look === "off" ? { does: "talk", run: start }
         : { does: look === "on" ? "mute" : "unmute", run: () => void controller.toggleMicrophone() },
       turnOff: look === "off" ? null : () => void controller.stop(),
       level: controller.level,
       about: talkLine(room.view, inPhoneApp(window.location.pathname)),
     };
-  }, [ctx, room]);
+  }, [ctx, room, setup, status]);
 }
 
 /** Pick Parakeet v3 for this computer, the same save as Settings > Voice. The start after it downloads the model. */

@@ -435,6 +435,26 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
 
 /* Behind the message box's microphone while Kollab listens: it breathes, and grows with the voice of whoever
    talks (--voice-level, 0 to 1, from voice-buttons.tsx). */
+.voice-bars {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 18px;
+  height: 14px;
+}
+
+.voice-bars i {
+  width: 3px;
+  height: 55%;
+  border-radius: 9999px;
+  background: currentColor;
+}
+
+.voice-bars i:nth-child(2) {
+  height: 100%;
+}
+
 .voice-glow {
   position: absolute;
   inset: 0;
@@ -453,6 +473,18 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
     animation: voice-turn 1s linear infinite;
   }
 
+  .voice-bars i {
+    animation: voice-bar 700ms ease-in-out infinite alternate;
+  }
+
+  .voice-bars i:nth-child(2) {
+    animation-delay: -350ms;
+  }
+
+  .voice-bars i:nth-child(3) {
+    animation-delay: -520ms;
+  }
+
   .voice-glow:not([data-talking]) {
     animation: voice-breathe 1.9s ease-out infinite;
   }
@@ -466,6 +498,11 @@ html[data-kollab-drawer-drag="right-closed"] [data-session-controls-sheet] {
   .voice-glow[data-talking] {
     scale: 1.45;
   }
+}
+
+@keyframes voice-bar {
+  from { scale: 1 0.4; }
+  to { scale: 1 1; }
 }
 
 @keyframes voice-turn {

@@ -11,20 +11,22 @@ export const BUTTON_ARRIVES = "animate-in fade-in zoom-in-75 duration-150 motion
 
 const PRESS = {
   talk: { name: "Talk", card: MENU_CARDS.voiceTalk },
+  setup: { name: "Voice setup", card: MENU_CARDS.voiceSetup },
   mute: { name: "Mute", card: MENU_CARDS.voiceMute },
   unmute: { name: "Unmute", card: MENU_CARDS.voiceUnmute },
   off: { name: "Turn voice off", card: MENU_CARDS.voiceOff },
 } as const;
-const WAITS = { off: "Talk", starting: "Voice is starting", on: "Turn voice off", muted: "Unmute" } as const;
+const WAITS = { off: "Talk", setup: "Voice setup", starting: "Voice is starting", on: "Turn voice off", muted: "Unmute" } as const;
 const SAYS = {
   off: "Voice is off.",
+  setup: "",
   starting: "Voice is starting.",
   on: "Kollab hears you.",
   muted: "The microphone is muted.",
 } as const;
 
-/** Around the microphone while voice starts: it fills by what is downloaded, and spins when that is not known. */
-function Ring({ share }: { share: number | null }) {
+/** A ring that fills by what is downloaded, and spins when that is not known. A quiet one waits. */
+export function ShareRing({ share, quiet, className }: { share: number | null; quiet?: boolean; className?: string }) {
   const around = 2 * Math.PI * 18;
   return (
     <svg
@@ -32,11 +34,19 @@ function Ring({ share }: { share: number | null }) {
       fill="none"
       strokeWidth="3.4"
       aria-hidden="true"
-      className="voice-ring absolute -inset-[3px] size-[calc(100%+6px)] -rotate-90"
+      className={cn("voice-ring -rotate-90", className)}
       data-spins={share === null || undefined}
     >
       <circle cx="20" cy="20" r="18" className="stroke-foreground/20" />
-      <circle cx="20" cy="20" r="18" className="stroke-highlight" strokeLinecap="round" strokeDasharray={`${around * (share ?? 0.25)} ${around}`} />
+      <circle cx="20" cy="20" r="18" className={quiet ? "stroke-muted-foreground" : "stroke-highlight"} strokeLinecap="round" strokeDasharray={`${around * (share ?? 0.25)} ${around}`} />
+    </svg>
+  );
+}
+
+export function CrossMark() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" className="size-5" aria-hidden="true">
+      <path d="M7 7L17 17M17 7L7 17" />
     </svg>
   );
 }
@@ -59,11 +69,11 @@ function Glow({ talking, level }: Pick<Microphone, "talking" | "level">) {
 
 /** The X and the microphone at the end of the message box: the whole voice screen (#3627). */
 export function VoiceButtons({ microphone }: { microphone: Microphone }) {
-  const { look, share, talking, press, turnOff, level, about } = microphone;
+  const { look, share, waits, talking, press, turnOff, level, about } = microphone;
   const mic = useRef<HTMLButtonElement>(null);
   // A screen reader hears nothing about voice until somebody uses it.
   const [used, setUsed] = useState(false);
-  if (!used && look !== "off") setUsed(true);
+  if (!used && look !== "off" && look !== "setup") setUsed(true);
   const card = press ? PRESS[press.does].card : MENU_CARDS.voiceTalk;
   const Icon = look === "muted" ? MicrophoneSlashFilled : Microphone2Filled;
   return (
@@ -82,9 +92,7 @@ export function VoiceButtons({ microphone }: { microphone: Microphone }) {
               turnOff();
             }}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" className="size-5" aria-hidden="true">
-              <path d="M7 7L17 17M17 7L7 17" />
-            </svg>
+            <CrossMark />
           </Button>
         </MenuHoverCard>
       ) : null}
@@ -105,7 +113,8 @@ export function VoiceButtons({ microphone }: { microphone: Microphone }) {
           )}
         >
           {look === "on" ? <Glow talking={talking} level={level} /> : null}
-          {look === "starting" ? <Ring share={share} /> : null}
+          {look === "starting" || look === "setup"
+            ? <ShareRing share={share} quiet={waits} className="absolute -inset-[3px] size-[calc(100%+6px)]" /> : null}
           <Icon className="relative size-5" aria-hidden="true" />
         </Button>
       </MenuHoverCard>
