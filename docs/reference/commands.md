@@ -402,8 +402,8 @@ Up/down select a row; the selected row prints its keys. `a` accepts: that
 device becomes a peer with `agents` trust and nothing allowed until `/connect
 allow ana-laptop <agent>`; it is never `open`. A device name already on the
 network fails the accept and the knock keeps ringing. `r` rejects (and mutes
-that route for an hour), `b` blocks it. `o` lets the device message the agent
-you are in for one hour without saving it; it then shows under `let in once`,
+that route for an hour), `b` blocks it. `o` lets the device hold one conversation
+with the agent you are in, for up to one hour without saving it; it then shows under `let in once`,
 where `e` ends it now. Only an accept is ever answered: a
 refused knock rings out on the stranger's side like an unanswered one, and every
 outcome but accept reads `unavailable` there. The stranger's device redials

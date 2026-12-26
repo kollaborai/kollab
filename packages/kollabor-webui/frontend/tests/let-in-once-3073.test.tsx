@@ -10,7 +10,7 @@ import type { KnocksCardData } from "@/knocks-card";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const ROUTE = "0011223344556677";
-const HELP = "friend-desk can message lapis for one hour. It is not added to your Knock List.";
+const HELP = "friend-desk can hold one conversation with lapis. It is not added to your Knock List, and it is gone when the conversation ends or after an hour.";
 const RING: KnocksView = { name: "ring", id: "r1", step: 1 };
 const LIST: KnocksView = { name: "list" };
 
@@ -98,7 +98,7 @@ describe("Let In Once on the ringing walkthrough (#3073)", () => {
 
   it("names the agent in the lines under the buttons, at every width and with any pointer", () => {
     show(RING, data());
-    const line = [...host.querySelectorAll("p")].find((item) => item.textContent?.includes("Let In Once lets it message lapis for one hour without adding it."));
+    const line = [...host.querySelectorAll("p")].find((item) => item.textContent?.includes("Let In Once lets it hold one conversation with lapis, up to one hour, without adding it."));
     expect(line).toBeTruthy();
     expect(line!.closest('[class*="hidden"]')).toBeNull();
     expect(button("Block")!.compareDocumentPosition(line!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -141,12 +141,12 @@ describe("Let In Once on the ringing walkthrough (#3073)", () => {
   });
 });
 
-describe("the In For An Hour section (#3073)", () => {
+describe("the In For This Conversation section (#3073)", () => {
   const guest = { route: ROUTE, device: "phone", agent: "lapis", left: 3120 };
 
   it("lists each guest with minutes left, and End Now ends it", () => {
     const onAct = show(LIST, data({ ringing: [], guests: [guest] }));
-    expect(host.textContent).toContain("In For An Hour");
+    expect(host.textContent).toContain("In For This Conversation");
     expect(host.textContent).toContain("phonelapis · 52 min left");
     expect(button("End Now")!.className).toContain("pointer-coarse:min-h-11");
     act(() => button("End Now")!.click());
@@ -160,9 +160,9 @@ describe("the In For An Hour section (#3073)", () => {
 
   it("shows no section when no guest is in", () => {
     show(LIST, data({ ringing: [], guests: [] }));
-    expect(host.textContent).not.toContain("In For An Hour");
+    expect(host.textContent).not.toContain("In For This Conversation");
     show(LIST, data({ ringing: [] }));
-    expect(host.textContent).not.toContain("In For An Hour");
+    expect(host.textContent).not.toContain("In For This Conversation");
     expect(button("End Now")).toBeUndefined();
   });
 });

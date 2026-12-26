@@ -595,7 +595,7 @@ class ConnectKnocksPanel:
         for row in snap.get("guests") or []:
             rows.append((
                 "guest", row["route"], row["device"],
-                f"{row['agent']} · {_clock(row['left'])} left", "In For An Hour",
+                f"{row['agent']} · {_clock(row['left'])} left", "In For This Conversation",
             ))
         panel["rows"] = [
             {

@@ -29,7 +29,7 @@ Priority score = 3 x 1 x 2 / (2 + 1) = 2.0
 
 ## User experience
 - Before: Accept (device saved) or Decline.
-- After: step 1 of the ringing walkthrough (#3075) offers Accept, Let In Once, Decline, Block. Let In Once skips step 2, because access goes to one agent only: the agent whose chat you answer from, named beside the button. A knock addresses a device and never names an agent. The Knocks card shows the device under "In For An Hour" with time left, and End Now.
+- After: step 1 of the ringing walkthrough (#3075) offers Accept, Let In Once, Decline, Block. Let In Once skips step 2, because access goes to one agent only: the agent whose chat you answer from, named beside the button. A knock addresses a device and never names an agent. The Knocks card shows the device under "In For This Conversation" with time left, and End Now.
 - Loading: "Letting <device> in…". Failure: the panel's error line, and the knock keeps ringing, as Accept does today.
 - Remote budget over PhoneLink: no new requests; the card's existing `connect-knocks` read (about 2 KiB, every 2 s while open).
 - Accessibility: same button row as Accept; 44 px targets on touch.
@@ -43,8 +43,8 @@ Priority score = 3 x 1 x 2 / (2 + 1) = 2.0
 - Engine routes and hook events: `connect-knocks` gains `accept_once` and `end_guest`.
 
 ## What people see
-- Button: Let In Once, only when the agent it opens is known. Hover help: "<device> can message <agent> for one hour. It is not added to your Knock List." The lines under the buttons name the agent too.
-- Card section "In For An Hour": "<device>", then "<agent> · 52 min left", and End Now.
+- Button: Let In Once, only when the agent it opens is known. Hover help: "<device> can hold one conversation with <agent>. It is not added to your Knock List, and it is gone when the conversation ends or after an hour." The lines under the buttons name the agent too.
+- Card section "In For This Conversation": "<device>", then "<agent> · 52 min left", and End Now.
 
 ## Contract
 - `plugins/hub/knocks.py`: `act("accept_once", {"id", "agent"})` answers the knock as accept but calls a new `bind_guest` instead of `bind_incoming`. An unwired `bind_guest` refuses. `act("end_guest", {"route"})` ends a guest now.
@@ -66,7 +66,7 @@ Core, in the bundled hub plugin, beside the existing accept path.
 ## Scenarios
 - If the device is already a contact or a member, then Let In Once is refused and nothing it has changes.
 - If the owner presses End Now, then the guest is removed at once.
-- If an agent finishes a turn, then the guest stays and can message again until its hour ends.
+- If the guest's conversation ends before the hour, then the guest is removed at once.
 - If the limit passes mid-conversation, then the guest's next message is refused, and a reply the agent is still writing is dropped.
 - If the owner Accepts a device that is currently a guest, then the guest is ended first and it becomes a normal contact with nothing allowed yet.
 - If this device restarts while a guest is in, then the guest is still removed at its saved expiry.
@@ -81,7 +81,7 @@ Core, in the bundled hub plugin, beside the existing accept path.
 
 ## Decisions
 - Access goes to one agent only. Decided in this spec so a one-time guest never gets more than one agent.
-- One hour, or End Now, ends it. A finished turn does not: the hub has no "conversation over" signal, only a frame after every single turn, so ending on that frame would cut a guest off after one exchange. The button, the card and the hover help all say one hour. Issue #3073 first proposed ending with the conversation; this replaces it. The hour matches the knock redial window (`REDIAL_MINUTES = 60`).
+- The conversation ending, one hour, or End Now ends it. The end-of-turn frame closes the one conversation granted by this action. The hour matches the knock redial window (`REDIAL_MINUTES = 60`).
 - Whether to offer this at all comes from the owner's knocks design review in December 2026. It stays a separate issue so the walkthrough in #3075 ships without it.
 
 ## Build plan
@@ -91,7 +91,7 @@ Core, in the bundled hub plugin, beside the existing accept path.
 4. Lane terminal: the knock screen in `plugins/altview/knocks_altview.py`. Waits on lane 1.
 
 ## Test plan
-- Red first: `tests/unit/test_issue_3073_let_in_once.py`. It covers: binding is one agent; removal at expiry and on End Now; a contact and a member refused; expiry after restart; Accept over a guest; undo on a failed answer.
+- Red first: `tests/unit/test_issue_3073_let_in_once.py`. It covers: binding is one agent; removal when the conversation ends, at expiry and on End Now; a contact and a member refused; expiry after restart; Accept over a guest; undo on a failed answer.
 - Web: `frontend/tests/let-in-once-3073.test.tsx`.
 - tmux spec: N/A. A ringing knock lives in the running daemon, so a spec without a second device cannot seed one; `test_issue_3073_let_in_once.py` drives the knock screen's keys instead.
 - Live proof: two devices, a knock, Let In Once, one exchange, then confirm removal; on the phone too.

@@ -322,7 +322,7 @@ export function KnocksCardBody({
         </>
       );
     } else if (view.step === 1 && entry) {
-      const letInOnce = `${entry.device} can message ${data.agent} for one hour. It is not added to your Knock List.`;
+      const letInOnce = `${entry.device} can hold one conversation with ${data.agent}. It is not added to your Knock List, and it is gone when the conversation ends or after an hour.`;
       body = (
         <>
           {head(`${clock(entry.left)} left`)}
@@ -366,7 +366,7 @@ export function KnocksCardBody({
             </MenuHoverCard>
           </div>
           {status}
-          <Note>Accept adds {entry.device} to your Knock List. Next, you choose which agents it may message. {data.agent ? `Let In Once lets it message ${data.agent} for one hour without adding it. ` : ""}Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>
+          <Note>Accept adds {entry.device} to your Knock List. Next, you choose which agents it may message. {data.agent ? `Let In Once lets it hold one conversation with ${data.agent}, up to one hour, without adding it. ` : ""}Decline turns it away and mutes its knocks for an hour. Block refuses this device from now on.</Note>
         </>
       );
     } else {
@@ -571,7 +571,7 @@ export function KnocksCardBody({
         )}
         {data.guests?.length ? (
           <>
-            <Label>In For An Hour</Label>
+            <Label>In For This Conversation</Label>
             <div className="flex flex-col gap-2">
               {data.guests.map((guest) => (
                 <div key={guest.route} className="flex items-center gap-2 text-xs">

@@ -136,7 +136,8 @@ scratch HOME too, since discovery also checks older presence records there.
   deadline passes. An answer to a message this device's own agent sent is not held
   (`_answers_request` checks `reply_to`, the thread and a count).
 - A guest (Let In Once) is bound like a contact and also has a row in `guests` naming its one agent and
-  its end, one hour later (`GUEST_SECONDS`). Code that widens access checks for a guest first.
+  its deadline (`GUEST_SECONDS`). The row is removed when the conversation ends, at that deadline, or
+  when the owner ends it. Code that widens access checks for a guest first.
 - Recent reads the last day of contact messages from `tasks` and `contact_refusals`, cut to
   `RECENT_CHARS`; the `message` knock action returns one row's full text.
 - Every surface goes through `hub_knocks` and its actions (`KNOCK_ACTIONS`). An answer key other than
