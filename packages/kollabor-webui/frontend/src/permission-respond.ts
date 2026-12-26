@@ -244,7 +244,6 @@ export async function answerNotedPermission({ api, sessionId, permissionId, deci
   const failure = (error: unknown) => {
     const status = (error as { status?: number } | null)?.status;
     if (status === 404 || status === 409) return "stale" as const;
-    if (typeof status === "number") throw error;
     return "offline" as const;
   };
   try {

@@ -16,7 +16,7 @@ import org.json.JSONObject
 object Notes {
     @Volatile var inFront = false
     data class Opened(val session: String, val approval: String?, val answer: String?, val at: Long)
-    /** The chat of a tapped notification, once. */
+    /** The chat of a tapped notification, once: Android hands over the same intent again when it brings Kollab back from the recent apps. */
     fun tapped(context: Context, intent: Intent?): Opened? {
         val session = intent?.getStringExtra("kollab.session") ?: return null
         val tap = intent.getStringExtra("kollab.tap") ?: return null
