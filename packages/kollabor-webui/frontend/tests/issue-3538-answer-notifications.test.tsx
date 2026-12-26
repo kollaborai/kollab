@@ -59,3 +59,14 @@ it("expires after one minute and waits for unlock", async () => {
   await pending;
   expect(opened).toHaveBeenCalledOnce();
 });
+
+it("rechecks the permission after authentication", async () => {
+  const api = { getPermissions: vi.fn().mockResolvedValueOnce({ pending_prompts: [prompt] }).mockResolvedValueOnce({ pending_prompts: [{ ...prompt, permission_id: "later" }] }), request: vi.fn() };
+  expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "approve", authorizeApproval: async () => {} })).toBe("stale");
+  expect(api.request).not.toHaveBeenCalled();
+});
+it("does not choose a different option if once is unavailable", async () => {
+  const api = { getPermissions: vi.fn(async () => ({ pending_prompts: [{ ...prompt, acp_options: [{ optionId: "always", kind: "allow_always" }] }] })), request: vi.fn() };
+  expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "approve", authorizeApproval: async () => {} })).toBe("stale");
+  expect(api.request).not.toHaveBeenCalled();
+});

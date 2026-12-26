@@ -2095,7 +2095,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           {whatsNewActive ? <WhatsNewPage onExit={returnToChat} /> : null}
           {pluginPage ? <PluginPage pluginId={pluginPage.plugin} pageId={pluginPage.page} onExit={returnToChat} /> : null}
           <div className={whatsNewActive || pluginPage ? "hidden" : "contents"}>
-          {notificationNotice?.session === activeId ? <NoticeBar onDismiss={() => setNotificationNotice(null)}>{notificationNotice.text === "stale" ? `${activeSession?.identity || activeSession?.agent || "Agent"} no longer waits for this approval.` : "Your computer is offline. Nothing was approved."}</NoticeBar> : null}
+          {notificationNotice?.session === activeId ? <NoticeBar onDismiss={() => setNotificationNotice(null)}>{notificationNotice.text === "stale" ? `${activeSession ? sessionHeading(activeSession, (activeSession.device ? targetsOn(activeSession.device, network.remote, activeSession.network, activeSession.workspace ?? undefined).agents : poolSeenBy(agents, liveAgents, activeSession)).find((agent) => agent.name === activeSession.identity)?.display_name) : "Agent"} no longer waits for this approval.` : "Your computer is offline. Nothing was approved."}</NoticeBar> : null}
           {welcomeGuideNotice ? (
             <NoticeBar onDismiss={() => setWelcomeGuideNotice(false)}>
               {WELCOME_GUIDE_DISMISSED_NOTICE}
