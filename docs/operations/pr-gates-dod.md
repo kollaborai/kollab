@@ -146,7 +146,7 @@ trusted_reviewers = ["owner-login"]
   PR head. It does not fetch per-commit patches or timeline events as purported
   execution evidence. An unreadable test blob, changed head, or incomplete
   collection fails instead of grading stale data. Collection accepts at most
-  256 changed tests, 1 MB per blob, and 16 MB total test text.
+  512 changed tests, 1 MB per blob, and 16 MB total test text.
 
   The marker is an HTML comment containing one JSON object:
 
