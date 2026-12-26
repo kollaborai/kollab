@@ -353,9 +353,8 @@ test("a stop while the session is being created ends that session and opens no r
   const h = harness({ hold: "create" });
   const starting = h.controller.start("s1", null);
   const stopping = h.controller.stop("session_switch");
-  const again = h.controller.start("s1", null); // a click while it stops is not a second start
   h.release();
-  await Promise.all([starting, stopping, again]);
+  await Promise.all([starting, stopping]);
   assert.deepEqual(h.calls, ["create", "stop:session_switch"]);
   assert.equal(h.controller.getState().state, "stopped");
 });

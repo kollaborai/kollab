@@ -46,6 +46,8 @@ export class VoiceRoomController {
   private epoch = 0;
   /** The create in flight: a stop before it answers ends the session it makes. */
   private creating: Promise<VoiceSessionView> | null = null;
+  /** The last talk, while it still closes. A start waits for it, or the engine hands out that same talk. */
+  private closing: Promise<void> | null = null;
   private phoneConnected = false;
 
   private api: VoiceApi;
@@ -94,13 +96,15 @@ export class VoiceRoomController {
 
   /** `first` runs before the start, as a part of it: what it throws shows like a start that failed. */
   async start(sessionId: string, threadId: string | null, first?: () => Promise<unknown>) {
-    if (this.view || this.state.state === "starting" || this.state.state === "stopping") return;
+    if (this.view || this.state.state === "starting") return;
     const epoch = ++this.epoch;
     this.set({ ...initialRoomState, state: "starting" });
     try {
       // Capture and audio playback must be unlocked synchronously by the tap.
       this.phoneAudio?.prepare();
-      if (first) await first();
+      if (this.closing) await this.closing;
+      if (first && epoch === this.epoch) await first();
+      if (epoch !== this.epoch) return;
       const creating = this.api.create(sessionId, threadId);
       this.creating = creating;
       const view = await creating.finally(() => (this.creating = null));
@@ -160,20 +164,7 @@ export class VoiceRoomController {
   }
 
   async stop(reason: VoiceStopReason = "user") {
-    const creating = this.view ? null : this.creating;
-    if (creating) {
-      // Still creating: end that session once create answers. Until then a
-      // start waits, or it would get the same session back and lose it.
-      this.creating = null;
-      this.epoch++;
-      this.set({ state: "stopping" });
-      if (this.phoneAudio) await this.phoneAudio.stop();
-      const view = await creating.catch(() => null);
-      if (view) await this.api.stop(view.voice_session_id, view.generation, reason).catch(() => undefined);
-      if (this.state.state === "stopping") this.set({ state: "stopped" });
-      return;
-    }
-    if (!this.view) return;
+    if (!this.view && this.state.state !== "starting") return;
     this.set({ state: "stopping" });
     await this.teardown(reason);
     if (this.state.state === "stopping") this.set({ state: "stopped" });
@@ -201,30 +192,27 @@ export class VoiceRoomController {
     }
   }
 
-  private async teardown(reason: VoiceStopReason) {
-    const view = this.view;
+  /** Let go of the microphone and the room at once, then end the talk on the engine. */
+  private teardown(reason: VoiceStopReason): Promise<void> {
+    const { view, creating, room, closing } = this;
     this.view = null;
+    this.creating = null;
+    this.room = null;
     this.epoch++;
     this.abort?.abort();
     this.abort = null;
-    const room = this.room;
-    this.room = null;
     this.phoneConnected = false;
-    if (this.phoneAudio) await this.phoneAudio.stop();
-    try {
-      await room?.setMicrophoneEnabled(false);
-    } catch {
-      // the room may already be gone
-    }
-    room?.disconnect();
-    if (view) {
-      try {
-        await this.api.stop(view.voice_session_id, view.generation, reason);
-      } catch {
-        // already stopped on the engine
-      }
-    }
-    this.set({ userSpeaking: false, micAvailable: false, micMuted: false, micPending: false, micError: null });
+    this.closing = (async () => {
+      if (this.phoneAudio) await this.phoneAudio.stop();
+      await room?.setMicrophoneEnabled(false).catch(() => undefined); // the room may already be gone
+      room?.disconnect();
+      // Still creating: end that session once create answers.
+      const made = view ?? (await creating?.catch(() => null));
+      if (made) await this.api.stop(made.voice_session_id, made.generation, reason).catch(() => undefined); // or it is already stopped
+      this.set({ userSpeaking: false, micAvailable: false, micMuted: false, micPending: false, micError: null });
+      await closing;
+    })();
+    return this.closing;
   }
 
   /** Follow the voice-session SSE, resuming from the last cursor if it drops. */
