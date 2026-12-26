@@ -86,20 +86,38 @@ afterEach(async () => {
 });
 
 describe("ChatGPT sign-in polling (#3325)", () => {
-  it("retries a lost request and clears the error on sign-in", async () => {
+  it("shows its own quiet sentence while it retries a lost request, never the browser's text", async () => {
     const original = api.panelAction.getMockImplementation()!;
     let polls = 0;
     api.panelAction.mockImplementation((...args: unknown[]) => {
-      if (args[2] === "oauth_poll" && ++polls === 1) return Promise.reject(new Error("Network error"));
+      if (args[2] === "oauth_poll" && ++polls === 1) return Promise.reject(new TypeError("Failed to fetch"));
       return original(...args);
     });
     await render();
     await signIn();
-    expect(host.textContent).toContain("Network error");
+    const retrying = [...host.querySelectorAll('[role="status"]')].find((item) => item.textContent === "Connection interrupted. Retrying…");
+    expect(retrying?.className).toContain("text-muted-foreground");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).not.toContain("Failed to fetch");
     await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
     expect(polls).toBe(2);
     expect(button("Signed In")).toBeTruthy();
-    expect(host.textContent).not.toContain("Network error");
+    expect(host.textContent).not.toContain("Retrying");
+  });
+
+  it("replaces the retry sentence with the reason when the sign-in ends", async () => {
+    const original = api.panelAction.getMockImplementation()!;
+    let polls = 0;
+    api.panelAction.mockImplementation((...args: unknown[]) => {
+      if (args[2] !== "oauth_poll") return original(...args);
+      return ++polls === 1 ? Promise.reject(new TypeError("Failed to fetch")) : Promise.resolve({ ok: false, message: "Sign-in expired. Start again." });
+    });
+    await render();
+    await signIn();
+    expect(host.textContent).toContain("Retrying");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Sign-in expired. Start again.");
+    expect(host.textContent).not.toContain("Retrying");
   });
 
   it("shows expiry and allows a new sign-in", async () => {
