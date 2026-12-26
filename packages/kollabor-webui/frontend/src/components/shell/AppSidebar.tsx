@@ -878,7 +878,7 @@ export function AppSidebar({
                         const next = reorderWithinFolder(ws.orderRows, key, target, sidebarOrder.order);
                         if (next) void sidebarOrder.save(next);
                       }}>
-                      {members.map((agent, index) => dockRow(agent, index, false, actions))}
+                      {members.map((agent, index) => dockRow(agent, index, false, actions, undefined, undefined, phoneApp))}
                     </AgentSidebarList>
                   </DockFolder>;
                 })}
