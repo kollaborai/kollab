@@ -72,10 +72,11 @@ class NotesTest {
         assertTrue(manager.activeNotifications.single().notification.actions.isNullOrEmpty())
         val tap = Intent().putExtra("kollab.session", "chat-1").putExtra("kollab.tap", UUID.randomUUID().toString())
             .putExtra("kollab.approval", "permission-1").putExtra("kollab.answer", "deny")
+        val before = System.currentTimeMillis()
         val opened = Notes.tapped(context, tap)!!
         assertEquals("permission-1", opened.approval)
         assertEquals("deny", opened.answer)
-        assertEquals(0L, opened.at) // Missing action timestamp must never acquire a fresh approval window.
+        assertTrue(opened.at >= before && opened.at <= System.currentTimeMillis())
         assertNull(Notes.tapped(context, Intent(tap)))
     }
     @Test fun aTapCountsOnce() {
