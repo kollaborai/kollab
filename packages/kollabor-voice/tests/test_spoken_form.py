@@ -16,7 +16,10 @@ from kollabor_voice.spoken_form import spoken_form
         (r"Step 2 \(optional\): save it .", "Step two (optional): save it."),
         (r"Sure \*thing\*.", "Sure thing."),
         # Arrows were read as symbols, or cut to "-" / "=".
-        ("Version 2.4 → 2.5 shipped.", "Version 2.4 to 2.5 shipped."),
+        (
+            "Version 2.4 → 2.5 shipped.",
+            "Version two point four to two point five shipped.",
+        ),
         ("Run tests -> ship => done.", "Run tests to ship to done."),
         ("Rename old ← new.", "Rename old from new."),
         # The bracketed voice context echoed back, and channel tags left over.

@@ -93,7 +93,10 @@ from kollabor_voice.spoken_form import spoken_form
             "Python three point fourteen point seven and version two point five",
         ),
         # Percent.
-        ("100% done, 12.5 % faster", "one hundred percent done, 12.5 percent faster"),
+        (
+            "100% done, 12.5 % faster",
+            "one hundred percent done, twelve point five percent faster",
+        ),
         # Emoji and struck-out text are not said.
         ("✅ Tests pass 👍🏽", "Tests pass"),
         ("It takes ~~two days~~ an hour", "It takes an hour"),
