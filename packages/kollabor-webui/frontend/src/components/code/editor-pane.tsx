@@ -396,7 +396,10 @@ export function EditorPane({ paneId, rootPath, showFilePicker, onOpenFiles }: Ed
     if (!pendingReveal || !file || pendingReveal.path !== file.path) return;
     if (!mountedEditor || !isActivePane) return;
 
-    mountedEditor.revealLineInCenter(pendingReveal.line);
+    // Measure first, then jump at once (1 = ScrollType.Immediate). A scroll that is still running is dropped when the
+    // width changes, which happens while the editor opens: the cursor was on the line, and the view at line 1 (#3697).
+    mountedEditor.layout();
+    mountedEditor.revealLineInCenter(pendingReveal.line, 1);
     mountedEditor.setPosition({
       lineNumber: pendingReveal.line,
       column: pendingReveal.column,
