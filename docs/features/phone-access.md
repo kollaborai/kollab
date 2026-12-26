@@ -30,6 +30,11 @@ respects the safe areas on every screen edge. Pinch zoom stays enabled. The
 HTTP terminal fallback pauses its long poll while the page is hidden or its
 terminal view is not selected, then resumes when it is visible again.
 
+A photo that is attached in the phone app is redrawn before it is sent: at most 2048
+pixels on its long side, as JPEG. A picture of at most 2048 pixels and 1 MB goes as it
+is, and so does a GIF. A picture that is still above 6 MB is not added, and the message
+box says so. On a computer, pictures are sent unchanged.
+
 The computer and its engine must remain running and online. The selected
 `/connect` directory must serve the PhoneLink browser portal. Source support is
 not a claim that a public directory has been updated: the app checks its

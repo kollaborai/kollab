@@ -8,9 +8,16 @@ import {
   type ImageMessagePart,
 } from "@assistant-ui/react";
 import type { InputRequest } from "./chat-stream";
+import { phonePhoto } from "./phone-photo";
+import { inPhoneApp } from "./utils/page-route";
 
-/** The composer's image picker: the same adapter class the runtime builds. */
-export const imageAttachmentAdapter = new SimpleImageAttachmentAdapter();
+/** The composer's image picker: the adapter class the runtime builds, with smaller photos in the phone app. */
+class ImageAttachmentAdapter extends SimpleImageAttachmentAdapter {
+  override async add({ file }: { file: File }) {
+    return super.add({ file: inPhoneApp(globalThis.location?.pathname ?? "") ? await phonePhoto(file) : file });
+  }
+}
+export const imageAttachmentAdapter = new ImageAttachmentAdapter();
 
 type InputAttachment = NonNullable<InputRequest["attachments"]>[number];
 

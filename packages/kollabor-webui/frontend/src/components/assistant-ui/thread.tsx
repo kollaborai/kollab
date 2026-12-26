@@ -119,6 +119,7 @@ import {
   type ImageMessagePartProps,
   type ToolCallMessagePartComponent,
   useAui,
+  useAuiEvent,
   useAuiState,
   TextMessagePartProvider,
 } from "@assistant-ui/react";
@@ -1882,6 +1883,13 @@ export function ComposerDock({
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
   const composerText = useAuiState((s) => s.composer.text);
+  // Why a picture was not added, such as a photo that is too large for the phone (#2167).
+  const [refusal, setRefusal] = useState<string | null>(null);
+  useAuiEvent("composer.attachmentAddError", ({ reason, message }) => {
+    if (reason === "adapter-error") setRefusal(message);
+  });
+  useAuiEvent("composer.attachmentAdd", () => setRefusal(null));
+  useAuiEvent("composer.send", () => setRefusal(null));
   return (
     <div data-slot="aui_composer-dock" className="flex min-w-0 items-end gap-2 sm:gap-3">
       {leading}
@@ -1894,6 +1902,7 @@ export function ComposerDock({
           className="flex w-full min-w-0 flex-1 flex-col gap-2 rounded-(--composer-radius) bg-(--composer-bg) focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),var(--composer-bg))] p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[background-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)] data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))] dark:shadow-none"
         >
           {notice}
+          {refusal ? <p role="alert" className="text-destructive px-1 text-xs leading-4">{refusal}</p> : null}
           <ComposerAttachments draftRestoreSnapshot={draftRestoreSnapshot} />
           {voice}
           <div
