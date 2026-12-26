@@ -199,7 +199,10 @@ or disabled without sending its credentials to the engine, and restores those
 overrides without changing global settings. Attach connects only the requested
 servers and rollback closes only newly connected servers. The full transaction
 is not isolated from changes made directly in the daemon; concurrent-edit
-handling remains open.
+handling remains open. Session enable and client-supplied server configuration
+now take the same reload lock as snapshot and restore, preventing those writes
+from interleaving with an individual snapshot or restore. That lock does not
+cover the interval between them and does not solve the attach transaction race.
 
 For a running scoped agent, an explicitly connected server follows the existing
 `plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,

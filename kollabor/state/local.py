@@ -3533,20 +3533,21 @@ class LocalStateService(StateService):
             integration = getattr(self._llm_service, "mcp_integration", None)
             if integration is None:
                 raise ValueError("MCP integration is not available")
-            load_config = getattr(integration, "_load_mcp_config", None)
-            if callable(load_config):
-                load_config()
-            apply_overrides = getattr(integration, "apply_session_servers", None)
-            if callable(apply_overrides):
-                apply_overrides()
-            # The agent can have left it out when it read its servers: its program was
-            # missing, or it was added since. Starting it says what is wrong.
-            known = name in integration.mcp_servers
-            configured = getattr(integration, "configured_server", None)
-            if not known and not (callable(configured) and configured(name) is not None):
-                raise ValueError(f"MCP server {name!r} is not configured")
-            # Only that it is on: what it runs is read again at each start, since it can be edited meanwhile.
-            integration.session_servers[name] = {**integration.session_servers.get(name, {}), "enabled": True}
+            async with integration._mcp_reload_lock():
+                load_config = getattr(integration, "_load_mcp_config", None)
+                if callable(load_config):
+                    load_config()
+                apply_overrides = getattr(integration, "apply_session_servers", None)
+                if callable(apply_overrides):
+                    apply_overrides()
+                # The agent can have left it out when it read its servers: its program was
+                # missing, or it was added since. Starting it says what is wrong.
+                known = name in integration.mcp_servers
+                configured = getattr(integration, "configured_server", None)
+                if not known and not (callable(configured) and configured(name) is not None):
+                    raise ValueError(f"MCP server {name!r} is not configured")
+                # Only that it is on: what it runs is read again at each start, since it can be edited meanwhile.
+                integration.session_servers[name] = {**integration.session_servers.get(name, {}), "enabled": True}
         logger.info("MCP server %r enabled via state_service (persist=%s)", name, persist)
         return await self.get_mcp_state()
 
@@ -4218,23 +4219,24 @@ class LocalStateService(StateService):
     async def configure_client_mcp(self, servers: list[dict[str, Any]]) -> dict[str, Any]:
         """Add client-requested MCP servers to this daemon's memory only."""
         integration = self._llm_service.mcp_integration
-        for server in servers:
-            name = str(server.get("name") or "")
-            command = server.get("command")
-            if not name or not isinstance(command, str) or not command:
-                raise ValueError("client MCP servers must be named stdio commands")
-            env = server.get("env") or []
-            if isinstance(env, list):
-                env = {item["name"]: item["value"] for item in env}
-            integration.session_servers[name] = {"type": "stdio", "command": command,
-                "args": list(server.get("args") or []), "env": dict(env), "enabled": True}
-        integration.apply_session_servers()
-        config = getattr(self._event_bus, "config", None)
-        if isinstance(config, dict):
-            config.setdefault("plugins", {}).setdefault("mcp", {})["enabled"] = True
-        discovered = await integration.discover_mcp_servers()
-        await integration._refresh_native_tools_after_reload()
-        return {"servers": list(integration.session_servers), "connected": list(discovered)}
+        async with integration._mcp_reload_lock():
+            for server in servers:
+                name = str(server.get("name") or "")
+                command = server.get("command")
+                if not name or not isinstance(command, str) or not command:
+                    raise ValueError("client MCP servers must be named stdio commands")
+                env = server.get("env") or []
+                if isinstance(env, list):
+                    env = {item["name"]: item["value"] for item in env}
+                integration.session_servers[name] = {"type": "stdio", "command": command,
+                    "args": list(server.get("args") or []), "env": dict(env), "enabled": True}
+            integration.apply_session_servers()
+            config = getattr(self._event_bus, "config", None)
+            if isinstance(config, dict):
+                config.setdefault("plugins", {}).setdefault("mcp", {})["enabled"] = True
+            discovered = await integration.discover_mcp_servers()
+            await integration._refresh_native_tools_after_reload()
+            return {"servers": list(integration.session_servers), "connected": list(discovered)}
 
     async def submit_client_turn(self, message: str, request_id: str) -> dict[str, Any]:
         """Admit an external client's turn with a cancellable owner identity."""

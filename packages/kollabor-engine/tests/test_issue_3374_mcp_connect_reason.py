@@ -51,7 +51,10 @@ async def test_the_answer_carries_the_reason(monkeypatch, summary, connected, st
 @pytest.mark.asyncio
 async def test_an_agent_with_mcp_switched_off_names_the_switch(monkeypatch):
     """It starts no server then, so no server has a reason of its own."""
-    integration = SimpleNamespace(mcp_servers={"memory": {}}, session_servers={}, shutdown=AsyncMock())
+    lock = asyncio.Lock()
+    integration = SimpleNamespace(
+        mcp_servers={"memory": {}}, session_servers={}, shutdown=AsyncMock(), _mcp_reload_lock=lambda: lock,
+    )
     agent = SimpleNamespace(mcp_integration=integration, config={"plugins.mcp.enabled": False})
     state = LocalStateService(llm_service=agent, profile_manager=None)
     session = SimpleNamespace(session_id="s1", state=state, _mcp_lock=asyncio.Lock(), mcp_server_names=[])

@@ -10,7 +10,6 @@ from kollabor.state.local import LocalStateService
 from kollabor_agent.mcp_integration import MCPIntegration
 
 
-@pytest.mark.xfail(strict=True, reason="Session enable does not take the MCP reload lock")
 @pytest.mark.asyncio
 async def test_session_enable_waits_for_snapshot_lock(monkeypatch, tmp_path):
     monkeypatch.setattr(MCPIntegration, "_load_mcp_config", lambda self: None)
@@ -31,7 +30,6 @@ async def test_session_enable_waits_for_snapshot_lock(monkeypatch, tmp_path):
     assert integration.session_servers["example"]["enabled"] is True
 
 
-@pytest.mark.xfail(strict=True, reason="Client MCP configuration does not take the MCP reload lock")
 @pytest.mark.asyncio
 async def test_client_configuration_waits_for_snapshot_lock(monkeypatch, tmp_path):
     monkeypatch.setattr(MCPIntegration, "_load_mcp_config", lambda self: None)
