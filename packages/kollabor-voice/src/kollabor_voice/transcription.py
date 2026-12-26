@@ -1,8 +1,8 @@
 """The device service's selectable speech-to-text engine.
 
-Whisper base is always loaded in the service. Parakeet v3 runs in its own pinned
-runtime and process; Whisper transcribes while Parakeet prepares or after it
-stops, and the status says so.
+Parakeet v3 runs in its own pinned runtime and process. Whisper Base transcribes
+when it is picked, and as the stand-in after Parakeet stopped; it is downloaded
+and loaded when that first happens (#3004). The status says who transcribes.
 """
 
 from __future__ import annotations
@@ -34,18 +34,18 @@ class ParakeetWorker:
 
     def __init__(self, root, progress):
         from .assets import ensure_models
-        from .bootstrap import ensure_runtime
+        from .bootstrap import start_with
 
         spec = manifest()["stt"]["parakeet"]
-        python = ensure_runtime(
-            root,
-            spec["runtime"],
-            "import mlx.core, parakeet_mlx",
-            lambda state, detail: progress(state=state, detail=detail),
-            detail="Installing isolated Parakeet v3 support",
-        )
         paths = ensure_models(root, progress, {"parakeet-v3": spec["bundle"]})
-        progress(state="warming", detail="Loading and warming Parakeet v3")
+
+        def start(python):
+            progress(state="warming", detail="Loading and warming Parakeet v3")
+            self._start(root, python, paths["parakeet-v3"])
+
+        start_with(root, spec, start, progress, "Installing isolated Parakeet v3 support")
+
+    def _start(self, root, python, model):
         env = {
             key: value
             for key, value in os.environ.items()
@@ -64,7 +64,7 @@ class ParakeetWorker:
                     python,
                     "kollabor_voice.parakeet_worker",
                     "--model",
-                    paths["parakeet-v3"],
+                    model,
                 ),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -115,14 +115,15 @@ class ParakeetWorker:
 
 
 class TranscriptionEngine:
-    def __init__(self, root, whisper):
+    def __init__(self, root, whisper, prepare=None):
         self.root, self.whisper = root, whisper
+        self.prepare = prepare  # downloads and loads Whisper Base, once somebody picks it
         self.lock = threading.Lock()  # held while the worker transcribes
         self.worker = None
         self.engine = None
         self.failed_at = None
         self.closed = False
-        self.state = {"state": "ready", "engine": "whisper", "detail": ""}
+        self.state = {"state": "off", "engine": None}
 
     def status(self):
         return dict(self.state)
@@ -135,31 +136,35 @@ class TranscriptionEngine:
         )
 
     def configure(self, force=False):
-        """Start the selected engine. Slow for Parakeet; run it off the loop."""
+        """Start the selected engine. Slow; run it off the loop. Raises when Whisper, the last resort, cannot start."""
         from .speech_settings import load_speech_preferences
 
         engine = load_speech_preferences(self.root)["stt_engine"]
         if engine == self.engine and not force:
             return
+        name = STT_ENGINES[engine]
+        switched = self.engine == "whisper" and engine != "whisper"
+        meanwhile = ". Whisper Base transcribes until it is ready" if switched else ""
         self.engine, self.failed_at, error, worker = engine, None, None, None
-        if engine == "parakeet":
 
-            def progress(**state):
-                detail = state.get("detail", "Preparing Parakeet v3")
-                if state.get("total"):
-                    detail += f" {state['downloaded'] / state['total']:.0%}"
-                self.state = {
-                    "engine": engine,
-                    **state,
-                    "detail": f"{detail}. Whisper Base transcribes until it is ready",
-                }
+        def progress(**state):
+            detail = state["detail"]
+            if state.get("total"):
+                detail += f" {state['downloaded'] / state['total']:.0%}"
+            self.state = {"engine": engine, **state, "detail": detail + meanwhile}
 
-            progress(state="loading", detail="Preparing Parakeet v3")
-            try:
+        progress(state="loading", detail=f"Preparing {name}")
+        try:
+            if engine == "parakeet":
                 worker = ParakeetWorker(self.root, progress)
-            except Exception as exc:
-                log.exception("Parakeet v3 setup failed")
-                error = f"Parakeet v3 setup failed: {exc}"
+            elif self.prepare:
+                self.prepare(progress)
+        except Exception as exc:
+            error = f"{name} setup failed: {exc}"
+            if engine == "whisper":
+                self.state = {"state": "error", "engine": engine, "detail": error}
+                raise RuntimeError(error) from exc
+            log.exception("Parakeet v3 setup failed")
         with self.lock:
             old = self.worker
             self.worker = None if self.closed else worker

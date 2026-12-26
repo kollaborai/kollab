@@ -39,6 +39,7 @@ def setup_root(monkeypatch):
         uv.write_text(f"#!/bin/sh\necho $$ > {pid}.new\nmv {pid}.new {pid}\nexec sleep 60\n")
         uv.chmod(0o755)
         monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("HOME", directory)
         monkeypatch.setattr(client_module, "SETUP_WANTED_SECONDS", 2.0, raising=False)
         yield root
 
