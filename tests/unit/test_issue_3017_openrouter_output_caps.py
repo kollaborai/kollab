@@ -17,7 +17,7 @@ _spec.loader.exec_module(upd)
 
 def test_openrouter_caps_respect_model_and_provider_limits():
     expected = {
-        "deepseek/deepseek-v4.1-flash": 384000,
+        "deepseek/deepseek-v4.1-flash": 393216,
         "deepseek/deepseek-v4.1-flash-1017": 393216,
         "deepseek/deepseek-v4.1-flash-1214": 384000,
         "z-ai/glm-5.2": 131072,
@@ -26,7 +26,7 @@ def test_openrouter_caps_respect_model_and_provider_limits():
         "z-ai/glm-5.4": 131072,
     }
     provider_caps = {
-        "deepseek/deepseek-v4.1-flash": 384000,
+        "deepseek/deepseek-v4.1-flash": 943718,
         "deepseek/deepseek-v4.1-flash-1017": 943718,
         "deepseek/deepseek-v4.1-flash-1214": 384000,
         "z-ai/glm-5.2": 943718,
