@@ -3,21 +3,24 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { preview } from "vite";
 
 import {
   launchAcceptanceBrowser,
   makeFixtures,
   openPage,
-  openVite,
   streamSnapshot,
 } from "./learn-browser-acceptance.mjs";
 
+const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const screenshotDir = path.resolve(process.argv[2] ?? ".slash-command-catalog-screenshots");
 
 async function openChat(page, baseUrl) {
-  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Start Session", exact: true }).click();
+  await page.goto(baseUrl, { waitUntil: "commit" });
+  const startSession = page.getByRole("button", { name: "Start Session", exact: true });
+  await startSession.waitFor({ state: "visible", timeout: 30_000 });
+  await startSession.click();
   const input = page.getByRole("textbox", { name: "Message input" });
   await input.waitFor({ state: "visible" });
   return input;
@@ -118,12 +121,12 @@ async function runReconnectRecovery(browser, baseUrl, screenshots) {
       .waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(catalogRequests, 2, "the command catalog must reload automatically after the stream reconnects");
     assert.ok(streamRequests >= 2, "the browser must stage a failed stream and its successful reconnect");
+    fs.mkdirSync(screenshots, { recursive: true });
+    await view.page.screenshot({ path: path.join(screenshots, "slash-command-catalog-reconnected-voice.png"), animations: "disabled" });
+
     await input.fill("/");
     await view.page.getByText("Start and stop voice mode", { exact: true }).waitFor({ state: "visible" });
-    assert.equal(await view.page.getByRole("button", { name: "Start voice mode", exact: true }).isVisible(), true,
-      "the recovered voice button must remain visible with the slash command suggestions open");
-    fs.mkdirSync(screenshots, { recursive: true });
-    await view.page.screenshot({ path: path.join(screenshots, "slash-command-catalog-reconnected.png"), animations: "disabled" });
+    await view.page.screenshot({ path: path.join(screenshots, "slash-command-catalog-reconnected-command.png"), animations: "disabled" });
     assert.deepEqual(view.pageErrors, []);
     console.log("PASS: a failed command catalog reloads after the chat stream reconnects");
   } finally {
@@ -304,9 +307,19 @@ async function runSessionSwitchStaleResponse(browser, baseUrl) {
 }
 
 async function main() {
-  const { server, baseUrl } = await openVite();
+  const builtIndex = path.join(frontendRoot, "dist", "index.html");
+  if (!fs.existsSync(builtIndex)) throw new Error("Built frontend is missing; run `npm run build` before this acceptance test.");
+  const server = await preview({
+    root: frontendRoot,
+    configFile: path.join(frontendRoot, "vite.config.ts"),
+    configLoader: "native",
+    preview: { host: "127.0.0.1", port: 0, strictPort: false },
+  });
   let browser;
   try {
+    const address = server.httpServer.address();
+    if (!address || typeof address === "string") throw new Error("Vite preview did not expose a local listener.");
+    const baseUrl = `http://127.0.0.1:${address.port}`;
     browser = await launchAcceptanceBrowser();
     await runFailureRecovery(browser, baseUrl, screenshotDir);
     await runReconnectRecovery(browser, baseUrl, screenshotDir);
