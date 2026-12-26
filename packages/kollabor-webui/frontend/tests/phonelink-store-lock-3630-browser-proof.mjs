@@ -73,6 +73,8 @@ try {
       });
       assert.deepEqual(seen, [], `${what} lies over the lock`);
       assert.equal(await unlock.count(), 1, `a screen reader does not find Unlock while ${what} is open`);
+      // The keyboard goes to the lock, also out of an open page that holds on to it, and does not come back.
+      await page.waitForFunction(() => document.activeElement.closest('[aria-labelledby="phone-biometric-lock-title"]'));
       for (let press = 0; press < 4; press += 1) {
         await page.keyboard.press("Tab");
         assert.ok(await page.evaluate(() => document.activeElement === document.body || document.activeElement.closest('[aria-labelledby="phone-biometric-lock-title"]')), `the keyboard reaches ${what} under the lock`);
@@ -93,7 +95,7 @@ try {
       await page.evaluate(() => { window.__face = true; });
       await unlock.tap();
       await lock.waitFor({ state: "hidden" });
-      assert.ok(await opened.isVisible(), `unlocking closed ${what}`);
+      assert.equal(await opened.getAttribute("data-state"), "open", `unlocking closed ${what}`);
       if (opened === list) await list.getByRole("button", { name: "Settings", exact: true }).tap();
       await settings.waitFor();
     }
