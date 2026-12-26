@@ -11,13 +11,13 @@ import asyncio
 import contextlib
 import itertools
 import logging
-import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 import aiohttp
 import numpy as np
 
 from .audio_ipc import STT_RATE
+from .control import VOICE_STARTING
 from .opus import Unpacker, pack
 from .speech_adapter import (
     AdapterError,
@@ -36,7 +36,6 @@ SPEAK_RATE = 24_000
 AWAY_S = 2.0  # the person reads nothing about a shorter break
 GONE_S = 20.0  # that computer does not come back: the talk ends
 AGAIN_S = 1.0
-STARTING = "voice_starting"  # that computer answers, and its voice is not there yet
 
 
 class _LinkBroke(Exception):
@@ -52,6 +51,8 @@ class FarSpeech:
         self.on_away: Callable[[str | None], None] | None = None  # what to show during a break, and None after it
         self.session: str | None = None
         self.since: float | None = None  # when this talk began, by the other computer's clock
+        self.away: str | None = None
+        self.until = 0.0  # when it counts as gone, unless something comes from there
         self.ws: aiohttp.ClientWebSocketResponse | None = None
         self.linked, self.over = asyncio.Event(), asyncio.Event()
         self.problem: AdapterError | None = None  # why it is over
@@ -63,36 +64,37 @@ class FarSpeech:
     # --- the link ---
 
     async def _keep_linked(self) -> None:
-        seen, away = time.monotonic(), False
-        while True:
+        loop, notice = asyncio.get_running_loop(), None
+        self.until = loop.time() + GONE_S
+        while loop.time() < self.until:
+            notice = notice or loop.call_later(AWAY_S, self._away, f"Looking for {self.computer}")
             try:
-                path = await self.link()
-                async with (
-                    aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=path)) as http,
-                    http.ws_connect("http://voice/link", heartbeat=BEAT_S, max_msg_size=0) as ws,
-                ):
-                    if away and self.on_away:
-                        self.on_away(None)
-                    away = False
-                    await self._follow(ws)
-                    seen = time.monotonic()
+                async with asyncio.timeout_at(self.until):
+                    path = await self.link()
+                async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=path)) as http:
+                    async with asyncio.timeout_at(self.until):
+                        ws = await http.ws_connect("http://voice/link", heartbeat=BEAT_S, max_msg_size=0)
+                    async with ws:
+                        notice = notice.cancel()
+                        self._away(None)
+                        await self._follow(ws)
             except AdapterError as exc:
-                if exc.code == STARTING:
-                    seen = time.monotonic()
+                if exc.code == VOICE_STARTING:
+                    self.until = loop.time() + GONE_S
                     self.ready = SpeechReadiness("starting", str(exc))
                 elif not exc.retryable:
                     return self._end(exc)
             except (aiohttp.ClientError, OSError, TimeoutError) as exc:
                 log.info("The link to the other computer broke: %s", type(exc).__name__)
-            gone = time.monotonic() - seen
-            if gone > GONE_S:
-                again = " any more" if self.session else ""
-                return self._end(AdapterError("computer_gone", f"{self.computer} does not answer{again}.", True))
-            if gone > AWAY_S and self.session and not away:
-                away = True
-                if self.on_away:
-                    self.on_away(f"Looking for {self.computer}")
             await asyncio.sleep(AGAIN_S)
+        again = " any more" if self.session else ""
+        self._end(AdapterError("computer_gone", f"{self.computer} does not answer{again}.", True))
+
+    def _away(self, detail: str | None) -> None:
+        """What the person reads during a break of a talk, and that it is over."""
+        if self.session and self.on_away and detail != self.away:
+            self.on_away(detail)
+        self.away = detail
 
     async def _follow(self, ws: aiohttp.ClientWebSocketResponse) -> None:
         """Take what comes, until the link breaks."""
@@ -103,6 +105,7 @@ class FarSpeech:
             else:
                 self.linked.set()
             async for message in ws:
+                self.until = asyncio.get_running_loop().time() + GONE_S
                 if message.type is aiohttp.WSMsgType.BINARY:
                     self._answer(NUMBER.unpack_from(message.data)[0], ("sound", message.data[NUMBER.size :]))
                 elif message.type is aiohttp.WSMsgType.TEXT:

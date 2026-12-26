@@ -14,8 +14,8 @@ import pytest
 np = pytest.importorskip("numpy")  # the voice runtime has it; the host venv may not
 pytest.importorskip("av")
 
-from kollabor_voice.control import VoiceError, link_socket_path  # noqa: E402
-from kollabor_voice.far_speech import STARTING, FarSpeech  # noqa: E402
+from kollabor_voice.control import VOICE_STARTING, VoiceError, link_socket_path  # noqa: E402
+from kollabor_voice.far_speech import FarSpeech  # noqa: E402
 from kollabor_voice.opus import Packer, Unpacker, pack, unpack  # noqa: E402
 from kollabor_voice.service import VoiceService  # noqa: E402
 from kollabor_voice.speech_adapter import AdapterError, AudioFrame, RoomBinding, SpeechAdapter  # noqa: E402
@@ -368,11 +368,35 @@ def test_a_computer_whose_voice_only_starts_is_waited_for(monkeypatch):
             async def way():
                 tries.append(1)
                 if len(tries) < 8:
-                    raise AdapterError(STARTING, "Voice starts on studio.", True)
+                    raise AdapterError(VOICE_STARTING, "Voice starts on studio.", True)
                 return await there.way()
 
             async with talking(there, way) as speech:
                 assert (await hear(speech, tone(1, 16000)))[0].text == "what is new"
+
+    run(scenario())
+
+
+def test_a_computer_that_says_nothing_at_all_is_given_up_too(monkeypatch):
+    monkeypatch.setattr("kollabor_voice.far_speech.AWAY_S", 0.05)
+    monkeypatch.setattr("kollabor_voice.far_speech.GONE_S", 0.3)
+    monkeypatch.setattr("kollabor_voice.far_speech.AGAIN_S", 0.05)
+
+    async def scenario():
+        async with Computer() as there:
+            on, shown, over = asyncio.Event(), [], []
+            on.set()
+
+            async def way():
+                return await there.way() if on.is_set() else await asyncio.sleep(60)
+
+            async with talking(there, way) as speech:
+                speech.on_away, speech.on_lost = shown.append, lambda *why: over.append(why)
+                on.clear()
+                await there.cut()
+                with pytest.raises(AdapterError, match="studio does not answer any more"):
+                    await hear(speech, tone(1, 16000))
+                assert shown == ["Looking for studio"] and over[0][0] == "computer_gone"
 
     run(scenario())
 
@@ -457,7 +481,8 @@ def test_the_room_asks_the_engine_for_a_link(status):
     from aiohttp import web
     from kollabor_voice.livekit_worker import AgentClient, WorkerConfig
 
-    answers = {200: {"path": "/tmp/a.sock"}, 503: {"code": STARTING, "message": "Voice starts.", "retryable": True}}
+    starting = {"code": VOICE_STARTING, "message": "Voice starts.", "retryable": True}
+    answers = {200: {"path": "/tmp/a.sock"}, 503: starting}
 
     async def scenario():
         asked = []
@@ -487,4 +512,4 @@ def test_the_room_asks_the_engine_for_a_link(status):
 
     computer, asked, answer = run(scenario())
     assert computer == "studio" and asked == [("/voice/sessions/room-1/link", "Bearer secret")]
-    assert answer == ("/tmp/a.sock" if status == 200 else (STARTING, "Voice starts.", True))
+    assert answer == ("/tmp/a.sock" if status == 200 else (VOICE_STARTING, "Voice starts.", True))

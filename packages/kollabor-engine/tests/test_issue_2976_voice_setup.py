@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from kollabor_engine import phone_link, voice_setup
+from kollabor_engine import phone_link, voice_computers, voice_here, voice_setup
 from kollabor_engine.routes import voice as voice_routes
 from kollabor_engine.voice_runtime_host import RuntimeHostError
 from kollabor_engine.voice_setup import VoiceSetup
@@ -243,17 +243,24 @@ async def test_the_picked_voice_is_saved(computer):
         await setup.pick_voice("../Emma")
 
 
-def test_the_page_and_a_phone_reach_it(computer):
+def test_the_page_and_a_phone_reach_it(computer, monkeypatch):
+    async def nobody(_skip):
+        for row in ():
+            yield row
+
+    monkeypatch.setattr(voice_computers, "network_daemons", nobody)
+    kollab_picks = SimpleNamespace(runs_on=lambda: {"id": "", "name": ""})
     app = FastAPI()
     app.include_router(voice_routes.router)
-    app.state.voice_setup = VoiceSetup(Downloads(), computer.root)
+    here = voice_here.HereVoice(Downloads(), computer.root)
+    app.state.voice_computers = voice_computers.VoiceComputers(here, None, kollab_picks, dict)
     with TestClient(app) as page:
         assert page.get("/voice/setup").json()["state"] == "needed"
         assert page.post("/voice/setup/start").json()["state"] == "running"
         assert page.post("/voice/setup/pause").json()["state"] == "paused"
         assert page.post("/voice/setup/voice", json={"voice": "Grace"}).json()["voice"] == "Grace"
         assert page.post("/voice/setup/voice", json={"voice": "Nobody"}).status_code == 400
-        app.state.voice_setup = None
+        app.state.voice_computers = None
         assert page.get("/voice/setup").status_code == 503
     for method, path in (("GET", ""), ("POST", "/start"), ("POST", "/pause"), ("POST", "/voice")):
         assert phone_link.voice_route_allowed(method, f"/voice/setup{path}")

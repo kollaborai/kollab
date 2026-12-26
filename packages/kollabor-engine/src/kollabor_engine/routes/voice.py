@@ -13,11 +13,11 @@ from sse_starlette.sse import EventSourceResponse
 
 from kollabor.state.remote import ReloadNeededError
 
+from ..voice_computers import VoiceComputers
 from ..voice_control import VoiceControl, WorkerEvent, encode_cursor
 from ..voice_page import VoicePage
 from ..voice_runtime_host import RuntimeHostError
 from ..voice_session_router import MAX_FINAL_TRANSCRIPT_BYTES
-from ..voice_setup import VoiceSetup
 from ..voice_types import (
     CreateVoiceSessionRequest,
     JoinVoiceSessionRequest,
@@ -86,6 +86,10 @@ class WantedModel(BaseModel):
     use: bool = False
 
 
+class PickedComputer(BaseModel):
+    id: str  # empty: Kollab picks
+
+
 def _control(request: Request) -> VoiceControl:
     control = getattr(request.app.state, "voice", None)
     if control is None:
@@ -130,11 +134,11 @@ def _settings(request: Request):
     return settings
 
 
-def _setup(request: Request) -> VoiceSetup:
-    setup = getattr(request.app.state, "voice_setup", None)
-    if setup is None:
+def _computers(request: Request) -> VoiceComputers:
+    computers = getattr(request.app.state, "voice_computers", None)
+    if computers is None:
         raise RuntimeHostError("runtime_unavailable", 503, "Voice is not available in this engine.")
-    return setup
+    return computers
 
 
 def _page(request: Request) -> VoicePage:
@@ -170,10 +174,10 @@ def _prompt_agent(request: Request, session_id: str | None, thread_id: str | Non
 
 @router.get("/voice/setup")
 async def get_voice_setup(request: Request):
-    """How far this computer's voice setup is (voice_setup.py)."""
+    """How far the voice setup is, on this computer or on the one that hears and speaks for it (voice_computers.py)."""
 
     async def run():
-        return JSONResponse(await _setup(request).status())
+        return JSONResponse(await _computers(request).setup())
 
     return await _guard(run)
 
@@ -181,7 +185,7 @@ async def get_voice_setup(request: Request):
 @router.post("/voice/setup/start")
 async def start_voice_setup(request: Request):
     async def run():
-        return JSONResponse(await _setup(request).start())
+        return JSONResponse(await _computers(request).start())
 
     return await _guard(run)
 
@@ -189,7 +193,7 @@ async def start_voice_setup(request: Request):
 @router.post("/voice/setup/pause")
 async def pause_voice_setup(request: Request):
     async def run():
-        return JSONResponse(await _setup(request).pause())
+        return JSONResponse(await _computers(request).pause())
 
     return await _guard(run)
 
@@ -197,7 +201,25 @@ async def pause_voice_setup(request: Request):
 @router.post("/voice/setup/voice")
 async def pick_voice(request: Request, body: PickedVoice):
     async def run():
-        return JSONResponse(await _setup(request).pick_voice(body.voice))
+        return JSONResponse(await _computers(request).pick_voice(body.voice))
+
+    return await _guard(run)
+
+
+@router.get("/voice/computers")
+async def get_voice_computers(request: Request):
+    """The person's computers, how voice is on each, and which one hears and speaks."""
+
+    async def run():
+        return JSONResponse(await _computers(request).list())
+
+    return await _guard(run)
+
+
+@router.put("/voice/computers")
+async def pick_voice_computer(request: Request, body: PickedComputer):
+    async def run():
+        return JSONResponse(await _page(request).runs_on(body.id))
 
     return await _guard(run)
 
@@ -414,6 +436,16 @@ async def worker_speech(request: Request, voice_session_id: str):
                 await speech.aclose()
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+    return await _guard(run)
+
+
+@router.post("/voice/sessions/{voice_session_id}/link")
+async def worker_link(request: Request, voice_session_id: str):
+    """The room asks for a link to the computer that hears and speaks for it: the path of a socket for one use."""
+
+    async def run():
+        return JSONResponse({"path": await _control(request).link(voice_session_id)})
 
     return await _guard(run)
 

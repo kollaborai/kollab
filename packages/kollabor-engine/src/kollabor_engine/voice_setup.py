@@ -1,4 +1,5 @@
 """The computer's one voice setup, for every page that shows it (#2976), and each model that comes later (#3638).
+And the small one of a computer that lets another one hear and speak (#904).
 
 It belongs to the engine, not to a chat: it goes on when a chat closes, a page reloads, or the engine starts again.
 The disk says what is here (bootstrap.Setup), and `asked` in the voice folder says what the person wants.
@@ -23,14 +24,15 @@ from pathlib import Path
 from typing import Any
 
 from kollabor_voice.assets import DISK_FULL, DROPPED
-from kollabor_voice.bootstrap import Setup
+from kollabor_voice.bootstrap import Setup, room_parts
 from kollabor_voice.client import VoiceClient, waiting_for_setup
 from kollabor_voice.control import manifest, prepare_root, service_root, stop_setup
 from kollabor_voice.parts import model_parts, setup_parts
 from kollabor_voice.speech_adapter import map_readiness
 from kollabor_voice.speech_settings import apple_silicon, load_speech_preferences, save_speech_preferences
+from kollabor_voice.tools import can_have_rooms
 
-from .voice_runtime_host import RuntimeHostError
+from .voice_runtime_host import CANNOT_RUN, RuntimeHostError
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +87,10 @@ class VoiceSetup:
 
     # --- what the page asks for ---
 
+    def _can(self) -> bool:
+        """Whether this computer can run what the setup brings."""
+        return apple_silicon()
+
     def _parts(self, preferences: dict) -> dict:
         return setup_parts(preferences)
 
@@ -113,7 +119,7 @@ class VoiceSetup:
         }
 
     def _state(self, missing: bool) -> str:
-        if not apple_silicon():
+        if not self._can():
             return "unsupported"
         if self._problem:
             return "error"
@@ -142,8 +148,8 @@ class VoiceSetup:
 
     async def start(self, wish: str = "yes") -> dict[str, Any]:
         """Bring what is missing, or go on where it stopped."""
-        if not apple_silicon():
-            raise RuntimeHostError("voice_unsupported", 409, "Voice cannot run on this computer.")
+        if not self._can():
+            raise RuntimeHostError("voice_unsupported", 409, CANNOT_RUN)
         await asyncio.to_thread(self._ask, wish)
         self._problem = None
         self._again.set()
@@ -174,7 +180,7 @@ class VoiceSetup:
     async def resume(self) -> None:
         """The engine starts: go on with a setup that it was busy with when it ended."""
         wish = await asyncio.to_thread(self._wish)
-        if apple_silicon() and wish and wish != "paused":
+        if self._can() and wish and wish != "paused":
             await self.start(wish)
 
     async def close(self) -> None:
@@ -192,6 +198,8 @@ class VoiceSetup:
                 await asyncio.to_thread(self._ask, None)
                 return
             except Exception as exc:
+                if await asyncio.to_thread(self._wish) == "paused":
+                    return  # another program did, perhaps for another computer (#904)
                 logger.warning("Voice setup stopped", exc_info=exc)
                 self._problem = await self._why(exc)
             if self._problem["kind"] != "internet":
@@ -297,6 +305,27 @@ class ModelSetup(VoiceSetup):
             raise RuntimeError(_reason(said))
         if await asyncio.to_thread(self._wish) == "use":
             await asyncio.to_thread(self._use)
+
+
+class RoomSetup(ModelSetup):
+    """What a talk needs here while another computer hears and speaks (#904): no model."""
+
+    def __init__(self, bring_server: Callable[[Callable[[str], None]], Awaitable[None]], root: Path | None = None):
+        super().__init__("room", root)
+        self._bring_server = bring_server
+
+    def _can(self) -> bool:
+        return can_have_rooms()
+
+    def _parts(self, preferences: dict) -> dict:
+        return room_parts(self.root)
+
+    async def status(self) -> dict[str, Any]:
+        return await VoiceSetup.status(self)
+
+    async def _get(self) -> None:
+        await self._bring_server(lambda _detail: None)
+        await super()._get()
 
 
 def _reason(said: bytes) -> str:

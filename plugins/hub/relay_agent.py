@@ -738,7 +738,7 @@ class RelayAgentBridge:
                             else {}
                         ),
                         # The computer it joined through, by this device's name (#1844).
-                        **{key: row[key] for key in ("computer", "workspace") if row.get(key)},
+                        **{key: row[key] for key in ("computer", "workspace", "contact") if row.get(key)},
                     }
                 )
             except (KeyError, TypeError):
@@ -3200,7 +3200,7 @@ class RelayAgentBridge:
             }
         client = self.commands.client
         status = client.status()
-        peer_devices = self._state().state.peer_devices
+        peer_devices, links = self._state().state.peer_devices, self._state().state.links
         if requested:
             validate_key(requested)
         # Relay-approved peers are always reachable; the peer mesh only adds
@@ -3435,6 +3435,8 @@ class RelayAgentBridge:
                                 "address": address,
                                 "device": device,
                                 "handle": format_handle(row["name"], device),
+                                # Somebody else's, accepted from a knock: no computer of this network.
+                                **({"contact": True} if peer_key in links else {}),
                             }
                         )
                     cached = (time.monotonic(), safe)

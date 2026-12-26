@@ -131,7 +131,7 @@ async def test_session_worker_config_is_sent_over_stdin_not_environment(monkeypa
     monkeypatch.setattr(runtime, "_ensure_server", lambda: asyncio.sleep(0))
     monkeypatch.setattr(runtime, "_worker_command", lambda: (["worker"], {}))
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-    handle = await runtime.start_session(SimpleNamespace(voice_session_id="v1", generation=1))
+    handle = await runtime.start_session(SimpleNamespace(voice_session_id="v1", generation=1, computer=None))
     assert "KOLLAB_VOICE_WORKER_CONFIG" not in captured["env"]
     config = json.loads(process.stdin.data)
     assert config["engine_token"] == "root-token"

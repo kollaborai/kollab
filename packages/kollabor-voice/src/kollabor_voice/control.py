@@ -19,6 +19,8 @@ RECORDING_LEASE_SECONDS = 15.0
 # So a room on a busy computer may stand still for up to a minute and lose nothing (#3504).
 ROOM_LEASE_SECONDS = 60.0
 MAX_REQUEST = 128 * 1024
+# The engine to a room that wants a link to another computer: it is on, and its voice service only starts (#904).
+VOICE_STARTING = "voice_starting"
 
 
 def service_root() -> Path:

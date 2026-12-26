@@ -456,8 +456,10 @@ class VoiceControl:
         platform_supported: Callable[[], bool] | None = None,
         poll_interval: float = 0.2,
         settings: Any = None,
+        computers: Any = None,
     ) -> None:
         self.settings = settings
+        self.computers = computers  # VoiceComputers: which one hears and speaks
         self.runtime = runtime
         self._registry = registry
         self.hub = VoiceEventHub()
@@ -551,7 +553,8 @@ class VoiceControl:
     async def create(
         self, control_session_id: str, request: CreateVoiceSessionRequest
     ) -> VoiceSessionView:
-        view = await self.host.create_session(OWNER_ID, control_session_id, request)
+        computer = await self.computers.for_talk() if self.computers else None
+        view = await self.host.create_session(OWNER_ID, control_session_id, request, computer)
         if view.voice_session_id not in self._disclosure:
             session = self._registry().get(control_session_id)
             profile = getattr(session, "profile", None)
@@ -565,6 +568,13 @@ class VoiceControl:
         self, voice_session_id: str, request: JoinVoiceSessionRequest
     ) -> VoiceSessionTicket:
         return await self.host.issue_join_ticket(OWNER_ID, voice_session_id, request)
+
+    async def link(self, voice_session_id: str) -> str:
+        """The local socket of a new link to the computer that hears and speaks for this talk (#904)."""
+        binding = await self.host.get_binding(OWNER_ID, voice_session_id)
+        if binding.computer is None:
+            raise RuntimeHostError("target_mismatch", 409, "This talk is heard on this computer.")
+        return await self.computers.link(binding.computer)
 
     async def open_phone_bridge(self, voice_session_id: str, generation: int):
         from .phone_audio import PhoneCallError

@@ -490,6 +490,8 @@ _PHONE_VOICE_ROUTES = (
     ("DELETE", re.compile(r"/voice/sessions/[^/]+")),
     ("GET", re.compile(r"/voice/setup")),
     ("POST", re.compile(r"/voice/setup/(start|pause|voice)")),
+    ("GET", re.compile(r"/voice/computers")),
+    ("PUT", re.compile(r"/voice/computers")),
     ("GET", re.compile(r"/voice/settings")),
     ("PUT", re.compile(r"/voice/settings")),
     ("POST", re.compile(r"/voice/models/[a-z]+")),
