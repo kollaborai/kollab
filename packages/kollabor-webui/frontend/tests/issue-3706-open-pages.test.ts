@@ -34,9 +34,17 @@ function browserWithPage(show: { text?: () => Promise<string>; picture?: () => P
     screenshot: vi.fn(async ({ path: file }: { path: string }) => { await show.picture?.(); await writeFile(file, "picture"); }),
   };
   const pages: unknown[] = [];
-  const context = { addInitScript: vi.fn(), newPage: async () => { pages.push(page); return page; }, pages: () => pages };
+  let opened = (_page: unknown) => {};
+  const context = {
+    addInitScript: vi.fn(), pages: () => pages,
+    on: (event: string, listener: typeof opened) => { if (event === "page") opened = listener; },
+    newPage: async () => { pages.push(page); opened(page); return page; },
+  };
   const close = vi.fn(async () => { pages.length = 0; });
-  launch.mockResolvedValue({ newContext: async () => context, contexts: () => [context], close });
+  launch.mockResolvedValue({
+    newContext: async () => context, contexts: () => [context], close,
+    async newPage() { return (await this.newContext()).newPage(); }, // as in Playwright
+  });
   return { heard, close, pages };
 }
 
@@ -63,6 +71,18 @@ it("keeps the picture, the text and the open requests of a page that is still op
   expect(note).toContain("the editor broke");
   expect(note).not.toContain("answered.js");
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+it("says what went wrong also on a page that the suite opened itself", async () => {
+  const { heard } = browserWithPage();
+  const browser = await launchAcceptanceBrowser();
+  await browser.newPage();
+  heard.pageerror?.(new Error("the editor broke"));
+  heard.request?.(request("http://127.0.0.1:5173/never.js"));
+  await browser.close();
+  const note = await readFile(path.join(folder, "open-pages/page-1.txt"), "utf8");
+  expect(note).toContain("the editor broke");
+  expect(note).toMatch(/no answer: .*never\.js/);
 });
 
 it("closes the browser also when the page does not answer", async () => {
