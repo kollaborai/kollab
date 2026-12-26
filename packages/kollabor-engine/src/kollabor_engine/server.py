@@ -314,6 +314,12 @@ async def _engine_lifespan(app: FastAPI):
                 await phone_link.start()
             except ValueError:
                 logger.warning("PhoneLink is unavailable in this engine; local chat remains available")
+        voice_setup = getattr(app.state, "voice_setup", None)
+        if voice_setup is not None:
+            try:
+                await voice_setup.resume()
+            except Exception:
+                logger.exception("Voice setup could not go on")
         yield
     finally:
         try:
@@ -364,6 +370,9 @@ async def _engine_lifespan(app: FastAPI):
                 await phone_link.close()
             except Exception:
                 logger.exception("PhoneLink close failed")
+        voice_setup = getattr(app.state, "voice_setup", None)
+        if voice_setup is not None:
+            await voice_setup.close()
         voice = getattr(app.state, "voice", None)
         if voice is not None:
             try:
@@ -406,10 +415,12 @@ def _wire_voice(app: FastAPI, port: Optional[int]) -> None:
         log_dir=service_root() / "logs",
     )
     from .voice_settings import VoiceSettingsService
+    from .voice_setup import VoiceSetup
 
     app.state.voice = VoiceControl(
         runtime=runtime, registry=get_session_registry, settings=VoiceSettingsService()
     )
+    app.state.voice_setup = VoiceSetup(runtime.ensure_runtime)
 
 
 def create_app(port: Optional[int] = None) -> FastAPI:

@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 # Seconds before each new try after a dropped connection. Every new byte starts the row again.
 RETRY_PAUSES = (1, 2, 5, 10, 20, 30)
 DISK_FULL = "The disk of this computer is full. Make room, then try again."
+DROPPED = "The internet connection dropped. What is downloaded is kept: try again to go on."
 
 
 class Damaged(RuntimeError):
@@ -112,7 +113,7 @@ def download_patiently(url: str, destination: Path, item: dict, progress) -> Non
                 raise RuntimeError(
                     f"Kollab could not download a part of voice ({code}). Try again later."
                     if code
-                    else "The internet connection dropped. What is downloaded is kept: try again to go on."
+                    else DROPPED
                 ) from exc
             time.sleep(pause)
 
