@@ -85,6 +85,28 @@
       ]
     },
     {
+      "name": "Home status and first provider",
+      "controls": [
+        "Add Provider on home",
+        "Start Session on home",
+        "Workspace field"
+      ],
+      "states": [
+        "no provider that can start",
+        "a folder whose provider has a key",
+        "a folder with its own provider and default",
+        "a model picked by hand before the folder changes"
+      ],
+      "status": "partial",
+      "suites": [
+        "home-provider-3353"
+      ],
+      "coverage": [
+        "tests/home-provider-3353.browser.mjs"
+      ],
+      "limitation": "The engine is mocked: whether a real provider starts is covered by the engine's own tests."
+    },
+    {
       "name": "Learn release notices",
       "controls": [
         "Learn notice links",
@@ -284,6 +306,44 @@
       ],
       "coverage": [
         "tests/scrollbar-chrome-browser-acceptance.mjs"
+      ]
+    },
+    {
+      "name": "Code and Git pages on a phone and a tablet",
+      "controls": [
+        "Files sidebar button",
+        "file list",
+        "code editor"
+      ],
+      "states": [
+        "list open over the empty editor",
+        "list closed",
+        "list beside the editor",
+        "tap on the text of an open file"
+      ],
+      "status": "automated",
+      "suites": [
+        "code-phone-3427"
+      ],
+      "coverage": [
+        "tests/acceptance/code-phone-3427.browser.mjs"
+      ]
+    },
+    {
+      "name": "Empty chat",
+      "controls": [
+        "Start Session",
+        "Guided Setup"
+      ],
+      "states": [
+        "no session at phone, tablet and desktop width"
+      ],
+      "status": "automated",
+      "suites": [
+        "empty-chat-3043"
+      ],
+      "coverage": [
+        "tests/issue-3043-empty-chat.browser.mjs"
       ]
     },
     {
@@ -905,7 +965,6 @@
     "status": "manual",
     "limitation": "Static JSX candidates are not proof of runtime reachability or behavior; review each candidate against its workflow, and keep unverified candidates as explicit manual coverage gaps.",
     "candidates": [
-      "src/App.tsx:AddFilled:1",
       "src/App.tsx:AgentLibrary:1",
       "src/App.tsx:AgentVersionNotice:1",
       "src/App.tsx:AppSidebar:1",
@@ -914,8 +973,6 @@
       "src/App.tsx:AvatarImageProvider:1",
       "src/App.tsx:Button:1",
       "src/App.tsx:Button:2",
-      "src/App.tsx:Button:3",
-      "src/App.tsx:Button:4",
       "src/App.tsx:ChatRuntime:1",
       "src/App.tsx:ChatSession:1",
       "src/App.tsx:ChatStoreProvider:1",
@@ -924,6 +981,7 @@
       "src/App.tsx:GalleryView:1",
       "src/App.tsx:GemAppearanceProvider:1",
       "src/App.tsx:GemStudio:1",
+      "src/App.tsx:HomeStart:1",
       "src/App.tsx:KnockCard:1",
       "src/App.tsx:KollabLogo:1",
       "src/App.tsx:LearnDialog:1",
@@ -933,7 +991,6 @@
       "src/App.tsx:MediaSessionProvider:2",
       "src/App.tsx:MediaViewerProvider:1",
       "src/App.tsx:MetaballLoader:1",
-      "src/App.tsx:MetaballLoader:2",
       "src/App.tsx:MobileDrawerHandles:1",
       "src/App.tsx:NoticeAction:1",
       "src/App.tsx:NoticeAction:2",
@@ -1106,6 +1163,7 @@
       "src/components/Thread.tsx:ComposerHubContext.Provider:1",
       "src/components/Thread.tsx:ComposerLockContext.Provider:1",
       "src/components/Thread.tsx:ComposerPlaceholderContext.Provider:1",
+      "src/components/Thread.tsx:ComputerLinkContext.Provider:1",
       "src/components/Thread.tsx:HubNoteRowMessage:1",
       "src/components/Thread.tsx:HubNoteRowMessage:2",
       "src/components/Thread.tsx:HubNoteView:1",
@@ -1244,6 +1302,7 @@
       "src/components/apps/AppRow.tsx:Button:3",
       "src/components/apps/AppRow.tsx:Button:4",
       "src/components/apps/AppRow.tsx:Button:5",
+      "src/components/apps/AppRow.tsx:Button:6",
       "src/components/apps/AppRow.tsx:MetaballLoader:1",
       "src/components/apps/AppRow.tsx:TickCircleFilled:1",
       "src/components/apps/AppRow.tsx:TickCircleFilled:2",
@@ -1251,8 +1310,8 @@
       "src/components/apps/AppRow.tsx:TooltipContent:1",
       "src/components/apps/AppRow.tsx:TooltipTrigger:1",
       "src/components/apps/AppRow.tsx:a:1",
+      "src/components/apps/AppRow.tsx:a:2",
       "src/components/apps/AppRow.tsx:button:1",
-      "src/components/apps/AppRow.tsx:span:1",
       "src/components/apps/AppsDialog.tsx:AppIcon:1",
       "src/components/apps/AppsDialog.tsx:AppRowItem:1",
       "src/components/apps/AppsDialog.tsx:AppRowItem:2",
@@ -1342,7 +1401,15 @@
       "src/components/assistant-ui/composer-palette.tsx:PaletteContent:1",
       "src/components/assistant-ui/composer-palette.tsx:PaletteIcon:1",
       "src/components/assistant-ui/composer-palette.tsx:SearchNormal1Filled:1",
+      "src/components/assistant-ui/markdown-text.tsx:Button:1",
+      "src/components/assistant-ui/markdown-text.tsx:Button:2",
       "src/components/assistant-ui/markdown-text.tsx:CopyFilled:1",
+      "src/components/assistant-ui/markdown-text.tsx:Dialog:1",
+      "src/components/assistant-ui/markdown-text.tsx:DialogContent:1",
+      "src/components/assistant-ui/markdown-text.tsx:DialogDescription:1",
+      "src/components/assistant-ui/markdown-text.tsx:DialogFooter:1",
+      "src/components/assistant-ui/markdown-text.tsx:DialogHeader:1",
+      "src/components/assistant-ui/markdown-text.tsx:DialogTitle:1",
       "src/components/assistant-ui/markdown-text.tsx:MarkdownTextPrimitive:1",
       "src/components/assistant-ui/markdown-text.tsx:TickCircleFilled:1",
       "src/components/assistant-ui/markdown-text.tsx:TickCircleFilled:2",
@@ -1362,8 +1429,11 @@
       "src/components/assistant-ui/markdown-text.tsx:li:1",
       "src/components/assistant-ui/markdown-text.tsx:ol:1",
       "src/components/assistant-ui/markdown-text.tsx:p:1",
+      "src/components/assistant-ui/markdown-text.tsx:p:2",
+      "src/components/assistant-ui/markdown-text.tsx:p:3",
       "src/components/assistant-ui/markdown-text.tsx:pre:1",
       "src/components/assistant-ui/markdown-text.tsx:span:1",
+      "src/components/assistant-ui/markdown-text.tsx:span:2",
       "src/components/assistant-ui/markdown-text.tsx:strong:1",
       "src/components/assistant-ui/markdown-text.tsx:sup:1",
       "src/components/assistant-ui/markdown-text.tsx:table:1",
@@ -1376,6 +1446,8 @@
       "src/components/assistant-ui/message-timing.tsx:TooltipProvider:1",
       "src/components/assistant-ui/message-timing.tsx:TooltipTrigger:1",
       "src/components/assistant-ui/message-timing.tsx:button:1",
+      "src/components/assistant-ui/provider-unavailable.tsx:Button:1",
+      "src/components/assistant-ui/provider-unavailable.tsx:div:1",
       "src/components/assistant-ui/reasoning.tsx:ArrowDownFilled:1",
       "src/components/assistant-ui/reasoning.tsx:Collapsible:1",
       "src/components/assistant-ui/reasoning.tsx:CollapsibleContent:1",
@@ -1465,9 +1537,11 @@
       "src/components/assistant-ui/thread.tsx:Microphone2Filled:1",
       "src/components/assistant-ui/thread.tsx:Microphone2Filled:2",
       "src/components/assistant-ui/thread.tsx:MoreFilled:1",
+      "src/components/assistant-ui/thread.tsx:OpenPanelContext.Provider:1",
       "src/components/assistant-ui/thread.tsx:PluginTaggedText:1",
       "src/components/assistant-ui/thread.tsx:PluginTaggedText:2",
       "src/components/assistant-ui/thread.tsx:PluginToolPart:1",
+      "src/components/assistant-ui/thread.tsx:ProviderUnavailableNotice:1",
       "src/components/assistant-ui/thread.tsx:Reasoning:1",
       "src/components/assistant-ui/thread.tsx:Reasoning:2",
       "src/components/assistant-ui/thread.tsx:ReasoningContent:1",
@@ -1650,6 +1724,7 @@
       "src/components/code/editor-config.tsx:button:6",
       "src/components/code/editor-config.tsx:button:7",
       "src/components/code/editor-pane.tsx:Button:1",
+      "src/components/code/editor-pane.tsx:DiffEditor:1",
       "src/components/code/editor-pane.tsx:EmptyEditorState:1",
       "src/components/code/editor-pane.tsx:Markdown:1",
       "src/components/code/editor-pane.tsx:MetaballLoader:1",
@@ -2163,6 +2238,11 @@
       "src/components/panels/AgentTypeAssignment.tsx:DialogHeader:1",
       "src/components/panels/AgentTypeAssignment.tsx:DialogTitle:1",
       "src/components/panels/AgentTypeAssignment.tsx:MetaballLoader:1",
+      "src/components/panels/AgentTypeAssignment.tsx:Select:1",
+      "src/components/panels/AgentTypeAssignment.tsx:SelectContent:1",
+      "src/components/panels/AgentTypeAssignment.tsx:SelectItem:1",
+      "src/components/panels/AgentTypeAssignment.tsx:SelectTrigger:1",
+      "src/components/panels/AgentTypeAssignment.tsx:SelectValue:1",
       "src/components/panels/AgentTypeAssignment.tsx:button:1",
       "src/components/panels/AgentTypeAssignment.tsx:button:2",
       "src/components/panels/AgentTypeAssignment.tsx:button:3",
@@ -2882,6 +2962,11 @@
       "src/components/shell/HaltedLine.tsx:PauseCircleFilled:1",
       "src/components/shell/HaltedLine.tsx:button:1",
       "src/components/shell/HaltedLine.tsx:div:1",
+      "src/components/shell/HomeStart.tsx:AddFilled:1",
+      "src/components/shell/HomeStart.tsx:AddFilled:2",
+      "src/components/shell/HomeStart.tsx:Button:1",
+      "src/components/shell/HomeStart.tsx:Button:2",
+      "src/components/shell/HomeStart.tsx:MetaballLoader:1",
       "src/components/shell/KnockCard.tsx:Button:1",
       "src/components/shell/KnockCard.tsx:Button:2",
       "src/components/shell/KnockCard.tsx:CloseCircleFilled:1",
@@ -3177,6 +3262,7 @@
       "src/components/shell/SessionPanel.tsx:div:2",
       "src/components/shell/SessionPanel.tsx:input:1",
       "src/components/shell/SessionPanel.tsx:p:1",
+      "src/components/shell/SessionPanel.tsx:p:2",
       "src/components/shell/SessionPanel.tsx:span:1",
       "src/components/shell/SessionPanel.tsx:textarea:1",
       "src/components/shell/SettingsShell.tsx:ArrowLeft3Filled:1",

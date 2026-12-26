@@ -20,6 +20,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+import pytest_asyncio
 from fastapi import FastAPI
 from kollabor_engine import voice_livekit, voice_runtime_host
 from kollabor_engine.routes import voice as voice_routes
@@ -174,7 +175,7 @@ class FakeSession:
         return {"recorded": True}
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def rig(tmp_path, monkeypatch):
     server = tmp_path / "livekit-server"
     server.write_text(FAKE_SERVER.format(py=sys.executable))
