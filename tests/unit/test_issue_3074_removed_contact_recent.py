@@ -13,6 +13,7 @@ async def test_recent_row_stays_after_contact_removal(bridges):
     members, _ = bridges
     (left, _, _, _), (right, _, _, _) = members
     peer = left.commands.client.public_key
+    device = right._peer_name(peer)
     right.set_peer_link(peer)
     right.store.grant(right.commands.client.state.room, peer, "sapphire")
     payload = _wire(left, right, number=88)
@@ -23,4 +24,8 @@ async def test_recent_row_stays_after_contact_removal(bridges):
         {"agent_id": right.identity.agent_id, "action": "list", "args": {}}
     )
 
-    assert [row["id"] for row in result["snapshot"]["recent"]] == [payload["id"]]
+    (row,) = result["snapshot"]["recent"]
+    assert (row["id"], row["device"]) == (payload["id"], device)
+    assert await right._rpc_knocks(
+        {"agent_id": right.identity.agent_id, "action": "message", "args": {"id": payload["id"]}}
+    ) == {"message": {"id": payload["id"], "text": payload["content"]}}
