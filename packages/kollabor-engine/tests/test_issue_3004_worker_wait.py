@@ -39,7 +39,7 @@ async def start(monkeypatch, lines):
     monkeypatch.setattr(runtime, "_kill_group", nothing)
     monkeypatch.setattr(runtime, "_drain", nothing)
     monkeypatch.setattr(runtime, "_log", lambda name: contextlib.nullcontext())
-    return await runtime.start_session(SimpleNamespace(voice_session_id="v1", generation=1))
+    return await runtime.start_session(SimpleNamespace(voice_session_id="v1", generation=1, computer=None))
 
 
 @pytest.mark.asyncio
