@@ -1,6 +1,7 @@
 """Test configuration and fixtures."""
 
 import importlib
+import inspect
 import pkgutil
 import tempfile
 
@@ -10,6 +11,13 @@ from kollabor_engine import routes
 # Route modules bind the getter on import; patched tests must not import them first.
 for route_module in pkgutil.iter_modules(routes.__path__):
     importlib.import_module(f"{routes.__name__}.{route_module.name}")
+
+
+def pytest_pycollect_makeitem(collector, name, obj):
+    """Async tests need no mark here, also in a run that takes its settings from the root folder (#1165)."""
+    marks = [*collector.iter_markers("asyncio"), *getattr(obj, "pytestmark", [])]
+    if name.startswith("test") and inspect.iscoroutinefunction(obj) and "asyncio" not in {mark.name for mark in marks}:
+        pytest.mark.asyncio(obj)
 
 
 @pytest.fixture(autouse=True)

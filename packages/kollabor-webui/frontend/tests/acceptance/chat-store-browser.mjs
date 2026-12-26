@@ -1,27 +1,48 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { ownViteServer, viteBundled } from "../vite-bundled.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-core");
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
+/** A Vite server with a cache of its own that has done its work for the fixture's page. */
+export async function startChatStoreVite(fixture) {
+  const startedAt = performance.now();
+  const vite = await ownViteServer({
+    root: frontendRoot,
+    configFile: path.join(frontendRoot, "vite.config.ts"),
+    // Avoid writing Vite's bundled config beside the linked node_modules.
+    configLoader: "runner",
+    // Scan the fixture's imports up front; some acceptance fixtures bypass the app entrypoint.
+    optimizeDeps: { entries: [`tests/acceptance/${fixture}.html`] },
+    clearScreen: false,
+    logLevel: "error",
+    server: { host: "127.0.0.1", port: 0, strictPort: false },
+  });
+  const close = () => vite.close();
+  try {
+    await vite.listen();
+    const url = `/tests/acceptance/${fixture}.html`;
+    const html = readFileSync(path.join(frontendRoot, url), "utf8");
+    const script = /<script type="module" src="([^"]+)"/.exec(html)?.[1];
+    assert.ok(script, `${url} has no module script`);
+    await vite.environments.client.transformRequest(new URL(script, `http://localhost${url}`).pathname);
+    await viteBundled(vite);
+    console.log(`Vite was ready for ${fixture} after ${((performance.now() - startedAt) / 1000).toFixed(1)} s`);
+    return { vite, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
 export async function openChatStoreHarness(fixture, options = {}) {
-  const { waitForOptimizer = true, ...pageOptions } = options;
-  const cacheDir = mkdtempSync(path.join(os.tmpdir(), "kollab-chat-store-vite-"));
-  let vite;
+  const { vite, close: closeVite } = await startChatStoreVite(fixture);
   let browser;
-  const closeVite = async () => {
-    try {
-      await vite?.close();
-    } finally {
-      rmSync(cacheDir, { recursive: true, force: true });
-    }
-  };
   const openPage = async (pageOptions) => {
     const {
       search,
@@ -69,28 +90,13 @@ export async function openChatStoreHarness(fixture, options = {}) {
   };
   let address;
   try {
-    vite = await createServer({
-      root: frontendRoot,
-      configFile: path.join(frontendRoot, "vite.config.ts"),
-      // Avoid writing Vite's bundled config beside the linked node_modules.
-      configLoader: "runner",
-      // Keep dependency optimizer writes outside the linked node_modules too.
-      cacheDir,
-      // Scan the fixture's imports up front; some acceptance fixtures bypass the app entrypoint.
-      optimizeDeps: { entries: [`tests/acceptance/${fixture}.html`] },
-      clearScreen: false,
-      logLevel: "error",
-      server: { host: "127.0.0.1", port: 0, strictPort: false },
-    });
-    await vite.listen();
-    if (waitForOptimizer) await vite.environments.client.depsOptimizer?.scanProcessing;
     address = vite.httpServer?.address();
     assert.ok(address && typeof address !== "string", "Vite did not bind a local port");
     browser = await chromium.launch({
       headless: true,
       executablePath: process.env.CHROME_PATH ?? chromium.executablePath(),
     });
-    const opened = await openPage(pageOptions);
+    const opened = await openPage(options);
     return {
       ...opened,
       newPage: openPage,

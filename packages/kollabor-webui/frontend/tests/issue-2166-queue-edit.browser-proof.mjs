@@ -7,7 +7,7 @@ import { openChatStoreHarness, publish, row } from "./acceptance/chat-store-brow
 
 const output = path.resolve(process.argv[2] ?? "queue-edit-proof");
 mkdirSync(output, { recursive: true });
-const harness = await openChatStoreHarness("issue-2166-queue-edit", { waitForOptimizer: false });
+const harness = await openChatStoreHarness("issue-2166-queue-edit");
 const { page } = harness;
 try {
   await publish(page, "input.state", { id: "running", state: "started", turn_id: "turn-1" });

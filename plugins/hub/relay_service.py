@@ -45,6 +45,7 @@ from nacl.signing import VerifyKey
 
 from . import knock_wire
 from .device_names import NAME_RE
+from .push_sender import PushConfig, PushSender, load_config
 from .relay_backend import (
     ENROLLMENT_MAX_NONCES,
     ENROLLMENT_MAX_NONCES_PER_PRINCIPAL,
@@ -537,6 +538,7 @@ class RelayConfig:
         frozenset()
     )
     limits: RelayLimits = RelayLimits()
+    push: PushConfig = PushConfig()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "origin", normalize_origin(self.origin))
@@ -621,6 +623,8 @@ class RelayState:
                 limits=config.limits,
             )
         )
+        self.push_sender = PushSender(config.push)
+        self.push_tasks: set[asyncio.Task] = set()
         self.connections: set[PeerConnection] = set()
         self.connections_by_id: dict[str, PeerConnection] = {}
         self.rooms: dict[str, dict[str, PeerConnection]] = {}
@@ -633,6 +637,7 @@ class RelayState:
         self._room_sync_users: dict[str, int] = {}
         self._peer_update_semaphore = asyncio.Semaphore(32)
         self.metrics = {
+            **{f"relay_push_{result}_total": 0 for result in ("sent", "gone", "limited", "unavailable", "failed")},
             "relay_forward_attempts_total": 0,
             "relay_forward_delivered_total": 0,
             "relay_forward_errors_total": 0,
@@ -1346,7 +1351,7 @@ async def websocket_handler(request: web.Request, *, phone: bool = False) -> web
             if handler is None:
                 await _send_error(client, "invalid_frame")
                 continue
-            if handler is not _handle_send:
+            if handler not in (_handle_send, _handle_push):
                 client.speaks_knocks = True
             await handler(state, client, frame)
         return ws
@@ -1404,6 +1409,53 @@ async def _handle_send(
         await _send_error(client, "peer_offline", message_id)
     else:
         state.metrics["relay_forward_delivered_total"] += 1
+
+
+async def _handle_push(state: RelayState, client: PeerConnection, frame: dict[str, Any]) -> None:
+    message_id = frame.get("id")
+    valid_id = isinstance(message_id, str) and _HEX_32.fullmatch(message_id)
+    platform, token, sealed, replace_id = (frame.get(k) for k in ("platform", "token", "sealed", "replace"))
+    token_pattern = {"ios": r"[0-9a-f]{64,200}", "android": r"[A-Za-z0-9_:-]{20,4096}"}
+    try:
+        if (not valid_id or not isinstance(platform, str) or platform not in token_pattern
+                or not isinstance(token, str) or not re.fullmatch(token_pattern[platform], token)
+                or not isinstance(sealed, str) or len(sealed) > 3000
+                or not isinstance(replace_id, str) or not re.fullmatch(r"[0-9a-f]{16,64}", replace_id)):
+            raise ValueError()
+        base64.b64decode(sealed, validate=True)
+    except (ValueError, binascii.Error):
+        await _send_error(client, "invalid_frame", message_id if valid_id else None)
+        return
+
+    async def answer(result: str) -> None:
+        state.metrics[f"relay_push_{result}_total"] += 1
+        await _send_json(client, {"type": "push_result", "id": message_id, "result": result})
+
+    try:
+        room_bucket = hashlib.sha256(f"push\0{client.room_hash}".encode("ascii")).hexdigest()
+        address_bucket = hashlib.sha256(f"push\0{_address_block(client.source_ip)}".encode("ascii")).hexdigest()
+        admitted = (len(state.push_tasks) < 100
+                    and await state.backend.consume_enrollment_rate(room_bucket, limit=20, window_ms=600000,
+                                                                    rate_scope="push")
+                    and await state.backend.consume_enrollment_rate(address_bucket, limit=300, window_ms=600000,
+                                                                    rate_scope="push"))
+    except RelayBackendError:
+        admitted = False
+    if not admitted or len(state.push_tasks) >= 100:
+        await answer("limited")
+        return
+
+    async def deliver() -> None:
+        try:
+            async with asyncio.timeout(10):
+                result = await state.push_sender.send(platform, token, sealed, replace_id)
+        except Exception:
+            result = "failed"
+        await answer(result)
+
+    task = asyncio.create_task(deliver(), name="relay-push")
+    state.push_tasks.add(task)
+    task.add_done_callback(state.push_tasks.discard)
 
 
 _ROUTE_HEX = re.compile(r"[0-9a-f]{16}\Z")
@@ -1609,6 +1661,7 @@ async def _handle_links(
 
 _FRAME_HANDLERS = {
     "send": _handle_send,
+    "push": _handle_push,
     "lookup": _handle_lookup,
     "knock": _handle_knock,
     "knock_answer": _handle_knock_answer,
@@ -1662,6 +1715,10 @@ async def cleanup_relay(app: web.Application) -> None:
         state.maintenance_task.cancel()
         await asyncio.gather(state.maintenance_task, return_exceptions=True)
         state.maintenance_task = None
+    for task in state.push_tasks:
+        task.cancel()
+    await asyncio.gather(*state.push_tasks, return_exceptions=True)
+    await state.push_sender.close()
     await state.backend.close()
 
 
@@ -2563,6 +2620,7 @@ def main(argv: list[str] | None = None) -> int:
             port=args.port,
             trusted_proxies=frozenset(args.trusted_proxy),
             limits=limits,
+            push=load_config(os.environ),
         )
         if args.unix_socket:
             unix_socket = bind_unix_socket(args.unix_socket, args.unix_socket_group)
