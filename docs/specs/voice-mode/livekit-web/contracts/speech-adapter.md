@@ -51,9 +51,10 @@ readiness source. Map service/setup states once:
 - asset `downloading` -> `downloading` with existing progress/detail
 - `ready` -> `ready`
 - `error` -> `error` with sanitized detail
-- a Parakeet-MLX load/inference failure -> `error` with an actionable
-  `models_not_ready` or provider error; do not fall back to Whisper in this
-  voice mode. Never claim Parakeet when another engine ran.
+- a Parakeet-MLX load/inference failure -> `error` with its reason, `retryable`. A talk
+  that is going on is heard by Whisper Base until Parakeet is back. Never claim
+  Parakeet when another engine ran.
+- Whisper Base that somebody picked in Settings > Voice (#3638) -> as any other engine.
 
 The WebUI, RuntimeHost, and LiveKit worker consume this same
 `SpeechReadiness`; they do not poll/retry models independently. User retry calls
@@ -109,7 +110,8 @@ a per-user Unix-domain stream socket. `shared-types.md` defines the `KVA1`
 ## FIXED PLATFORM AND MODEL DEFAULTS
 
 - Initial Engine-host support is macOS Apple Silicon only. Parakeet TDT 0.6B v3
-  through `parakeet-mlx` is required for STT. Linux, Intel Mac, and other hosts
+  through `parakeet-mlx` is the default for STT, and Whisper Base hears when somebody
+  picked it (#3638). Linux, Intel Mac, and other hosts
   return actionable `unsupported_platform` before starting a room/model worker.
 - Never silently substitute Whisper or another engine. If Parakeet assets fail,
   return the existing VoiceService error/readiness and require an explicit retry.

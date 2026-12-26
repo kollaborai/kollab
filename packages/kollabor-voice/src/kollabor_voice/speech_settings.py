@@ -72,7 +72,7 @@ def speech_defaults():
     if (installed / "config.json").is_file():
         model = str(installed)
     return {
-        # Voice in the web UI transcribes only with Parakeet (map_readiness).
+        # Parakeet hears better and faster, and needs Apple silicon.
         "stt_engine": "parakeet" if apple_silicon() else "whisper",
         # VibeVoice needs a fast graphics chip to keep up with itself; Kokoro runs anywhere.
         "tts_engine": "vibevoice" if apple_silicon() else "kokoro",
