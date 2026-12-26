@@ -79,6 +79,7 @@ _PLUGIN_USE_DETAIL = re.compile(r"[A-Za-z0-9_./,-]{1,256}\Z", re.ASCII)
 _PLUGIN_USE_INVISIBLE = re.compile(r"[\u200b\u202a-\u202e\u2066-\u2069]")
 _MANIFEST_KEYS = {
     "format",
+    "builtin",
     "id",
     "name",
     "version",
@@ -204,7 +205,17 @@ def heartbeat_seconds(service: object) -> float | None:
     if type(value) not in (int, float) or not 0 < value <= _MAX_SERVICE_SECONDS:
         return None
     return float(value)
-_CONTRIBUTION_KEYS = {"menu", "views", "pages", "modals", "slash", "renderers"}
+
+
+_CONTRIBUTION_KEYS = {
+    "menu",
+    "views",
+    "pages",
+    "modals",
+    "slash",
+    "renderers",
+    "editorPanels",
+}
 _CONTRIBUTION_IDENTITY_FIELDS = ("id", "name", "tool", "tag")
 _CONTRIBUTION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z", re.ASCII)
 _RENDERER_TAG_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z", re.ASCII)
@@ -279,6 +290,9 @@ def validate_manifest(root: Path, kollab_version: str) -> dict:
     unknown = set(manifest) - _MANIFEST_KEYS
     if unknown:
         raise ValueError(f"Unknown manifest keys: {', '.join(sorted(unknown))}".lower())
+
+    if "builtin" in manifest and type(manifest["builtin"]) is not bool:
+        raise ValueError("Invalid plugin builtin flag")
     plugin_id = manifest.get("id")
     if not isinstance(plugin_id, str) or not _ID.fullmatch(plugin_id):
         raise ValueError("Invalid plugin id")
@@ -321,20 +335,33 @@ def validate_manifest(root: Path, kollab_version: str) -> dict:
         raise ValueError("Invalid contributes keys")
     if any(not isinstance(value, list) for value in contributes.values()):
         raise ValueError("Invalid contributes entries")
+    editor_panel_ids: set[str] = set()
     for kind, items in contributes.items():
         if len(items) > _MAX_PLUGIN_CONTRIBUTIONS:
             raise ManifestReviewLimitError(
                 f"Plugin manifest exceeds {_MAX_PLUGIN_CONTRIBUTIONS} {kind} contributions"
             )
-        if any(
-            not (
+        for item in items:
+            if kind == "editorPanels":
+                if (
+                    not isinstance(item, dict)
+                    or set(item) != {"id", "label"}
+                    or not isinstance(item.get("id"), str)
+                    or not _CONTRIBUTION_ID.fullmatch(item["id"])
+                    or not isinstance(item.get("label"), str)
+                    or not item["label"].strip()
+                ):
+                    raise ValueError("Invalid editorPanels declaration")
+                if item["id"] in editor_panel_ids:
+                    raise ValueError("Duplicate editorPanels id")
+                editor_panel_ids.add(item["id"])
+                continue
+            if not (
                 _is_valid_renderer_declaration(item)
                 if kind == "renderers"
                 else _has_single_contribution_identity(item, required="id" if kind == "menu" else None)
-            )
-            for item in items
-        ):
-            raise ValueError("Invalid contributes identity")
+            ):
+                raise ValueError("Invalid contributes identity")
     services = manifest.get("services", {})
     if not isinstance(services, dict):
         raise ValueError("Invalid services")
@@ -720,6 +747,10 @@ def install_stage(stage: Path, staged: dict, commit: str, digest: str, *, expect
     plugin_id = staged.get("manifest", {}).get("id")
     if not isinstance(plugin_id, str) or not _ID.fullmatch(plugin_id):
         raise ValueError("Invalid plugin id")
+    from .registry import _bundled_plugin_packages
+
+    if any(manifest.get("id") == plugin_id for _, manifest in _bundled_plugin_packages()):
+        raise ValueError(f"Plugin ID '{plugin_id}' is reserved by a bundled built-in")
     home = Path.home() / ".kollab"
     plugins_dir = home / "plugins"
     plugins_dir.mkdir(parents=True, exist_ok=True)
