@@ -16,7 +16,10 @@ from kollabor_agent.mcp_oauth import MCPAuthorization
 async def test_client_metadata_change_isolates_old_records_without_deleting_them(monkeypatch, tmp_path):
     vault = {}
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     endpoint = "https://resource.example/mcp"
     issuer = "https://issuer.example"

@@ -15,7 +15,10 @@ async def test_refresh_rejects_a_differently_spelled_issuer_before_token_exchang
     vault = {}
     clock = [1000.0]
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     monkeypatch.setattr(storage_module.time, "time", lambda: clock[0])
     store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")

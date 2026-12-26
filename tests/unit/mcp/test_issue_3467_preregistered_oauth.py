@@ -33,7 +33,10 @@ async def test_pre_registered_client_is_bound_to_discovered_issuer(
     issuer = "https://fixture.test/auth"
     endpoint = "https://fixture.test/mcp"
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
 
     async def resource(_request):
@@ -137,7 +140,10 @@ async def test_pre_registered_client_is_bound_to_discovered_issuer(
 async def test_registration_key_change_withholds_old_credentials(monkeypatch, tmp_path):
     vault = {}
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     old = storage_module.MCPTokenStorage("fixture", "https://fixture.test/mcp", registration_key="old")
     async with old.lease():
@@ -154,7 +160,10 @@ async def test_registration_key_change_withholds_old_credentials(monkeypatch, tm
 async def test_changed_registered_client_never_sends_a_cached_token(monkeypatch, tmp_path):
     vault, requests = {}, []
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     endpoint = "https://fixture.test/mcp"
     issuer = "https://fixture.test/auth"
@@ -187,7 +196,10 @@ async def test_changed_registered_client_never_sends_a_cached_token(monkeypatch,
 async def test_registered_client_never_falls_back_to_unadvertised_registration(monkeypatch, tmp_path):
     vault, requests = {}, []
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     endpoint = "https://fixture.test/mcp"
     store = storage_module.MCPTokenStorage("fixture", endpoint, registration_key="key")
@@ -215,7 +227,10 @@ async def test_registered_client_never_falls_back_to_unadvertised_registration(m
 async def test_registered_client_token_error_does_not_echo_secret(monkeypatch, tmp_path, caplog, status):
     vault = {}
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     endpoint = "https://fixture.test/mcp"
     issuer = "https://fixture.test/auth"
@@ -297,7 +312,10 @@ async def test_registered_client_accepts_loopback_port_change(tmp_path, monkeypa
 async def test_expired_client_secret_is_not_sent_by_a_long_lived_client(tmp_path, monkeypatch):
     vault, requests = {}, []
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     monkeypatch.setattr(oauth_module.time, "time", lambda: 100.0)
     endpoint = "https://fixture.test/mcp"

@@ -35,7 +35,10 @@ async def test_remote_callback_runs_real_oauth_over_internal_state_rpc(monkeypat
     issuer = "https://fixture.test/api/auth"
     monkeypatch.delenv("KOLLAB_MCP_REMOTE_CALLBACK_URI", raising=False)
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: saved.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (saved.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: saved.__setitem__(key, value) or True)
     monkeypatch.setattr(mcp_integration.MCPIntegration, "_load_mcp_config", lambda _self: None)
 

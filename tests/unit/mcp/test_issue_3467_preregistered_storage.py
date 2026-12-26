@@ -23,8 +23,11 @@ def registration():
 async def test_registration_is_private_to_server_and_in_forget_inventory(monkeypatch, tmp_path):
     vault = {}
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: vault.__setitem__(key, value) or True)
     store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
     other = storage_module.MCPTokenStorage("other", "https://resource.example/mcp")
     async with store.lease():
@@ -52,7 +55,8 @@ async def test_registration_is_private_to_server_and_in_forget_inventory(monkeyp
 async def test_interrupted_registration_write_keeps_its_inventory(monkeypatch, tmp_path):
     vault = {}
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
 
     def save(key, value):
         if key.endswith("-registration"):
@@ -61,6 +65,7 @@ async def test_interrupted_registration_write_keeps_its_inventory(monkeypatch, t
         return True
 
     monkeypatch.setattr(storage_module, "_keyring_set", save)
+    monkeypatch.setattr(storage_module, "write_inventory_checked", lambda key, value, *, use_keyring: save(key, value))
     store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
     async with store.lease():
         with pytest.raises(RuntimeError):

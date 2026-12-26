@@ -132,7 +132,9 @@ async def test_old_authorization_cannot_grant_a_replacement_tools(integration):
     new = Connection()
     integration.server_connections["fixture"] = new
     integration.tool_registry["same-wire-name"] = {"server": "fixture"}
-    integration._finish_authorized_server = mcp_integration.MCPIntegration._finish_authorized_server.__get__(integration)
+    integration._finish_authorized_server = (
+        mcp_integration.MCPIntegration._finish_authorized_server.__get__(integration)
+    )
     integration._auto_grant_mcp_tools = AsyncMock()
     await integration._finish_authorized_server("fixture", [{"name": "same-wire-name"}], old)
     integration._auto_grant_mcp_tools.assert_not_awaited()
@@ -191,12 +193,13 @@ async def test_abandon_immediate_start_through_local_and_remote_state(integratio
 
 @pytest.mark.asyncio
 async def test_abandon_stops_real_sdk_http_connection(monkeypatch, tmp_path):
-    from kollabor_ai.oauth import token_storage
     from kollabor_agent import mcp_oauth_storage
     from kollabor_agent.mcp_http import MCPHttpConnection
+    from kollabor_ai.oauth import token_storage
 
     monkeypatch.setattr(mcp_integration.MCPIntegration, "_load_mcp_config", lambda _self: None)
-    monkeypatch.setattr(mcp_oauth_storage, "_keyring_get", lambda _key: None)
+    monkeypatch.setattr(mcp_oauth_storage, "read_credential_copies_checked",
+                        lambda _key, *, require_keyring=False: (True, (None, None), bool(require_keyring)))
     monkeypatch.setattr(mcp_oauth_storage, "get_config_directory", lambda: tmp_path)
     monkeypatch.setattr(token_storage, "get_config_directory", lambda: tmp_path)
     integration = mcp_integration.MCPIntegration(workspace=tmp_path)

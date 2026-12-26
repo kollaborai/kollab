@@ -37,6 +37,8 @@ def test_checked_deletion_preserves_failure_and_retries(monkeypatch, failure):
         keyring.pop(key, None)
 
     monkeypatch.setattr(storage_module, "_vault_op", vault_op, raising=False)
+    monkeypatch.setattr(storage_module, "_read_vault_checked",
+                        lambda key: (False, None) if failure_mode[0] == "vault_locked" else (True, vault.get(key)))
     monkeypatch.setattr(security, "keyring_enabled", lambda: failure_mode[0] != "disabled")
     monkeypatch.setitem(
         sys.modules, "keyring", SimpleNamespace(get_password=get_password, delete_password=delete_password)

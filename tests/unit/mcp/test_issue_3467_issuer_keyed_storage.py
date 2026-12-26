@@ -15,7 +15,10 @@ from kollabor_agent.mcp_oauth import MCPAuthorization
 async def test_changing_issuer_does_not_reuse_prior_tokens(monkeypatch, tmp_path):
     vault = {}
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
     issuer_a = OAuthClientInformationFull(client_id="client-a", issuer="https://issuer-a.example")
@@ -48,7 +51,10 @@ async def test_legacy_records_are_preserved_and_only_bound_records_are_read(monk
     }
     original = dict(vault)
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
 
@@ -76,7 +82,10 @@ async def test_failed_issuer_switch_keeps_previous_credentials_available(monkeyp
         return True
 
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", save)
     store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
     async with store.lease():
@@ -107,7 +116,10 @@ async def test_interrupted_legacy_copy_preserves_original_and_can_retry(monkeypa
         return True
 
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", save)
     store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
     async with store.lease():
@@ -131,7 +143,10 @@ async def test_interrupted_legacy_copy_preserves_original_and_can_retry(monkeypa
 async def test_new_record_requires_matching_validated_original_issuer(monkeypatch, tmp_path, advertised, client_issuer):
     vault = {}
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
     authorization = MCPAuthorization("https://resource.example/mcp", "http://127.0.0.1:12345/callback", store)
@@ -163,7 +178,10 @@ async def test_credential_inventory_includes_prior_and_interrupted_generations(m
         return True
 
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", save)
     store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
     async with store.lease():
@@ -185,7 +203,10 @@ async def test_invalid_inventory_cannot_name_another_credential(monkeypatch, tmp
     prefix = storage_module.MCPTokenStorage._identity("server", "https://resource.example/mcp")
     vault = {f"{prefix}-manifest": json.dumps(["another-service-credential"])}
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp")
     async with store.lease():

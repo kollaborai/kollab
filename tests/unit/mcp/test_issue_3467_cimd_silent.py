@@ -16,7 +16,10 @@ from kollabor_agent.mcp_oauth import MCPAuthorization
 async def test_changed_client_id_reconnect_stops_at_anonymous_challenge(monkeypatch, tmp_path):
     vault, requests = {}, []
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     url = "https://resource.example/mcp"
     old = storage_module.MCPTokenStorage("server", url)
@@ -52,7 +55,10 @@ async def test_changed_client_id_reconnect_stops_at_anonymous_challenge(monkeypa
 async def test_noninteractive_reconnect_does_not_register_after_a_challenge(monkeypatch, tmp_path, status, header):
     vault, requests = {}, []
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     url = "https://resource.example/mcp"
     store = storage_module.MCPTokenStorage("server", url)

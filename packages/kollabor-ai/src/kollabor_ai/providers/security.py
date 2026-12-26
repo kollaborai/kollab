@@ -270,9 +270,10 @@ class EncryptedFileKeyStorage:
         )
         return bytes(kdf.derive(self.password.encode("utf-8")))
 
-    def _load_keystore(self) -> Dict[str, str]:
+    def _load_keystore(self, *, require_existing: bool = False) -> Dict[str, str]:
         """
-        Load and decrypt keystore from disk.
+        Load and decrypt keystore from disk. Require an existing file when a
+        caller must distinguish a missing vault from an empty one.
 
         Returns:
             Dictionary of profile_name -> api_key
@@ -280,7 +281,7 @@ class EncryptedFileKeyStorage:
         Raises:
             RuntimeError: If decryption fails
         """
-        if not self.storage_path.exists():
+        if not require_existing and not self.storage_path.exists():
             return {}
 
         try:

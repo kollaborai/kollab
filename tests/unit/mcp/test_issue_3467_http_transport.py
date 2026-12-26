@@ -358,7 +358,10 @@ async def test_sdk_oauth_provider_can_authorize_http_connection(
     saved = {}
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path / "oauth")
     monkeypatch.setattr(storage_module, "get_config_directory", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: saved.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (saved.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
 
     def save(key, value):
         saved[key] = value
@@ -466,7 +469,10 @@ async def test_oauth_storage_uses_existing_secret_store_and_records_expiry(
         return True
 
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: secrets.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (secrets.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", store)
     monkeypatch.setattr(storage_module.time, "time", lambda: 1000.0)
     storage = storage_module.MCPTokenStorage("server", "https://example.com/mcp")
@@ -588,7 +594,10 @@ async def test_stored_oauth_refresh_rediscovers_non_root_issuer(
     grants = []
     changed = [False]
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: secrets.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (secrets.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
 
     def save(key, value):
         secrets[key] = value
@@ -820,7 +829,10 @@ async def test_oauth_does_not_follow_insecure_authorization_server(
 
     seen = []
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda _: None)
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (None, None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda *_: True)
 
     async def dispatch(scope, receive, send):

@@ -971,11 +971,22 @@ secret is written, including interrupted attempts. The inventory is bounded to
 callback, holds the credential lease, and keeps the inventory until secret
 deletions finish. A checked adapter verifies both keyring and vault and returns
 failure when either cannot be checked; offline tests include an isolated real
-vault and simulated keyring. When keyring access is disabled the adapter cannot
-verify older keyring copies and refuses removal. Neither piece is connected to
-session coordination, a user-facing action, or confirmation. Do not ship the
-new storage lifecycle until those pieces, interrupted removal, vault-lock
-handling, and the capacity error have usable recovery and test coverage.
+vault and simulated keyring. Inventory reads combine verified copies from both
+stores, and writes retain a vault copy before updating an inspected keyring.
+MCP vault writes load an existing encrypted vault under its lock without using
+a permissive existence check, preserving unrelated entries on a stat error.
+If the keyring is inaccessible, normal use can fall back to the vault without
+overwriting an unseen keyring inventory; removal instead refuses to proceed.
+Conflicting active credential records cause an error. Cancelled writes retain
+their lease until the storage worker finishes. Offline fixtures cover these
+cases, not a real OS keyring.
+
+The experimental removal route uses session coordination, but there is no
+user-facing action or confirmation. Separate config roots can share an OS
+keyring without sharing the same credential lease, so their simultaneous writes
+or removals are not yet safe. Do not ship the new storage lifecycle until that
+ownership boundary, interrupted removal, vault-lock handling, and the capacity
+error have usable recovery and test coverage.
 
 An offline HTTP fixture with two SDK client instances verifies that removal
 waits for an in-flight request holding the shared lease and that the other

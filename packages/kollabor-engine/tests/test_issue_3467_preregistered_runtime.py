@@ -36,7 +36,10 @@ async def test_saved_registration_drives_sign_in_and_reconnect(monkeypatch, tmp_
     monkeypatch.setattr(mcp_integration, "get_config_directory_candidates", lambda: [config_dir])
     monkeypatch.setattr(storage_module, "get_config_directory", lambda: config_dir)
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: config_dir / "oauth")
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
 
     async def resource(_request):

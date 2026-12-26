@@ -20,7 +20,10 @@ async def client(monkeypatch, tmp_path):
     monkeypatch.setattr(mcp, "GLOBAL_MCP_CONFIG", tmp_path / "mcp" / "mcp_settings.json")
     monkeypatch.setattr(mcp, "get_config_directory", lambda: tmp_path)
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path / "oauth")
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     monkeypatch.setattr(profile_manager, "_keyring_get", lambda key: vault.get(key))
     monkeypatch.setattr(profile_manager, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)

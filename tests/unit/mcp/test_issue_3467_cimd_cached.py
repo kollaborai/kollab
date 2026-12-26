@@ -16,7 +16,10 @@ from kollabor_agent.mcp_oauth import MCPAuthorization
 async def test_cached_step_up_rechecks_metadata_before_opening_browser(monkeypatch, tmp_path):
     vault = {}
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda key: vault.get(key))
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (vault.get(key), None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     monkeypatch.setattr(storage_module, "_keyring_set", lambda key, value: vault.__setitem__(key, value) or True)
     client_id, issuer = "https://client.example/client.json", "https://issuer.example/auth"
     store = storage_module.MCPTokenStorage("server", "https://resource.example/mcp", client_metadata_url=client_id)

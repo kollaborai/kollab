@@ -22,7 +22,10 @@ def metadata():
 @pytest.mark.asyncio
 async def test_reauthentication_retains_original_issuer_for_cached_metadata(monkeypatch, tmp_path):
     monkeypatch.setattr(token_storage, "_get_oauth_dir", lambda: tmp_path)
-    monkeypatch.setattr(storage_module, "_keyring_get", lambda _key: None)
+    monkeypatch.setattr(storage_module, "read_credential_copies_checked",
+                        lambda key, *, require_keyring=False: (True, (None, None), bool(require_keyring)))
+    monkeypatch.setattr(storage_module, "write_inventory_checked",
+                        lambda key, value, *, use_keyring: storage_module._keyring_set(key, value))
     store = storage_module.MCPTokenStorage("fixture", "https://server.example/mcp")
     auth = MCPAuthorization("https://server.example/mcp", "http://127.0.0.1:54321/callback", store)
     auth.provider.context.oauth_metadata = metadata()
