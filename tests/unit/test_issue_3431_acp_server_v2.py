@@ -23,9 +23,25 @@ class FakeEditor:
         self.permission_requests = []
         self.permission_response = None
         self.permission_received = asyncio.Event()
+        self.changed = asyncio.Event()
 
     async def session_update(self, session_id, update, **kwargs):
         self.updates.append((session_id, update))
+        self.changed.set()
+
+    def of(self, session_id):
+        return [update for owner, update in self.updates if owner == session_id]
+
+    async def idle(self, session_id, count=1):
+        """The turn ends with an idle state, not with the prompt's response."""
+        def idles():
+            return [update for update in self.of(session_id)
+                    if isinstance(update, acp_v2.schema.IdleSessionStateUpdate)]
+
+        while len(idles()) < count:
+            self.changed.clear()
+            await asyncio.wait_for(self.changed.wait(), timeout=5)
+        return idles()
 
     async def request_permission(self, **kwargs):
         self.permission_requests.append(kwargs)
@@ -161,6 +177,7 @@ async def test_v2_new_session_prompt_and_turn_state(agent, engine_factory, tmp_p
             session_id=created.session_id,
             prompt=[acp_v2.schema.TextContentBlock(type="text", text="hello")],
         ))
+        await editor.idle(created.session_id)
 
         updates = [update for session_id, update in editor.updates if session_id == created.session_id]
         assert response.message_id
@@ -366,6 +383,7 @@ async def test_v2_cancel_finishes_idle_with_cancelled_stop_reason(agent, engine_
 
         async def rpc(method, params):
             if method == "state.acp_submit":
+                engine.events.put_nowait({"request_id": params["request_id"], "type": "turn_start"})
                 submit_received.set()
                 return {"accepted": True}
             if method == "state.acp_cancel":
@@ -381,42 +399,164 @@ async def test_v2_cancel_finishes_idle_with_cancelled_stop_reason(agent, engine_
         ))
         await _within(submit_received.wait())
         await _within(client.cancel_session(created.session_id))
-        await _within(prompt)
-        idle = [
-            update for session_id, update in editor.updates
-            if session_id == created.session_id and isinstance(update, acp_v2.schema.IdleSessionStateUpdate)
-        ]
-        assert len(idle) == 1
-        assert idle[0].stop_reason == "cancelled"
+        assert (await _within(prompt)).message_id
+        idle = await editor.idle(created.session_id)
+        assert [update.stop_reason for update in idle] == ["cancelled"]
+    finally:
+        await _within(client.close())
+        await _within(server.close())
+
+
+@pytest_asyncio.fixture
+async def turn(agent, engine_factory, tmp_path):
+    """One open v2 session whose engine accepts every prompt; the test ends the turns."""
+    editor, client, server = _editor_pair(_router(agent))
+    await _within(client.initialize(
+        protocol_version=2,
+        info=acp_v2.schema.Implementation(name="fake-editor", version="1"),
+    ))
+    session_id = (await _within(client.new_session(cwd=str(tmp_path)))).session_id
+    engine = engine_factory.instances[-1]
+    submitted = asyncio.Queue()
+    state = SimpleNamespace(busy=False)  # busy: another client's turn runs, so the daemon only queues ours
+
+    async def rpc(method, params):
+        if method == "state.acp_submit":
+            submitted.put_nowait(params)
+            if not state.busy:
+                engine.events.put_nowait({"request_id": params["request_id"], "type": "turn_start"})
+            return {"accepted": True}
+        if method == "state.acp_cancel":
+            engine.events.put_nowait({
+                "request_id": params["request_id"], "type": "turn_complete", "stop_reason": "cancelled",
+                "queued": state.busy,
+            })
+        return {}
+
+    engine.daemon.rpc.call.side_effect = rpc
+
+    def send(text):
+        return asyncio.create_task(client.prompt(
+            session_id=session_id, prompt=[acp_v2.schema.TextContentBlock(type="text", text=text)],
+        ))
+
+    def finish(request, **event):
+        engine.events.put_nowait({
+            "request_id": request["request_id"], "type": "turn_complete", "stop_reason": "end_turn", **event
+        })
+
+    try:
+        yield SimpleNamespace(editor=editor, client=client, engine=engine, session_id=session_id,
+                              submitted=submitted, send=send, finish=finish, state=state)
     finally:
         await _within(client.close())
         await _within(server.close())
 
 
 @pytest.mark.asyncio
-async def test_v2_failed_prompt_marks_idle_with_error_stop_reason(agent, engine_factory, tmp_path):
-    editor, client, server = _editor_pair(_router(agent))
-    try:
-        await _within(client.initialize(
-            protocol_version=2,
-            info=acp_v2.schema.Implementation(name="fake-editor", version="1"),
-        ))
-        created = await _within(client.new_session(cwd=str(tmp_path)))
-        engine_factory.instances[-1].daemon.rpc.call.side_effect = RuntimeError("submit failed")
-        with pytest.raises(RequestError):
-            await _within(client.prompt(
-                session_id=created.session_id,
-                prompt=[acp_v2.schema.TextContentBlock(type="text", text="fail")],
-            ))
-        idle = [
-            update for session_id, update in editor.updates
-            if session_id == created.session_id and isinstance(update, acp_v2.schema.IdleSessionStateUpdate)
-        ]
-        assert len(idle) == 1
-        assert idle[0].stop_reason == "error"
-    finally:
-        await _within(client.close())
-        await _within(server.close())
+async def test_v2_prompt_is_answered_when_accepted_not_when_the_turn_ends(turn):
+    prompt = turn.send("long work")
+    request = await _within(turn.submitted.get())
+    response = await _within(prompt)
+
+    updates = turn.editor.of(turn.session_id)
+    assert [update.session_update for update in updates] == ["user_message_chunk", "state_update"]
+    assert updates[0].message_id == response.message_id
+    assert updates[1].state == "running"
+
+    turn.finish(request)
+    assert [update.stop_reason for update in await turn.editor.idle(turn.session_id)] == ["end_turn"]
+
+
+@pytest.mark.asyncio
+async def test_v2_refused_prompt_is_an_error_without_a_user_message_or_state(turn):
+    turn.engine.daemon.rpc.call.side_effect = RuntimeError("submit failed")
+    with pytest.raises(RequestError):
+        await _within(turn.send("fail"))
+    assert turn.editor.of(turn.session_id) == []
+
+
+@pytest.mark.asyncio
+async def test_v2_turn_that_fails_after_acceptance_ends_idle_with_error(turn):
+    prompt = turn.send("break later")
+    request = await _within(turn.submitted.get())
+    assert (await _within(prompt)).message_id
+    turn.finish(request, stop_reason="provider_error", error="the model is gone")
+
+    assert [update.stop_reason for update in await turn.editor.idle(turn.session_id)] == ["error"]
+    said = [update.content.text for update in turn.editor.of(turn.session_id)
+            if update.session_update == "agent_message_chunk"]
+    assert said == ["the model is gone"]
+
+
+@pytest.mark.asyncio
+async def test_v2_second_prompt_waits_until_the_running_turn_is_idle(turn):
+    first = turn.send("one")
+    first_request = await _within(turn.submitted.get())
+    await _within(first)
+    second = turn.send("two")
+    await _within(turn.client.set_config_option("mode", turn.session_id, "trust_all"))  # the server saw "two" by now
+    assert not second.done() and turn.submitted.empty()
+
+    turn.finish(first_request)
+    second_request = await _within(turn.submitted.get())
+    second_id = (await _within(second)).message_id
+    turn.finish(second_request)
+    await turn.editor.idle(turn.session_id, 2)
+    shape = [getattr(update, "state", update.session_update) for update in turn.editor.of(turn.session_id)]
+    assert shape == ["user_message_chunk", "running", "idle"] * 2
+    assert turn.editor.of(turn.session_id)[3].message_id == second_id
+
+
+@pytest.mark.asyncio
+async def test_v2_cancel_stops_the_turn_and_refuses_the_waiting_prompt(turn):
+    first = turn.send("one")
+    await _within(turn.submitted.get())
+    await _within(first)
+    second = turn.send("two")
+    await _within(turn.client.set_config_option("mode", turn.session_id, "trust_all"))
+    await _within(turn.client.cancel_session(turn.session_id))
+
+    with pytest.raises(RequestError) as refused:
+        await _within(second)
+    assert refused.value.code == -32800
+    assert [update.stop_reason for update in await turn.editor.idle(turn.session_id)] == ["cancelled"]
+
+    third = turn.send("three")
+    request = await _within(turn.submitted.get())
+    assert request["message"] == "three"
+    await _within(third)
+    turn.finish(request)
+    assert [update.stop_reason for update in await turn.editor.idle(turn.session_id, 2)] == ["cancelled", "end_turn"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dropped_by", ["editor", "daemon"])
+async def test_v2_prompt_queued_behind_another_client_is_not_answered_as_accepted(turn, dropped_by):
+    turn.state.busy = True
+    prompt = turn.send("queued")
+    request = await _within(turn.submitted.get())
+    await _within(turn.client.set_config_option("mode", turn.session_id, "trust_all"))
+    assert not prompt.done() and turn.editor.of(turn.session_id) == []
+
+    if dropped_by == "editor":
+        await _within(turn.client.cancel_session(turn.session_id))
+    else:
+        turn.finish(request, stop_reason="cancelled", queued=True)
+    with pytest.raises(RequestError) as refused:
+        await _within(prompt)
+    assert refused.value.code == -32800
+    assert turn.editor.of(turn.session_id) == []
+
+
+@pytest.mark.asyncio
+async def test_v2_close_ends_the_running_turn_as_cancelled(agent, turn):
+    prompt = turn.send("one")
+    await _within(turn.submitted.get())
+    await _within(prompt)
+    await _within(turn.client.close_session(turn.session_id))
+    assert [update.stop_reason for update in await turn.editor.idle(turn.session_id)] == ["cancelled"]
+    assert turn.session_id not in agent.sessions
 
 
 @pytest.mark.asyncio
@@ -451,6 +591,7 @@ async def test_v2_tool_start_and_followup_use_distinct_update_types(agent, engin
             session_id=created.session_id,
             prompt=[acp_v2.schema.TextContentBlock(type="text", text="write")],
         ))
+        await editor.idle(created.session_id)
         tool_updates = [
             update for session_id, update in editor.updates
             if session_id == created.session_id
@@ -483,7 +624,7 @@ def test_v2_diff_patch_marks_missing_final_newline():
 
 
 @pytest.mark.asyncio
-async def test_v2_turn_forwards_usage_and_survives_an_update_v2_cannot_carry(agent, engine_factory, tmp_path):
+async def test_v2_turn_forwards_usage_title_and_plan_and_survives_an_unknown_update(agent, engine_factory, tmp_path):
     editor, client, server = _editor_pair(_router(agent))
     try:
         await _within(client.initialize(
@@ -499,7 +640,11 @@ async def test_v2_turn_forwards_usage_and_survives_an_update_v2_cannot_carry(age
                 for event in (
                     {"type": "usage_update",
                      "payload": {"sessionUpdate": "usage_update", "used": 12, "size": 200}},
-                    # v1 "plan" has no v2 update of the same shape; it must not end the turn.
+                    {"type": "acp_update",
+                     "update": {"sessionUpdate": "session_info_update", "title": "Greeting"}},
+                    # v2 has no mode update (a mode is a config option); it must not end the turn.
+                    {"type": "acp_update",
+                     "update": {"sessionUpdate": "current_mode_update", "currentModeId": "code"}},
                     {"type": "acp_update",
                      "update": {"sessionUpdate": "plan", "entries": [
                          {"content": "step", "priority": "medium", "status": "pending"}]}},
@@ -515,13 +660,17 @@ async def test_v2_turn_forwards_usage_and_survives_an_update_v2_cannot_carry(age
             session_id=created.session_id,
             prompt=[acp_v2.schema.TextContentBlock(type="text", text="hello")],
         ))
+        await editor.idle(created.session_id)
 
         updates = [update for session_id, update in editor.updates if session_id == created.session_id]
         kinds = [update.session_update for update in updates]
         assert kinds == [
-            "user_message_chunk", "state_update", "usage_update", "agent_message_chunk", "state_update",
+            "user_message_chunk", "state_update", "usage_update", "session_info_update", "plan_update",
+            "agent_message_chunk", "state_update",
         ]
         assert (updates[2].used, updates[2].size) == (12, 200)
+        assert updates[3].title == "Greeting"
+        assert [entry.content for entry in updates[4].plan.entries] == ["step"]
         assert updates[-1].state == "idle" and updates[-1].stop_reason == "end_turn"
     finally:
         await client.close()
