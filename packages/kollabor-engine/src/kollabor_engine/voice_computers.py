@@ -217,10 +217,10 @@ class VoiceComputers:
         now, seen = time.time(), dict(known)
         for row in self._rows:
             if "system" in row:
+                about = {key: row[key] for key in ("name", "system", "apple_chip")} | {"voice": row["state"] == "ready"}
                 before = known.get(row["id"], {})
-                same = all(before.get(key) == row[key] for key in ("name", "system", "apple_chip"))
-                if not same or now - before["seen"] > 86400:
-                    seen[row["id"]] = {key: row[key] for key in ("name", "system", "apple_chip")} | {"seen": now}
+                if before != about | {"seen": before.get("seen")} or now - before["seen"] > 86400:
+                    seen[row["id"]] = about | {"seen": now}
         if seen != known:
             write_text_atomic(self._path(), json.dumps(seen))
 
@@ -237,13 +237,20 @@ class VoiceComputers:
         here = (await self.here.setup.status())["state"]
         if here not in ("needed", "unsupported"):  # ready, or the person set it up here
             return self.here
-        others = {row["state"]: row["id"] for row in reversed(await self._look(fresh))}
+        rows = await self._look(fresh)
+        if not any(row["state"] == "ready" for row in rows):
+            rows = await self._look(AWAY_FRESH_S)
+        others = {row["state"]: row["id"] for row in reversed(rows)}
         if "ready" in others:
             return self._others[others["ready"]]
         if here == "unsupported":
             for state in ("running", "paused", "needed", "error"):
                 if state in others:
                     return self._others[others[state]]
+            known = await asyncio.to_thread(self._known)
+            had = [(row["seen"], id, row["name"]) for id, row in known.items() if row.get("voice")]
+            if had:  # it is off now, and the page says so
+                return FarVoice(*max(had)[1:])
         return self.here
 
     async def _far(self, id: str, name: str, fresh: float = FRESH_S) -> FarVoice:

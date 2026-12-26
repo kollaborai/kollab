@@ -64,7 +64,7 @@ class FarSpeech:
     # --- the link ---
 
     async def _keep_linked(self) -> None:
-        loop, notice = asyncio.get_running_loop(), None
+        loop, notice, off = asyncio.get_running_loop(), None, 0
         self.until = loop.time() + GONE_S
         while loop.time() < self.until:
             notice = notice or loop.call_later(AWAY_S, self._away, f"Looking for {self.computer}")
@@ -82,8 +82,9 @@ class FarSpeech:
                 if exc.code == VOICE_STARTING:
                     self.until = loop.time() + GONE_S
                     self.ready = SpeechReadiness("starting", str(exc))
-                elif not exc.retryable:
-                    return self._end(exc)
+                elif not exc.retryable or (off and not self.session):
+                    return self._end(exc)  # nobody talks yet, so nobody waits for a computer that is off
+                off += exc.code == "computer_away"  # once can be old news: the engine looks for it again after that
             except (aiohttp.ClientError, OSError, TimeoutError) as exc:
                 log.info("The link to the other computer broke: %s", type(exc).__name__)
             await asyncio.sleep(AGAIN_S)

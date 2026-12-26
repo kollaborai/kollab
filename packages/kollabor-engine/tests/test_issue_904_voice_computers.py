@@ -267,6 +267,26 @@ async def test_a_picked_computer_stays_picked_while_it_is_off(world):
     assert await now(world) == "devbox"
 
 
+async def test_a_computer_that_has_voice_is_named_while_it_is_off(world):
+    """Or this one says that voice cannot run here, each time the Mac beside it sleeps."""
+    world.me.state, world.room.state = "unsupported", "ready"
+    studio = world.add(STUDIO, "studio", "needed")
+    await world.computers.list()
+    world.go(STUDIO)
+    assert await now(world) == "devbox", "it never had voice"
+    studio = world.add(STUDIO, "studio")
+    await world.computers.list()
+    world.go(STUDIO)
+    for _ in range(2):  # the first link finds out, and the next one after a new look
+        with pytest.raises(RuntimeHostError, match="studio is off. Voice runs there."):
+            await world.computers.link(await world.computers.for_talk())
+    status = await world.computers.setup()
+    assert (status["state"], status["computer"], status["problem"]["kind"]) == ("away", "studio", "off")
+    assert (await world.computers.list())["now"] == ""
+    world.add(STUDIO, studio.name)
+    assert await world.computers.for_talk() == Computer(id=STUDIO, name="studio"), "it is back, and seen at once"
+
+
 async def test_what_cannot_run_voice_cannot_be_picked(world):
     world.add(STUDIO, "studio", "unsupported", system="Linux")
     for id in (STUDIO, "f" * 32):

@@ -357,6 +357,25 @@ def test_a_refusal_ends_the_talk_at_once():
     run(scenario())
 
 
+def test_a_talk_does_not_start_with_a_long_wait_for_a_computer_that_is_off(monkeypatch):
+    monkeypatch.setattr("kollabor_voice.far_speech.AGAIN_S", 0.05)
+
+    async def scenario():
+        tries = []
+
+        async def way():
+            tries.append(1)
+            raise AdapterError("computer_away", "studio is off. Voice runs there.", True)
+
+        speech = FarSpeech(way, "studio")
+        async with asyncio.timeout(5):  # much less than a break in a talk may last
+            while (ready := await speech.readiness()).state != "error":
+                await asyncio.sleep(0.01)
+        assert ready.detail == "studio is off. Voice runs there." and len(tries) == 2
+
+    run(scenario())
+
+
 def test_a_computer_whose_voice_only_starts_is_waited_for(monkeypatch):
     monkeypatch.setattr("kollabor_voice.far_speech.GONE_S", 0.1)
     monkeypatch.setattr("kollabor_voice.far_speech.AGAIN_S", 0.05)
