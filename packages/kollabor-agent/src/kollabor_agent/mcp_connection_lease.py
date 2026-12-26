@@ -246,6 +246,10 @@ class MCPConnectionRegistry:
             if os.write(fd, state) != len(state):
                 raise OSError("MCP credential state could not be saved")
             os.fsync(fd)
+            # The state file and its identity directory may both be new. Make
+            # their directory entries durable before any secret is persisted.
+            _sync_directory(self._directory)
+            _sync_directory(self._root)
         finally:
             os.close(fd)
 

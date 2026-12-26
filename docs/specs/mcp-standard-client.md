@@ -824,6 +824,11 @@ owned credentials, and only marks the identity clean after checked removal and
 settings persistence. New writes mark it dirty first. Tests cover disconnected
 ownership and retries; older processes that do not update the marker remain an
 open ownership gap.
+Before a credential write, the dirty marker's file, identity directory and
+OAuth directory are synced in that order where directory syncing is available.
+A sync failure stops the secret write; the clean marker uses the same boundary.
+Offline tests check ordering and injected failure. This does not establish
+power-loss durability on filesystems or platforms without directory syncing.
 The HTTP transport pins
 resolved addresses for its lifetime. The explicitly selected server origin may
 be private; other discovered origins are limited to public, non-reserved
