@@ -14,7 +14,8 @@ function setup(paired = false, search = "", initialSession = {}, invoke = vi.fn(
   const window = { __KOLLAB_APP__: {}, addEventListener: (name, fn) => { listeners[name] = fn; }, dispatchEvent: vi.fn(), __TAURI_INTERNALS__: { invoke } };
   const location = { search, hash: "", pathname: "/index.html", replace: vi.fn() };
   runInNewContext(source, { document, window, location, localStorage, sessionStorage, navigator: { onLine: false }, history: { replaceState: vi.fn() }, launchDirectory, parseInvite, URL, URLSearchParams, Date, CustomEvent: class { constructor(type) { this.type = type; } } });
-  return { opened: (detail) => listeners["kollab:opened-link"]?.({ detail }), text: () => root.children[0]?.children.map((child) => child.textContent).filter(Boolean) ?? [], click: (label) => root.children[0].children.find((child) => child.textContent === label).onclick(), window, localStorage, sessionStorage, location, document };
+  const opened = (link) => { sessionStorage.setItem("kollab.phone.opened-link", link); listeners["kollab:opened-link"](); };
+  return { opened, text: () => root.children[0]?.children.map((child) => child.textContent).filter(Boolean) ?? [], click: (label) => root.children[0].children.find((child) => child.textContent === label).onclick(), window, localStorage, sessionStorage, location, document };
 }
 describe("opened phone links", () => {
   it("ignores invalid links and asks consent before opening a valid invite", async () => {
@@ -24,6 +25,11 @@ describe("opened phone links", () => {
     await app.click("Agree and Continue");
     expect(app.localStorage.getItem("kollab.phone.directory")).toBe("https://kollabor.ai/relay/v1/phone/");
     expect(app.document.head.children[0].src).toBe("./loader.js");
+  });
+  it("asks consent for a link that started the app, before the page could hear of it", () => {
+    const app = setup(false, "", { "kollab.phone.opened-link": invite });
+    expect(app.text()).toContain("Where Your Messages Go");
+    expect(app.sessionStorage.getItem("kollab.phone.opened-link")).toBeNull();
   });
   it("cancels a scan that is still starting", async () => {
     let finish;

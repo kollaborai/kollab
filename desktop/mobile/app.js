@@ -260,12 +260,17 @@ function openedLink(text) {
   }
 }
 
-window.addEventListener("kollab:opened-link", (event) => openedLink(event.detail));
-let savedOpenedLink = null;
-try {
-  savedOpenedLink = sessionStorage.getItem(OPENED_LINK);
-  sessionStorage.removeItem(OPENED_LINK);
-} catch { /* no pending link */ }
+// The app leaves the link in the session storage and sends the event. A link that started the app is there before this
+// script runs, and nobody hears its event.
+function takeOpenedLink() {
+  let link = null;
+  try {
+    link = sessionStorage.getItem(OPENED_LINK);
+    sessionStorage.removeItem(OPENED_LINK);
+  } catch { /* no link */ }
+  if (link) openedLink(link);
+}
+window.addEventListener("kollab:opened-link", takeOpenedLink);
 
 let saved = null;
 try { saved = localStorage.getItem(DIRECTORY); } catch { /* no saved directory */ }
@@ -276,4 +281,4 @@ else if (storeBuild && query.has("relink")) linkScreen();
 else if (storeBuild && ((directory && hasLink()) || new URLSearchParams(location.hash.slice(1)).has("room"))) startStoreLoader();
 else if (!storeBuild && directory) resume(directory);
 else startScreen();
-if (savedOpenedLink) openedLink(savedOpenedLink);
+takeOpenedLink();

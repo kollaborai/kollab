@@ -30,6 +30,8 @@ const browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executab
 const host = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("hex");
 const fingerprint = createHash("sha256").update("kollab-phonelink-fingerprint/1\n").update(Buffer.from(host, "hex")).digest("hex").slice(0, 20).toUpperCase().match(/.{4}/g).join("-");
 const invite = `https://kollabor.ai/relay/v1/phone/#${new URLSearchParams({ v: "1", id: "a".repeat(32), room: "b".repeat(64), host, expires: "253402300799", review: "1" })}`;
+// What the app does with a link that opened it.
+const open = (link) => { sessionStorage.setItem("kollab.phone.opened-link", link); window.dispatchEvent(new Event("kollab:opened-link")); };
 try {
   for (const width of [390, 820]) {
     const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 1180 }, colorScheme: "dark" });
@@ -57,9 +59,9 @@ try {
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
     const before = await page.locator("#app").innerText();
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent("kollab:opened-link", { detail: "not a link" })));
+    await page.evaluate(open, "not a link");
     assert.equal(await page.locator("#app").innerText(), before);
-    await page.evaluate((link) => window.dispatchEvent(new CustomEvent("kollab:opened-link", { detail: link })), invite);
+    await page.evaluate(open, invite);
     await page.getByRole("heading", { name: "Where Your Messages Go" }).waitFor();
     await page.getByRole("button", { name: "Agree and Continue" }).click();
     await page.getByText("Approve this phone in PhoneLink on your computer. Check that the codes match.").waitFor({ timeout: 30000 }).catch(async (error) => {
@@ -86,10 +88,8 @@ try {
     assert.equal(await paired.evaluate(() => window.__KOLLAB_APP__.keptLink), false);
     await dialog.getByRole("button", { name: "Close" }).click();
     await dialog.waitFor({ state: "hidden" });
-    await paired.evaluate((link) => {
-      localStorage.setItem("kollab.phonelink.identity.v1", "saved");
-      window.dispatchEvent(new CustomEvent("kollab:opened-link", { detail: link }));
-    }, invite);
+    await paired.evaluate(() => localStorage.setItem("kollab.phonelink.identity.v1", "saved"));
+    await paired.evaluate(open, invite);
     await dialog.waitFor();
     assert.equal(await paired.evaluate(() => localStorage.getItem("kollab.phonelink.identity.v1")), "saved");
     await paired.screenshot({ path: path.join(shots, `3515-kept-link-${width}.png`), animations: "disabled" });
