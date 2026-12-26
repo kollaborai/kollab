@@ -357,7 +357,8 @@ class VoiceComputers:
             if (await voice.ask("status"))["state"] != "ready":
                 await voice.ask("start")
             elif voice.id not in self._warming:
-                self._warming[voice.id] = asyncio.create_task(self._warm(voice), name="voice-warm")
+                task = self._warming[voice.id] = asyncio.create_task(self._warm(voice), name="voice-warm")
+                task.add_done_callback(lambda _: self._warming.pop(voice.id))  # also if it is ended before it began
             await self.room.start()
         return await self.setup()
 
@@ -367,8 +368,6 @@ class VoiceComputers:
             await voice.awake("load")
         except RuntimeHostError as exc:  # the talk says it, if it is still so
             logger.info("Voice does not start on %s: %s", voice.name, exc.detail)
-        finally:
-            del self._warming[voice.id]
 
     async def pause(self) -> dict[str, Any]:
         voice = await self.now()
