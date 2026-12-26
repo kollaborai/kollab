@@ -1067,6 +1067,9 @@ export class PhoneTransport {
   private versionGate: VersionGateResult | null = null;
   private hostFeatures: string[] = [];
 
+  /** What the last try failed on (#2173). Null while the link works, and while nobody can tell. */
+  trouble: "relay" | "computer" | "pairing" | "expired" | null = null;
+
   readonly identity: PhoneIdentity;
 
   constructor(
@@ -1076,6 +1079,11 @@ export class PhoneTransport {
     // No parameter property: Node's type-stripping test runner rejects it.
     this.identity = identity;
     this.onState = onState;
+  }
+
+  /** The relay this phone uses, by name. */
+  get relayHost() {
+    return new URL(this.relayOrigin()).hostname;
   }
 
   get pairingCode() {
@@ -1253,9 +1261,11 @@ export class PhoneTransport {
     if (this.opening) return this.opening;
     if (this.incoming && this.outgoing && this.socket?.readyState === WebSocket.OPEN)
       return Promise.resolve();
+    const before = this.socket;
     this.opening = this.open()
       .catch((error) => {
         this.reportDiagnostic("relay_error");
+        if (this.socket === before) this.trouble = "pairing"; // it never got to a relay, and no other try follows
         this.closeSocket();
         throw error;
       })
@@ -1496,6 +1506,8 @@ export class PhoneTransport {
       `${scheme}//${relay.host}/relay/v1/phone/ws`,
     );
     this.socket = socket;
+    // Whom this try waits for: the relay until it lets the phone in, then the computer until it is there.
+    let silent: PhoneTransport["trouble"] = "relay";
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       const timer = setTimeout(() => {
@@ -1554,7 +1566,9 @@ export class PhoneTransport {
               this.hostMissingSince,
               Date.now(),
             );
+            silent = decision.action === "lost" || decision.action === "absent" ? "computer" : null;
             if (decision.action === "lost") throw lost();
+            if (!silent) this.trouble = null;
             this.clearHostMissingTimer();
             if (decision.action === "absent") {
               // Host gone from the roster: hold the link for the grace
@@ -1628,6 +1642,7 @@ export class PhoneTransport {
         this.clearHostMissingTimer();
         this.hostMissingSince = 0;
         this.resetPacketSession();
+        this.trouble = this.canReconnect() ? silent : "expired";
         if (!this.closed) {
           if (this.versionGate) {
             this.onState("version-gate", undefined, this.versionGate);
@@ -1649,8 +1664,10 @@ export class PhoneTransport {
               const opening = this.opening;
               void (async () => {
                 if (opening) await opening.catch(() => undefined);
-                if (!this.closed && this.canReconnect())
-                  await this.connect().catch(() => undefined);
+                if (this.closed) return;
+                if (this.canReconnect()) return void (await this.connect().catch(() => undefined));
+                this.trouble = "expired"; // it ran out between two tries
+                this.onState("offline", this.pairingCode);
               })();
             }, delayMs);
           }
@@ -1704,8 +1721,10 @@ export class PhoneTransport {
             this.identity.approved ||
             socket.readyState !== WebSocket.OPEN ||
             this.closed
-          )
+          ) {
+            if (socket.readyState === WebSocket.OPEN) silent = "computer"; // it is there and says nothing
             throw error;
+          }
         }
       }
       const helloGate = evaluateVersionGate(response);

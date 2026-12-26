@@ -17,7 +17,7 @@ const screenshotDir = path.resolve(
   process.argv[2] ?? fs.mkdtempSync(path.join(os.tmpdir(), "kollab-store-connected-2559-shots-")),
 );
 const storeRoot = path.join(scratch, "store");
-const origin = "https://relay.example";
+const origin = "https://kollabor.ai"; // answered here by the relay of this check, never by the real one
 const freePort = () => new Promise((resolve, reject) => {
   const probe = net.createServer();
   probe.once("error", reject);
@@ -35,6 +35,8 @@ const freePort = () => new Promise((resolve, reject) => {
 const relayPort = await freePort();
 let controlPort = await freePort();
 while (controlPort === relayPort) controlPort = await freePort();
+let deadPort = await freePort(); // nobody listens here: a relay that cannot be reached (#2173)
+while (deadPort === relayPort || deadPort === controlPort) deadPort = await freePort();
 const storeBuild = spawnSync(
   process.execPath,
   [path.join(frontendRoot, "scripts/build-store.mjs")],
@@ -156,7 +158,7 @@ try {
       if (headers["content-security-policy"])
         headers["content-security-policy"] = headers["content-security-policy"].replace(
           "connect-src 'self'",
-          `connect-src 'self' ws://127.0.0.1:${relayPort}`,
+          `connect-src 'self' ws://127.0.0.1:${relayPort} ws://127.0.0.1:${deadPort}`,
         );
       await route.fulfill({
         status: response.status,
@@ -164,15 +166,22 @@ try {
         body: Buffer.from(await response.arrayBuffer()),
       });
     });
-    await context.addInitScript((port) => {
+    await context.addInitScript(({ port, dead }) => {
       const Native = window.WebSocket;
       window.WebSocket = class extends Native {
         constructor(url, protocols) {
-          super(String(url).replace("wss://relay.example", `ws://127.0.0.1:${port}`), protocols);
+          super(String(url).replace("wss://kollabor.ai", `ws://127.0.0.1:${window.__relayDown ? dead : port}`), protocols);
           window.__phoneSocket = this;
         }
+        // The relay's list of who is there, without the computer while a check says so (#2173).
+        set onmessage(handler) {
+          super.onmessage = (event) => {
+            const frame = JSON.parse(event.data);
+            handler(window.__computerGone && frame.type === "peers" ? { data: JSON.stringify({ ...frame, peers: [] }) } : event);
+          };
+        }
       };
-    }, relayPort);
+    }, { port: relayPort, dead: deadPort });
 
     const offer = await control("POST", "/offer");
     await page.goto(`${origin}/relay/v1/phone/#${offer.fragment}`, { waitUntil: "load" });
@@ -192,7 +201,7 @@ try {
     for (const size of [{ width: 820, height: 1180 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(size);
       await page.evaluate(() => window.__phoneSocket.close());
-      await page.getByText("Your computer is offline.").waitFor({ timeout: 30_000 });
+      await page.getByText("Reconnecting to your computer…").waitFor({ timeout: 30_000 });
       await page.screenshot({ path: path.join(screenshotDir, `phonelink-pairing-dropped-3330-${size.width}.png`) });
       await page.getByText("Your Computer's Fingerprint").waitFor({ timeout: 60_000 });
       assert.ok((await page.locator("main").innerText()).includes(offer.fingerprint), "the same computer came back");
@@ -270,6 +279,39 @@ try {
       path: path.join(screenshotDir, "phonelink-store-connected-2559-820.png"),
       animations: "disabled",
     });
+    // The connection goes while the chat is open (#2173). A line says what is missing, the chat stays, and the line goes by itself.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const line = page.locator(".kollab-phone-banner-message");
+    const lineSays = async (text, name) => {
+      await line.getByText(text, { exact: true }).waitFor({ timeout: 60_000 });
+      assert.ok(await page.getByText("synthetic-history-219", { exact: false }).isVisible(), `the chat is gone behind: ${text}`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `too wide: ${text}`);
+      const layout = await page.waitForFunction(() => {
+        const composer = document.querySelector('textarea[aria-label="Message input"]');
+        const banner = document.querySelector(".kollab-phone-banner");
+        const visible = composer?.getBoundingClientRect().height > 0 && banner?.getBoundingClientRect().height > 0;
+        if (!visible || !composer || !banner) return false;
+        const box = composer.getBoundingClientRect();
+        const bar = banner.getBoundingClientRect();
+        return { box: { y: box.y, height: box.height }, bar: { y: bar.y } };
+      }, null, { timeout: 60_000 });
+      const { box, bar } = await layout.jsonValue();
+      assert.ok(box.y + box.height <= bar.y, `the line covers the message box: ${JSON.stringify({ box, bar })}`);
+      await page.screenshot({ path: path.join(screenshotDir, `phonelink-connection-2173-${name}-390.png`), animations: "disabled" });
+    };
+    await page.evaluate(() => { window.__relayDown = true; window.__phoneSocket.close(); });
+    await lineSays("Can't reach kollabor.ai. Trying again…", "relay");
+    assert.equal(await page.getByRole("link", { name: "See Status" }).getAttribute("href"), "https://kollaborai.github.io/status/");
+    await page.evaluate(() => { window.__relayDown = false; window.__computerGone = true; });
+    await lineSays("Your computer is offline or asleep.", "computer");
+    assert.equal(await page.getByRole("link", { name: "See Status" }).count(), 0, "the status page says nothing about this computer");
+    await context.setOffline(true);
+    await lineSays("No internet on this phone.", "phone");
+    await page.evaluate(() => { window.__computerGone = false; });
+    await context.setOffline(false);
+    await line.waitFor({ state: "detached", timeout: 60_000 });
+    assert.ok(await composer.isVisible(), "the chat is back");
+    console.log("PASS the line names the relay, the computer and the phone, and goes away with the connection.");
     console.log(
       `PASS connected store phone app rendered history and composer at ${state.viewportWidth}px; ` +
       `chat column ${Math.round(state.chatColumnWidth)}px wide.`,
