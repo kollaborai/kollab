@@ -496,7 +496,7 @@ function OnlyMyVoice({ api, page }: { api: EngineApi; page: Page }) {
       {!on ? null : going ? (
         <div className={cn(CARD, "flex max-w-130 flex-col gap-3")}>
           <h4 className="text-[13px] font-semibold">{reading?.state === "reading" ? "Read This Out Loud" : "Getting Ready"}</h4>
-          <p className="text-[15px] leading-relaxed">{reading?.state === "reading" ? PASSAGE : "In a moment you see a text here. Read it out loud, alone in a quiet room."}</p>
+          <p className="text-[15px] leading-relaxed">{reading?.state === "reading" ? PASSAGE : "Kollab starts listening first, which can take a minute. Then you see a text here. Read it out loud, alone in a quiet room."}</p>
           <div className="flex items-center gap-3">
             {reading?.state === "reading" ? (
               <>
