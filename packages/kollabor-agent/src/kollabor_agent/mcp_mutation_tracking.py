@@ -107,6 +107,19 @@ class MCPMutationTracker:
         with self._lock:
             return name in self._watch(operation, name).changed
 
+    def assert_publication_allowed(self, name: str) -> None:
+        """Reject publication when this task's attach no longer owns the server."""
+        with self._lock:
+            scope = self._scope.get()
+            if scope is None or scope.name != name:
+                return
+            task = _current_task()
+            if (not scope.active or scope.thread != threading.get_ident()
+                    or (scope.task() if scope.task is not None else None) is not task):
+                raise ValueError("MCP attach is no longer available")
+            if name in self._watch(scope.operation, name).changed:
+                raise ValueError("MCP server changed during attach")
+
     @contextmanager
     def own(self, operation: str, name: str) -> Iterator[None]:
         with self._lock:

@@ -2265,7 +2265,9 @@ class MCPIntegration:
                     await notify_disconnect()
                 await report_identity_error(error_code or "tool_identity_collision")
                 return []
-            # No await separates the final collision check and publication.
+            # Recheck attach ownership after lifecycle hooks have yielded.
+            # No await separates this check and publication.
+            self._mcp_mutations.assert_publication_allowed(server_name)
             self.tool_registry.update(staged)
             self.server_connections[server_name] = connection
             self._active_connections.discard(connection)
