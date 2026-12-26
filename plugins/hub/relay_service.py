@@ -749,27 +749,14 @@ class RelayState:
         client.announced = False
 
     async def destination(self, room_hash: str, key: str) -> PeerRecord | None:
-        records, pruned = await self.backend.list_room(room_hash)
-        if pruned:
-            _debug_member_event(
-                "rows_pruned", None, room_hash, f"{len(pruned)} expired leases"
-            )
-            await self.backend.notify_room_change(
-                room_hash, {record.node_id for record in records}
-            )
-        return next((record for record in records if record.key == key), None)
+        return await self.backend.get_peer(room_hash, key)
 
     async def forward(self, destination: PeerRecord, route: dict[str, str]) -> bool:
         return await self.backend.forward(destination, route)
 
     async def linked_online(self, key: str) -> list[tuple[PeerRecord, str]]:
         """Devices in other rooms that mutually linked with `key` and are online."""
-        found = []
-        for other in await self.backend.linked_keys(key):
-            located = await self.backend.locate(other)
-            if located is not None:
-                found.append(located)
-        return found
+        return (await self.backend.linked_online_many([key]))[key]
 
     async def linked_entries(
         self, key: str, room_keys: frozenset[str] | set[str] = frozenset()
@@ -894,10 +881,19 @@ class RelayState:
         records, pruned = await self.backend.list_room(room_hash)
         room_keys = frozenset(record.key for record in records)
         try:
+            online = await self.backend.linked_online_many(
+                [peer.key for peer in local if peer.key is not None]
+            )
             linked = {
-                peer.key: await self.linked_entries(peer.key, room_keys)
-                for peer in local
-                if peer.key is not None
+                key: sorted(
+                    (
+                        {"key": record.key, "session": record.session}
+                        for record, _ in entries
+                        if record.key not in room_keys
+                    ),
+                    key=lambda row: row["key"],
+                )
+                for key, entries in online.items()
             }
         except RelayBackendError:
             # Links are secondary: keep the last snapshot and let the next
@@ -1826,10 +1822,8 @@ def _parse_send_shape(frame: dict[str, Any]) -> tuple[str, str, str]:
         or len(ciphertext) % 4 != 0
     ):
         raise ValueError("ciphertext must be at most 448 KiB of standard base64")
-    try:
-        base64.b64decode(ciphertext, validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise ValueError("ciphertext must be strict standard base64") from exc
+    if not re.fullmatch(r"[A-Za-z0-9+/]*={0,2}", ciphertext):
+        raise ValueError("ciphertext must be strict standard base64")
     return recipient, message_id, ciphertext
 
 

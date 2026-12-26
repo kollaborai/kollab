@@ -10,6 +10,7 @@ import asyncio
 import base64
 import contextvars
 import hashlib
+import heapq
 import inspect
 import ipaddress
 import json
@@ -286,6 +287,8 @@ class RelayClient:
         self.state_dir = self._store.path
         self.state = self._store.state
         self.public_key = self._store.key.verify_key.encode().hex()
+        self._curve_private_key = self._store.key.to_curve25519_private_key()
+        self._peer_boxes: dict[str, Box] = {}
         self.label = label if label is not None else self.workspace.name
         if (
             not isinstance(self.label, str)
@@ -312,6 +315,7 @@ class RelayClient:
         self._raw_message_handler: RawMessageHandler | None = None
         self._dispatch: dict[tuple[str, str, str, str], asyncio.Task] = {}
         self._replay: dict[tuple[str, str], int] = {}
+        self._replay_expiry: list[tuple[int, tuple[str, str]]] = []
         self._state = "disconnected"
         self._error = ""
         self._closed = True
@@ -485,6 +489,7 @@ class RelayClient:
     def rotate_room(self):
         if self._task is not None and not self._task.done():
             raise RelayError("disconnect before rotating the invitation room")
+        self._peer_boxes.clear()
         self._adopt_bridge_fields()
         self.state.room = secrets.token_hex(32)
         self.state.approvals = []
@@ -510,6 +515,7 @@ class RelayClient:
         this machine still holding it) releases the managed-config primary
         entry: the device record's choice, not a join, decided it.
         """
+        self._peer_boxes.clear()
         await self.close(disable=True)
         departing_primary = self.state.inviter
         departing_origin = self.state.origin
@@ -742,6 +748,7 @@ class RelayClient:
         Devices whose only vouch came from `key` go with it.
         """
         validate_key(key)
+        self._peer_boxes.pop(key, None)
         was_approved = key in self.state.approvals
         previous_session = self._peers.get(key) if was_approved else None
         orphans: list[str] = []
@@ -896,6 +903,7 @@ class RelayClient:
         self._session_id = ""
         self._peers.clear()
         self._replay.clear()
+        self._replay_expiry.clear()
         for _, future in self._pending.values():
             if not future.done():
                 future.set_exception(RelayError("relay disconnected"))
@@ -1012,7 +1020,7 @@ class RelayClient:
 
     async def _connection(self):
         context = ssl.create_default_context(cafile=self._ca or None)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
         connector = aiohttp.TCPConnector(
             resolver=(
                 _PublicResolver(self._resolver, self._private_cidrs)
@@ -1252,11 +1260,14 @@ class RelayClient:
             raise RelayError("application payload must be a JSON object")
         try:
             raw = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
-            value = strict_json(raw, limit=limit)
+            if len(raw) > limit:
+                raise RelayError("JSON size limit exceeded")
             # Leave nesting headroom for the encrypted envelope's payload and
             # arguments/result objects; accepted data must also be receivable.
-            strict_json('{"payload":{"arguments":' + raw + "}}", limit=MAX_CIPHERTEXT)
-            return value
+            value = strict_json(
+                '{"payload":{"arguments":' + raw + "}}", limit=MAX_CIPHERTEXT
+            )
+            return value["payload"]["arguments"]
         except (ValueError, TypeError, RecursionError) as exc:
             raise RelayError("invalid or oversized application payload") from exc
 
@@ -1438,6 +1449,16 @@ class RelayClient:
         if not task.cancelled():
             task.exception()
 
+    def _peer_box(self, key: str) -> Box:
+        box = self._peer_boxes.get(key)
+        if box is None:
+            box = Box(
+                self._curve_private_key,
+                VerifyKey(bytes.fromhex(key)).to_curve25519_public_key(),
+            )
+            self._peer_boxes[key] = box
+        return box
+
     async def _send_encrypted(
         self, key, kind, payload, message_id, *,
         before_send: Callable[[], Awaitable[None]] | None = None,
@@ -1458,13 +1479,11 @@ class RelayClient:
             "kind": kind,
             "payload": payload,
         }
-        box = Box(
-            self._store.key.to_curve25519_private_key(),
-            VerifyKey(bytes.fromhex(key)).to_curve25519_public_key(),
-        )
         encoded = json.dumps(envelope, separators=(",", ":"))
-        strict_json(encoded, limit=MAX_CIPHERTEXT)
-        ciphertext = base64.b64encode(box.encrypt(encoded.encode())).decode()
+        encoded_bytes = encoded.encode()
+        if len(encoded_bytes) > MAX_CIPHERTEXT:
+            raise RelayError("JSON size limit exceeded")
+        ciphertext = base64.b64encode(self._peer_box(key).encrypt(encoded_bytes)).decode()
         if len(ciphertext) > MAX_CIPHERTEXT:
             raise RelayError("ciphertext size limit exceeded")
         guard = {}
@@ -1900,11 +1919,7 @@ class RelayClient:
             if inspect.isawaitable(result):
                 await result
             return
-        box = Box(
-            self._store.key.to_curve25519_private_key(),
-            VerifyKey(bytes.fromhex(key)).to_curve25519_public_key(),
-        )
-        body = strict_json(box.decrypt(encrypted), limit=MAX_CIPHERTEXT)
+        body = strict_json(self._peer_box(key).decrypt(encrypted), limit=MAX_CIPHERTEXT)
         fields = {
             "v",
             "from",
@@ -1940,13 +1955,15 @@ class RelayClient:
             or expires < now
         ):
             raise RelayError("encrypted message outside validity window")
-        self._replay = {
-            key: expiry for key, expiry in self._replay.items() if expiry >= now
-        }
+        while self._replay_expiry and self._replay_expiry[0][0] < now:
+            expiry, expired_key = heapq.heappop(self._replay_expiry)
+            if self._replay.get(expired_key) == expiry:
+                del self._replay[expired_key]
         replay_key = (key, body["id"])
         if replay_key in self._replay or len(self._replay) >= MAX_REPLAY:
             raise RelayError("replayed message or replay capacity reached")
         self._replay[replay_key] = expires
+        heapq.heappush(self._replay_expiry, (expires, replay_key))
         payload = body["payload"]
         if body["kind"] == "ping" and payload == {}:
             self._schedule_reply(

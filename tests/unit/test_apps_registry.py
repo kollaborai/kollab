@@ -493,7 +493,7 @@ def test_registry_rows_hide_catalog_servers_and_put_unusable_ones_last(tmp_path)
 
 def test_registry_rows_say_what_is_missing_or_unreachable(tmp_path):
     rows = asyncio.run(_service(tmp_path, FakeRegistry([NOTES]), on_path=()).registry_rows("notes"))["rows"]
-    assert (rows[0]["state"], rows[0]["note"]) == ("unavailable", "Needs npx on PATH")
+    assert (rows[0]["state"], rows[0]["note"]) == ("unavailable", "Node.js is not installed on this computer.")
 
     registry.clear_cache()
     down = FakeRegistry([], fail=urllib.error.URLError("nodename nor servname provided"))
@@ -623,11 +623,8 @@ def test_add_on_a_registry_row_always_opens_the_confirm_form(panel_service):
     result = asyncio.run(apps_panel.AppsPanel().act(None, "add", {"id": "registry:com.acme/mcp"}))
 
     form = result["open"]
-    assert [(section["id"], section["title"]) for section in form["sections"]] == [
-        ("command", "Command"),
-        ("s0", "Settings"),
-    ]
-    runs = form["sections"][0]["fields"][0]
+    [section] = form["sections"]  # one: a form with more gets a search box
+    runs, header = section["fields"]
     assert (runs["path"], runs["type"], runs["value"]) == (
         "_runs",
         "label",
@@ -635,7 +632,7 @@ def test_add_on_a_registry_row_always_opens_the_confirm_form(panel_service):
     )
     assert registry.NOT_REVIEWED in runs["help"]
     assert form["context"] == {"id": "registry:com.acme/mcp", "fingerprint": _fp(HOSTED)}
-    assert [field["path"] for field in form["sections"][1]["fields"]] == ["MCP_HEADER_AUTHORIZATION"]
+    assert header["path"] == "MCP_HEADER_AUTHORIZATION"
     assert _servers(panel_service) == {}  # nothing saved or run before the confirm
 
 
@@ -658,7 +655,7 @@ def test_install_form_refuses_when_the_registry_entry_changed(panel_service):
     }
     result = asyncio.run(apps_panel.AppsInstallPanel().act(None, "install", payload))
 
-    assert result["ok"] is False and "changed in the MCP Registry" in result["message"]
+    assert result["ok"] is False and "has changed" in result["message"]
     assert _servers(panel_service) == {}
 
 
@@ -770,7 +767,7 @@ def test_add_saves_only_the_command_the_confirm_step_showed(tmp_path):
     registry.clear_cache()
 
     refused = asyncio.run(svc.add("registry:io.github.x/tool", None, shown))
-    assert refused["ok"] is False and "changed in the MCP Registry" in refused["message"]
+    assert refused["ok"] is False and "has changed" in refused["message"]
     no_code = asyncio.run(svc.add("registry:io.github.x/tool"))
     assert no_code["ok"] is False and "/mcp add registry:io.github.x/tool shows the command" in no_code["message"]
     assert _servers(svc) == {}

@@ -17,8 +17,11 @@ def verified(path: Path, item: dict) -> bool:
         return hashlib.file_digest(handle, "sha256").hexdigest() == item["sha256"]
 
 
-def download(url: str, destination: Path, item: dict, progress) -> None:
-    """Resume only when the server honors the exact requested byte range."""
+def download(url: str, destination: Path, item: dict, progress, secret_headers=None) -> None:
+    """Resume only when the server honors the exact requested byte range.
+
+    ``secret_headers`` go to this URL alone, never to the address it redirects to.
+    """
     partial = destination.with_suffix(destination.suffix + ".part")
     offset = partial.stat().st_size if partial.exists() else 0
     if offset >= item["size"]:
@@ -30,6 +33,8 @@ def download(url: str, destination: Path, item: dict, progress) -> None:
     if offset:
         headers["Range"] = f"bytes={offset}-"
     request = urllib.request.Request(url, headers=headers)
+    for name, value in (secret_headers or {}).items():
+        request.add_unredirected_header(name, value)
     with urllib.request.urlopen(request, timeout=30) as response:
         resumed = offset and response.status == 206
         if resumed and not response.headers.get("Content-Range", "").startswith(

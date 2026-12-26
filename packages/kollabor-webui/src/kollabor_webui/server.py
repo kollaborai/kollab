@@ -179,7 +179,9 @@ def create_app(
     async def lifespan(_app: FastAPI):
         app.state.engine = httpx.AsyncClient(
             base_url=engine_url,
-            transport=transport,
+            # The engine is on this computer, where a proxy does not lead (#3575). With a transport of its own httpx
+            # looks for no proxy, and still trusts the certificates of SSL_CERT_FILE.
+            transport=transport or httpx.AsyncHTTPTransport(),
             timeout=httpx.Timeout(10.0, read=None),
         )
         try:

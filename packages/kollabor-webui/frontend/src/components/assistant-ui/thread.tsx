@@ -30,6 +30,7 @@ import {
   ReasoningText,
   ReasoningTrigger,
 } from "@/components/assistant-ui/reasoning";
+import { OpenPanelContext, ProviderUnavailableNotice } from "@/components/assistant-ui/provider-unavailable";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import {
   ToolGroupContent,
@@ -50,6 +51,7 @@ import { agentStatus, roleNameFromBundles } from "@/components/panels/panel-mode
 import { Button } from "@/components/ui/button";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { cn } from "@/lib/utils";
+import { beforeProviderUnavailable } from "@/provider-readiness";
 import {
   loadComposerAttachments,
   loadComposerDraft,
@@ -387,6 +389,7 @@ export const Thread: FC<ThreadProps> = ({
   return (
     <SendNowAllowedContext.Provider value={!harness}>
       <ThreadComponentsContext.Provider value={components}>
+        <OpenPanelContext.Provider value={onOpenPanel}>
         <ThreadRoot
           isEmpty={isEmpty}
           agents={agents}
@@ -400,6 +403,7 @@ export const Thread: FC<ThreadProps> = ({
           queuePanel={queuePanel}
           composerNotice={composerNotice}
         />
+        </OpenPanelContext.Provider>
       </ThreadComponentsContext.Provider>
     </SendNowAllowedContext.Provider>
   );
@@ -2252,11 +2256,21 @@ const AssistantMessage: FC = () => {
                   );
                 }
                 const preview = chatStreamContentPreviewFromMetadata(part.providerMetadata, "text");
-                const renderText = (text: string) => (
+                const plainText = (text: string) => (
                   <TextMessagePartProvider text={text}>
                     <PluginTaggedText text={text} />
                   </TextMessagePartProvider>
                 );
+                const withNotice = (text: string) => {
+                  const before = rowStatus === "failed" ? beforeProviderUnavailable(text) : null;
+                  return before === null ? null : (
+                    <>
+                      {before ? plainText(before) : null}
+                      <ProviderUnavailableNotice />
+                    </>
+                  );
+                };
+                const renderText = (text: string) => withNotice(text) ?? plainText(text);
                 return preview && rowStatus === "streaming" ? (
                   <ChatStreamStreamingContent
                     marker={preview}
@@ -2268,7 +2282,7 @@ const AssistantMessage: FC = () => {
                   <ChatStreamContentPreview key={chatStreamContentIdentity(preview)} marker={preview}>
                     {renderText}
                   </ChatStreamContentPreview>
-                ) : <PluginTaggedText text={part.text} />;
+                ) : withNotice(part.text) ?? <PluginTaggedText text={part.text} />;
               }
               case "reasoning": {
                 const preview = chatStreamContentPreviewFromMetadata(part.providerMetadata, "reasoning");

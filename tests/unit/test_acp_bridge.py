@@ -1885,6 +1885,7 @@ def test_node_shebang_requires_existing_executable_node(tmp_path, monkeypatch):
     adapter.chmod(0o755)
     profile = ACPProfile("node", (str(adapter),), cwd=str(tmp_path))
     monkeypatch.setattr(ACPProfile, "_login_shell_node", lambda self: str(tmp_path / "missing-node"))
+    monkeypatch.setattr("kollabor.llm.acp_bridge.find_node", lambda: "")  # nor anywhere else on this computer
     with pytest.raises(ACPError, match="Node executable"):
         profile.resolve()
 
