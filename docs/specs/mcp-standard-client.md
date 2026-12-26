@@ -194,15 +194,12 @@ Web settings, Apps, and the terminal manager coordinate their file mutations
 with the same cross-process lock. The long-running setup wizard rejects a save
 if the file changed while it was open. Direct manual edits and external writers
 that do not use that lock remain outside this guarantee.
-Attach rollback captures whether each per-session override was absent, enabled,
-or disabled without sending its credentials to the engine, and restores those
-overrides without changing global settings. Attach connects only the requested
-servers and rollback closes only newly connected servers. The full transaction
-is not isolated from changes made directly in the daemon; concurrent-edit
-handling remains open. Session enable and client-supplied server configuration
-now take the same reload lock as snapshot and restore, preventing those writes
-from interleaving with an individual snapshot or restore. That lock does not
-cover the interval between them and does not solve the attach transaction race.
+Attach rollback captures per-session overrides without sending credentials to
+the engine, and restores them without changing global settings. Attach connects
+only the requested servers and rollback closes only newly connected servers.
+The earlier snapshot-and-restore RPC flow could overwrite a direct daemon change
+between those steps; the adoption route now uses the owned transaction below.
+The remaining cross-thread and awaited cleanup cases still need scrutiny.
 
 The remaining transaction needs agent-owned, per-server mutation generations
 and a unique attach operation bound to the daemon image. Under the same lock,
@@ -227,8 +224,8 @@ settings. Those containers are copied when assigned; later mutation of the
 original input object does not change the stored setting. Deep copies are
 detached plain-container snapshots and do not notify the original watch. An
 attach scope belongs only to the initiating task and thread; a child task's
-write is treated as a separate change. The draft owned-attach RPCs use this
-observer; the engine does not yet call them. It rejects late publication, and
+write is treated as a separate change. The owned-attach RPCs and session adoption
+route use this observer. It rejects late publication, and
 tracked dictionary and list mutations share a lock with capture, publication,
 final restore and confirmation.
 Disconnect cleanup checks ownership again after awaited close and preserves a
@@ -242,10 +239,11 @@ attempts cleanup before returning. Failed close and grant removal retain their
 record for retry. A local timer now triggers cleanup for an expired idle
 operation and retries a failed cleanup. If scheduling the retry itself fails,
 the record remains and the agent logs the failure; an actionable user-facing
-recovery path is still needed. The engine still uses the older snapshot and
-restore RPCs. Do not treat the agent-local methods as the completed transaction
-until the RPC, cancellation, cross-thread and installed-daemon paths are fenced
-and verified.
+recovery path is still needed. The engine rejects an older daemon that cannot
+confirm owned attaches. Its adoption route waits for owned rollback on request
+cancellation and checks current connectivity after recovering a lost commit
+acknowledgement. Installed-daemon and remaining cross-thread cleanup paths still
+need verification before treating the transaction as complete.
 
 The RPC client can time out after sending a request while the agent continues
 processing it. Before exposing these methods, define and test recovery for lost
@@ -259,8 +257,8 @@ hours after completion, with capacity reserved before a tracked attach starts.
 It reports pending cleanup separately from expiry and returns unknown after a
 receipt expires. A confirmed receipt records a past commit; it does not claim
 the server is still connected. These receipts are in memory, so an agent restart
-loses them. The draft RPC methods require a local operator and acknowledge the
-daemon image and operation token; the engine does not yet use them. An
+loses them. The RPC methods require a local operator and acknowledge the
+daemon image and operation token. An
 agent-local reservation now allocates a random token without changing server
 state; an unused reservation expires after
 two minutes. A begin using that token captures state at most once, and retries
@@ -270,9 +268,10 @@ Once the reservation or receipt expires, a delayed begin with that token is
 rejected. A lost reservation reply can leave only an unused, bounded reservation.
 Rolling back an unused reservation records a rollback outcome, so a delayed
 begin cannot activate it.
-The in-process RPC tests cover mismatched images and lost replies. A Unix socket
-fixture also exercises the authenticated daemon transport and image binding.
-Installed-daemon, Windows transport and engine integration tests remain required.
+The in-process RPC and adoption-route tests cover mismatched images, lost
+replies and cancellation. Unix socket fixtures exercise the authenticated
+daemon transport, image binding, adoption and rollback. Installed-daemon and
+Windows transport tests remain required.
 
 For a running scoped agent, an explicitly connected server follows the existing
 `plugins.mcp.auto_grant_mcp_tools` setting. Session-added tools are batched,

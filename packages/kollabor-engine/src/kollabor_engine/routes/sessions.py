@@ -98,6 +98,66 @@ async def _restore_mcp_settings(
         return ["rollback"], cancellation_during_rollback
 
 
+async def _wait_for_owned_mcp_cleanup(awaitable: Any) -> tuple[Any, bool]:
+    """Finish one owned operation even if the HTTP request is cancelled."""
+    task = asyncio.create_task(awaitable)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    if task.cancelled():
+        raise RuntimeError("MCP attach cleanup was canceled")
+    return task.result(), cancelled
+
+
+async def _confirm_owned_mcp_attach(state: Any, operation: str) -> tuple[bool, bool]:
+    """Confirm an attach or recover an acknowledgement lost after commit."""
+    try:
+        await state.finish_mcp_attach(operation)
+        return True, False
+    except Exception:
+        try:
+            status = await state.get_mcp_attach_status(operation)
+        except Exception:
+            return False, False
+        confirmed = isinstance(status, dict) and status.get("status") == "confirmed"
+        return confirmed, confirmed
+
+
+async def _rollback_owned_mcp_attach(state: Any, operation: str) -> tuple[list[str], bool]:
+    """Restore owned work, or recognize a commit that won a delayed race."""
+    try:
+        result = await state.rollback_mcp_attach(operation)
+        conflicts = result.get("conflicts") if isinstance(result, dict) else None
+        if not isinstance(conflicts, list) or any(not isinstance(name, str) for name in conflicts):
+            return ["rollback"], False
+        return conflicts, False
+    except Exception:
+        try:
+            status = await state.get_mcp_attach_status(operation)
+        except Exception:
+            return ["rollback"], False
+        if not isinstance(status, dict):
+            return ["rollback"], False
+        if status.get("status") == "confirmed":
+            return [], True
+        if status.get("status") == "rolled_back" and isinstance(status.get("conflicts"), list):
+            return status["conflicts"], False
+        return ["rollback"], False
+
+
+async def _owned_mcp_servers_connected(state: Any, names: list[str]) -> bool:
+    """A recovered commit receipt is historical; check current connectivity."""
+    try:
+        snapshot = await state.get_mcp_state()
+        connected = {item.name for item in snapshot.servers if item.connected}
+        return all(name in connected for name in names)
+    except Exception:
+        return False
+
+
 # The engine is a singleton process with a module-level session registry; its
 # active per-port store is configured by the server lifespan for route cleanup.
 _handover_store: Any = None
@@ -425,13 +485,16 @@ async def create_session(body: CreateSessionRequest, request: Request):
                     dict.fromkeys(name for name in effective_mcp_servers if name not in existing_mcp_servers)
                 )
                 if new_mcp_servers:
+                    state = attached_session.state
+                    available_mcp_servers = []
                     try:
                         for name in new_mcp_servers:
                             try:
-                                await attached_session.state.test_mcp_server(name)
+                                await state.test_mcp_server(name)
                             except ValueError:
-                                # Unconfigured servers are ignored by _apply_mcp_servers.
+                                # Unconfigured servers are ignored during session creation.
                                 continue
+                            available_mcp_servers.append(name)
                     except Exception as snapshot_error:
                         logger.exception(
                             "session %s: could not snapshot MCP settings before attaching %s",
@@ -446,63 +509,77 @@ async def create_session(body: CreateSessionRequest, request: Request):
                             ),
                         ) from snapshot_error
 
-                    try:
-                        from kollabor_rpc.errors import RpcMethodNotFound
-
-                        previous_overrides = await attached_session.state.capture_mcp_overrides(
-                            new_mcp_servers
-                        )
-                        if set(previous_overrides) != set(new_mcp_servers) or any(
-                            not isinstance(value, dict)
-                            or set(value) != {"override", "connected"}
-                            or (value["override"] is not None and not isinstance(value["override"], bool))
-                            or not isinstance(value["connected"], bool)
-                            for value in previous_overrides.values()
-                        ):
-                            raise ValueError("Invalid MCP session settings snapshot")
-                    except (RpcMethodNotFound, AttributeError):
-                        raise HTTPException(
-                            status_code=409,
-                            detail="Restart this agent before changing its MCP servers",
-                        ) from None
-                    except Exception:
-                        raise HTTPException(
-                            status_code=503, detail="MCP session settings could not be captured; retry the attach."
-                        ) from None
-
-                    attached_session.mcp_server_names = existing_mcp_servers + new_mcp_servers
-                    try:
-                        await attached_session._apply_mcp_servers(new_mcp_servers)
-                    except asyncio.CancelledError:
-                        attached_session.mcp_server_names = existing_mcp_servers
-                        await _restore_mcp_settings(attached_session, previous_overrides)
-                        raise
-                    except Exception as e:
-                        attached_session.mcp_server_names = existing_mcp_servers
-                        rollback_failures, cancellation_during_rollback = await _restore_mcp_settings(
-                            attached_session, previous_overrides
-                        )
-                        if cancellation_during_rollback:
-                            raise asyncio.CancelledError from e
-
-                        logger.error(
-                            "session %s: could not apply MCP servers %s: %s",
-                            attached_session.session_id,
-                            new_mcp_servers,
-                            e,
-                        )
-                        if rollback_failures:
-                            detail = (
-                                "Existing session resumed, but requested MCP server attachment "
-                                "failed; MCP rollback was incomplete. Inspect engine logs before you "
-                                "retry the attach."
+                    if available_mcp_servers:
+                        try:
+                            supported = await state.mcp_attach_capabilities()
+                        except (AttributeError, NotImplementedError):
+                            supported = False
+                        except Exception as error:
+                            raise HTTPException(
+                                status_code=503, detail="MCP attach capability is unavailable."
+                            ) from error
+                        if supported is not True:
+                            raise HTTPException(
+                                status_code=409, detail="Restart this agent before changing its MCP servers"
                             )
-                        else:
-                            detail = (
-                                "Existing session resumed, but requested MCP server "
-                                "attachment failed; retry the attach."
+                        try:
+                            operation = await state.reserve_mcp_attach(available_mcp_servers)
+                            if not isinstance(operation, str) or re.fullmatch(r"[0-9a-f]{64}", operation) is None:
+                                raise ValueError("Invalid MCP attach operation")
+                        except Exception as error:
+                            raise HTTPException(
+                                status_code=503, detail="MCP attach could not be reserved; retry the attach."
+                            ) from error
+
+                        recovered = False
+                        interrupted = False
+                        try:
+                            if await state.begin_reserved_mcp_attach(operation, available_mcp_servers) != operation:
+                                raise ValueError("MCP attach begin was not confirmed")
+                            for name in available_mcp_servers:
+                                await state.attach_mcp_server(operation, name)
+                            (confirmed, recovered), interrupted = await _wait_for_owned_mcp_cleanup(
+                                _confirm_owned_mcp_attach(state, operation)
                             )
-                        raise HTTPException(status_code=503, detail=detail) from e
+                            if not confirmed:
+                                raise RuntimeError("MCP attach confirmation is unavailable")
+                        except asyncio.CancelledError:
+                            (_conflicts, committed), _ = await _wait_for_owned_mcp_cleanup(
+                                _rollback_owned_mcp_attach(state, operation)
+                            )
+                            if committed:
+                                attached_session.mcp_server_names = existing_mcp_servers + available_mcp_servers
+                            raise
+                        except Exception as error:
+                            (conflicts, committed), cancelled = await _wait_for_owned_mcp_cleanup(
+                                _rollback_owned_mcp_attach(state, operation)
+                            )
+                            if committed:
+                                recovered = True
+                                interrupted = cancelled
+                            else:
+                                if cancelled:
+                                    raise asyncio.CancelledError from error
+                                detail = (
+                                    "Existing session resumed, but requested MCP server attachment failed; "
+                                    "MCP rollback was incomplete. Check the agent before retrying."
+                                    if conflicts else
+                                    "Existing session resumed, but requested MCP server attachment failed; "
+                                    "retry the attach."
+                                )
+                                raise HTTPException(status_code=503, detail=detail) from error
+
+                        attached_session.mcp_server_names = existing_mcp_servers + available_mcp_servers
+                        if interrupted:
+                            raise asyncio.CancelledError
+                        if recovered and not await _owned_mcp_servers_connected(state, available_mcp_servers):
+                            raise HTTPException(
+                                status_code=503,
+                                detail=(
+                                    "MCP attachment was confirmed, but its current connection could not be verified. "
+                                    "Check the agent's MCP settings before retrying."
+                                ),
+                            )
             return await asyncio.to_thread(attached_session.to_dict)
 
     # Load profile from credentials or ProfileManager. Provider connections
