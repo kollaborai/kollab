@@ -14,6 +14,7 @@ import type { CallPacket, PhoneTransport } from "../phonelink/phone-transport";
 import { microphoneWish, onMicrophonePick } from "./device-microphone";
 import { loudness } from "./microphone";
 import workletSource from "./phone-audio-worklet.js?raw";
+import workletFile from "./phone-audio-worklet.js?url";
 
 export const MIC_RATE = 16_000;
 export const OUT_RATE = 24_000;
@@ -84,8 +85,10 @@ export function phoneCallTransport(t: Pick<PhoneTransport, "callPacket">): Phone
   };
 }
 
-// The store app's page policy refuses blob: scripts, so scripts/build-store.mjs ships this one as a file.
-const WORKLET_FILE = __KOLLAB_STORE_BUILD__ ? "/dist/phonelink/app/phone-audio-worklet.js" : undefined;
+// The policy of the web UI and of the store app refuses blob: scripts, so there the worklet is a file
+// (scripts/build-store.mjs ships the store's). The page that PhoneLink serves has no files beside it, and takes a blob.
+const WORKLET_FILE = __KOLLAB_STORE_BUILD__ ? "/dist/phonelink/app/phone-audio-worklet.js"
+  : import.meta.env.MODE === "phone-app" ? undefined : workletFile;
 
 /** Load the worklet that hears and plays. */
 export async function addPhoneWorklet(ctx: AudioContext, url = WORKLET_FILE): Promise<void> {

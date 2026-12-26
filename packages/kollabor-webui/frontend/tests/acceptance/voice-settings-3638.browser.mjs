@@ -74,6 +74,12 @@ function pretend({ snapshot, setup, settings }) {
     tone.start();
     return out.stream;
   };
+  // The web UI's page policy (server.py): scripts come from its own files. The pretend server has no policy.
+  const addModule = AudioWorklet.prototype.addModule;
+  AudioWorklet.prototype.addModule = function (url, options) {
+    if (new URL(url, location.href).origin !== location.origin || url.startsWith("blob:")) throw new Error(`The page's policy refuses ${url}`);
+    return addModule.call(this, url, options);
+  };
   const network = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const { pathname, searchParams } = new URL(input instanceof Request ? input.url : String(input), location.href);
