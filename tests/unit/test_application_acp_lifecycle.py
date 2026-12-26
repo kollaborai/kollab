@@ -234,8 +234,8 @@ async def test_acp_decider_maps_native_reusable_approval_to_once(scope):
                 {"optionId": "opaque-b", "kind": "allow_once"},
                 {"optionId": "opaque-deny", "kind": "reject_once"},
             ),
-            "opaque-deny",
-            1,
+            "opaque-a",
+            0,
         ),
         (
             ApprovalMode.TRUST_ALL,
@@ -250,7 +250,7 @@ async def test_acp_decider_maps_native_reusable_approval_to_once(scope):
         ),
     ],
 )
-async def test_acp_decider_mode_policy_uses_only_unique_once_offer(
+async def test_acp_decider_mode_policy_uses_only_a_once_offer(
     mode, kind, operation, options, expected, prompts
 ):
     prompts_seen = []

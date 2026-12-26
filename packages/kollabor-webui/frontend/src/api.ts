@@ -1060,6 +1060,8 @@ export type AppRow = PanelRow & {
   tags?: string[] | null;
   note?: string | null;
   preview?: string | null;
+  /** The button for a missing program that has an installer of its own ("Get Docker"). */
+  get?: { label: string; url: string } | null;
 };
 
 export type AppsSection = { id: string; title: string; ids: string[] };

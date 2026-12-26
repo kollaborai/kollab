@@ -3338,6 +3338,7 @@ class LocalStateService(StateService):
             mark_changed()
             try:
                 conv_mgr.clear_conversation()
+                self._move_history_to(conv_mgr.current_session_id)
             except Exception as e:
                 if uses_acp:
                     raise ValueError(f"could not clear conversation: {e}") from e
@@ -3360,6 +3361,12 @@ class LocalStateService(StateService):
                 if uses_acp:
                     raise ValueError(f"could not initialize conversation: {e}") from e
                 logger.warning(f"restart_session: _initialize_conversation failed: {e}")
+            conv_logger = getattr(conv_mgr, "conversation_logger", None)
+            if conv_logger is not None:
+                try:
+                    await conv_logger.log_conversation_start()
+                except Exception as e:
+                    logger.warning(f"restart_session: conversation start not written to history: {e}")
 
         # Return a fresh conversation snapshot.
         if uses_acp:
@@ -3367,6 +3374,25 @@ class LocalStateService(StateService):
         snapshot = await self.get_conversation()
         self._publish_chat_stream_reset()
         return snapshot
+
+    def _move_history_to(self, session_id: str) -> None:
+        """Point the history file and the model connection at the chat that is open now.
+
+        The conversation manager, the file writer and the model connection each keep the
+        id. When they differ, messages go to another chat's file (#26, #3592).
+        """
+        llm = self._llm_service
+        conv_mgr = getattr(llm, "conversation_manager", None)
+        conv_logger = getattr(conv_mgr, "conversation_logger", None) or getattr(
+            llm, "conversation_logger", None
+        )
+        if conv_logger is not None and hasattr(conv_logger, "reset_session"):
+            conv_logger.reset_session(session_id)
+        api_service = getattr(llm, "api_service", None) or getattr(
+            llm, "api_communication_service", None
+        )
+        if api_service is not None and hasattr(api_service, "set_session_id"):
+            api_service.set_session_id(session_id)
 
     def _publish_chat_stream_reset(self) -> None:
         """Tell connected clients to fetch a snapshot after the conversation changes."""
@@ -5169,11 +5195,7 @@ class LocalStateService(StateService):
             conv_mgr.current_session_id = new_session_id
             raw_messages = getattr(conv_mgr, "messages", None) or []
 
-            if conv_logger is not None and hasattr(conv_logger, "reset_session"):
-                conv_logger.reset_session(new_session_id)
-
-            if api_service is not None and hasattr(api_service, "set_session_id"):
-                api_service.set_session_id(new_session_id)
+            self._move_history_to(new_session_id)
         except Exception as e:
             for name, value in previous_state.items():
                 if hasattr(conv_mgr, name):
@@ -5350,18 +5372,7 @@ class LocalStateService(StateService):
 
             new_session_id = generate_session_name()
             conv_mgr.current_session_id = new_session_id
-
-            conv_logger = getattr(conv_mgr, "conversation_logger", None) or getattr(
-                llm, "conversation_logger", None
-            )
-            if conv_logger is not None and hasattr(conv_logger, "reset_session"):
-                conv_logger.reset_session(new_session_id)
-
-            api_service = getattr(llm, "api_service", None) or getattr(
-                llm, "api_communication_service", None
-            )
-            if api_service is not None and hasattr(api_service, "set_session_id"):
-                api_service.set_session_id(new_session_id)
+            self._move_history_to(new_session_id)
         except Exception as e:
             raise ValueError(f"failed to name resumed session: {e}") from e
 
