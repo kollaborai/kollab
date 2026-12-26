@@ -1113,8 +1113,11 @@ class MCPIntegration:
                 else:
                     await self.complete_mcp_authorization(attempt_id, code or "", state, issuer)
                     self._oauth_results[attempt_id] = (server_name, "connected")
+            except MCPConnectionOwnershipChanged:
+                self._oauth_results[attempt_id] = (server_name, "connection_guard_changed")
             except Exception:
-                self._oauth_results[attempt_id] = (server_name, "failed")
+                if self._oauth_results.get(attempt_id, (None, None))[1] != "connection_guard_changed":
+                    self._oauth_results[attempt_id] = (server_name, "failed")
 
         receiver = MCPLoopbackCallback(callback)
         redirect_uri = await receiver.start()
@@ -1428,6 +1431,8 @@ class MCPIntegration:
             connect_started = True
             try:
                 tools = await self._connect_and_list_tools(server_name, url, connection_override=connection)
+                if getattr(connection, "error_kind", None) == "connection_guard_changed":
+                    raise MCPConnectionOwnershipChanged("MCP credential ownership changed")
                 await self._finish_authorized_server(server_name, tools, connection)
                 current = asyncio.current_task()
                 if current is not None:
@@ -1452,9 +1457,11 @@ class MCPIntegration:
             if receiver is not None:
                 asyncio.create_task(receiver.close())
             active = self.server_connections.get(server_name)
-            self._oauth_results.setdefault(
-                attempt_id, (server_name, "connected" if active is connection and active.initialized else "failed")
-            )
+            if getattr(connection, "error_kind", None) == "connection_guard_changed":
+                status = "connection_guard_changed"
+            else:
+                status = "connected" if active is connection and active.initialized else "failed"
+            self._oauth_results.setdefault(attempt_id, (server_name, status))
             while len(self._oauth_results) > 256:
                 self._oauth_results.pop(next(iter(self._oauth_results)))
             if not done.cancelled():
@@ -1747,7 +1754,10 @@ class MCPIntegration:
             return []
         if not connected:
             errors[server_name] = getattr(connection, "error_kind", None) or "connection_failed"
-            self.start_errors[server_name] = getattr(connection, "start_error", "") or "Could not connect."
+            self.start_errors[server_name] = (
+                MCP_OWNERSHIP_CHANGED_MESSAGE if errors[server_name] == "connection_guard_changed"
+                else getattr(connection, "start_error", "") or "Could not connect."
+            )
             await self._close_mcp_connection(server_name, connection)
             self._active_connections.discard(connection)
             logger.warning(f"Failed to connect to MCP server: {server_name}")

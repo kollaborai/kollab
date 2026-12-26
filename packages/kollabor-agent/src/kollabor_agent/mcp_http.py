@@ -12,6 +12,7 @@ from mcp.shared.exceptions import MCPError
 
 from .mcp_bounded_client import MCPBoundedClient as Client
 from .mcp_change_notifier import MCPToolChangeNotifier
+from .mcp_connection_lease import MCPConnectionOwnershipChanged
 from .mcp_log_redaction import protected_mcp_diagnostics
 from .mcp_network import MCPBoundedTransport, MCPNetworkTransport
 
@@ -135,7 +136,11 @@ class MCPHttpConnection(MCPToolChangeNotifier):
                         await self._close_resource_subscriptions()
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
+            if isinstance(exc, MCPConnectionOwnershipChanged) or (
+                isinstance(exc, BaseExceptionGroup) and exc.subgroup(MCPConnectionOwnershipChanged) is not None
+            ):
+                self.error_kind = "connection_guard_changed"
             # Endpoint URLs, headers, and OAuth errors may contain credentials.
             logger.warning("Remote MCP connection failed")
             if not self._ready.done():

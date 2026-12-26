@@ -55,6 +55,7 @@ export function useMcpAuthorization(
         if (!current || activeSession.current !== authorization.sessionId || result.status === "pending") return;
         setAuthorization(null);
         if (result.status === "connected") await callbacks.current.onConnected(authorization.sessionId);
+        else if (result.status === "connection_guard_changed") callbacks.current.onError(MCP_OWNERSHIP_CHANGED_MESSAGE);
         else if (result.status === "disconnected") callbacks.current.onError("Server disconnected after sign-in.");
         else callbacks.current.onError(`Sign-in for ${authorization.server} was not completed.`);
       } catch (error) {

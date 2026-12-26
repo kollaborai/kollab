@@ -1010,9 +1010,15 @@ Agent Settings and App Settings explain that sign-in storage changed and tell
 the user to stop all Kollab processes on the relevant computer and keep the
 current files. Agent Settings names the agent computer; App Settings names the
 computer running Kollab. Local sign-in carries a fixed error code across the agent RPC;
-unrelated errors remain generic. The message does not authorize automatic
-restoration or removal of either copy. Guidance for a mismatch arising during
-an already active transaction remains unverified.
+unrelated errors remain generic. When the HTTP connection reports this
+ownership mismatch while an interactive local sign-in is still starting, the
+attempt status also carries a fixed code to the shared sign-in UI and shows the
+same recovery guidance. An offline SDK transport fixture replaces the directory
+after the challenge starts and checks this status; unrelated authentication
+failures remain generic. This does not establish detection or user guidance for
+a mismatch during operations on an already established connection, or for the
+experimental remote-device callback. The message does not authorize automatic
+restoration or removal of either copy.
 Do not ship the new storage lifecycle until those boundaries, interrupted
 removal, vault-lock handling, and the capacity error have usable recovery and
 test coverage.
