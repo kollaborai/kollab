@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import secrets
 import shutil
 import sys
 import tempfile
@@ -85,6 +86,11 @@ class Stack(spend_2168.Stack):
 
     def heard(self, text) -> bool:
         return any(text in prompt for prompt in self.said)
+
+    def put(self, text) -> None:
+        """Send a message like the chat page: with an id, so it can go out again until a restarted agent has it."""
+        body = {"id": secrets.token_hex(8), "text": text}
+        wait_for(f"the agent has {text!r}", lambda: self.api("POST", f"{self.chat}/inputs", body))
 
 
 @pytest.fixture(scope="module")
@@ -160,9 +166,8 @@ def test_a_paused_chat_stays_paused_over_a_restart_and_counts_on(chat):
     chat.api("POST", f"{chat.chat}/restart-agent")
     # Once for the empty chat of a new process, and again when that has loaded the old chat.
     wait_for("the program's start for the old chat", lambda: chat.logged(start) == starts + 2)
-    wait_for("the engine's way to the new process", lambda: chat.api("GET", f"{chat.chat}/context"))
     assert chat.spend == before
-    chat.say("are you there")
+    chat.put("are you there")
     time.sleep(2.5)  # as above
     assert not chat.heard("are you there")
     chat.set_limit(20)
