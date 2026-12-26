@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from kollabor_tui.input import input_loop_manager as keyboard
 
 from kollabor.application import TerminalLLMChat
+from kollabor_tui.input import input_loop_manager as keyboard
 
 
 def app(detached: bool) -> TerminalLLMChat:
@@ -86,9 +86,7 @@ async def test_an_input_that_has_ended_is_looked_at_rarely(
     )
     monkeypatch.setattr(manager, "_check_input_available", AsyncMock(return_value=True))
     monkeypatch.setattr(manager, "_read_input_chunk", AsyncMock(return_value=""))
-    monkeypatch.setattr(
-        keyboard.sys, "stdin", SimpleNamespace(isatty=lambda: terminal)
-    )
+    monkeypatch.setattr(keyboard.sys, "stdin", SimpleNamespace(isatty=lambda: terminal))
     slept: list[float] = []
 
     async def sleep(seconds: float) -> None:
