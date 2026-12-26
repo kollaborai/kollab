@@ -299,7 +299,7 @@ async def test_a_failed_accept_restores_approvals_names_and_trust_exactly(tmp_pa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fail_at", ["bind", "trust", "approve"])
+@pytest.mark.parametrize("fail_at", ["bind", "link", "approve"])
 async def test_every_failing_step_of_an_accept_leaves_a_known_peer_as_it_was(tmp_path, fail_at):
     _plugin, bridge = _bridge(tmp_path)
     await _accept(bridge, "ana-laptop")
@@ -310,8 +310,8 @@ async def test_every_failing_step_of_an_accept_leaves_a_known_peer_as_it_was(tmp
 
     if fail_at == "bind":
         bridge.bind_peer_device = boom
-    elif fail_at == "trust":
-        bridge.set_peer_trust = boom
+    elif fail_at == "link":  # its level is never written again (#3071)
+        bridge.set_peer_link = boom
     else:
         bridge.commands.client.approve = boom
 

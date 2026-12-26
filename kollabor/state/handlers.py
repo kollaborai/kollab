@@ -707,7 +707,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             result = await state_service.hub_knocks(action, args)
         except Exception:
             return {"error": "knocks are unavailable"}
-        if not isinstance(result, dict) or set(result) not in ({"text"}, {"snapshot"}, {"summary"}):
+        if not isinstance(result, dict) or set(result) not in (
+            {"text"}, {"snapshot"}, {"summary"}, {"message"}
+        ):
             return {"error": "knocks are unavailable"}
         return result
 

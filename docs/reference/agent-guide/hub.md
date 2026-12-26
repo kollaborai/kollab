@@ -126,6 +126,24 @@ runtime), keyed by `KOLLAB_PROJECT_ROOT` or the git root. Set
 `KOLLAB_HUB_SOCKET_ROOT` to a private root for an isolated test stack; use a
 scratch HOME too, since discovery also checks older presence records there.
 
+**Knocks: contacts, guests and held messages** (#3071, #3073, #3074):
+
+- A contact is a peer in the relay state's `links`. `peer_trust` holds its level: `open` (Always Allow),
+  `agents` (Allow Some Agents, the default) or `ask` (Ask Me). Read it through
+  `relay_agent.effective_trust`; a network set to `manual` wins over every contact's level.
+- Always Allow covers messages only. A contact never opens an agent, approves a tool or changes a setting.
+- `ask` stores the message as a `held` row in `tasks` until the owner accepts or declines it or its
+  deadline passes. An answer to a message this device's own agent sent is not held
+  (`_answers_request` checks `reply_to`, the thread and a count).
+- A guest (Let In Once) is bound like a contact and also has a row in `guests` naming its one agent and
+  its end, one hour later (`GUEST_SECONDS`). Code that widens access checks for a guest first.
+- Recent reads the last day of contact messages from `tasks` and `contact_refusals`, cut to
+  `RECENT_CHARS`; the `message` knock action returns one row's full text. `contact_messages` keeps each
+  message's device name, so a removed contact's rows stay until they are a day old.
+- Every surface goes through `hub_knocks` and its actions (`KNOCK_ACTIONS`). An answer key other than
+  `text`, `snapshot`, `summary` or `message` is dropped on the way (`kollabor/state/remote.py`).
+- An agent started with `KOLLAB_HUB_SOLO=1` has no knocks, so a test stack for them must not set it.
+
 **Starting/stopping agents:**
 ```bash
 kollab --agent koordinator --detached   # start detached

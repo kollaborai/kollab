@@ -27,12 +27,14 @@ from .config_sync import Applied
 from .config_sync_service import ConfigSyncService
 from .device_names import (
     NAME_RE,
+    contact_route_hex,
     default_device_name,
     format_handle,
     key_label,
     parse_handle,
     validate_device_name,
     validate_network_name,
+    validate_peer_trust,
     validate_trust,
 )
 from .device_record import computer_keys
@@ -49,6 +51,7 @@ from .relay_conversations import (
     AGENT_ID,
     CONVERSATION_REJECTION_REASONS,
     EVENT_KINDS,
+    EXPIRED_DETAIL,
     MESSAGE_KINDS,
     ConversationRejection,
     ConversationStore,
@@ -57,9 +60,11 @@ from .relay_conversations import (
 )
 from .relay_owner import WorkspaceRelayOwner, local_relay_rpc
 from .relay_state import (
+    GUEST_SECONDS,
     ID,
     KEY,
     MAX_APPROVALS,
+    MAX_GUESTS,
     RelayError,
     RelayStateStore,
     failure_text,
@@ -88,9 +93,15 @@ LINK_REFRESH_SECONDS = 6 * 60 * 60
 KNOCK_ACTIONS = frozenset(
     {
         "list", "summary", "knock", "accept", "reject", "block", "delete", "clear", "knock_back",
-        "stop", "mode", "block_route", "unblock", "expect", "unexpect",
+        "stop", "mode", "block_route", "unblock", "expect", "unexpect", "message",
+        "trust", "accept_message", "decline_message",
+        "accept_once", "end_guest",
     }
 )
+# Held messages one knock list carries (#3071): the newest few of each contact, so one
+# contact never hides another and the reply stays under RPC_RESPONSE_LIMIT.
+HELD_PER_CONTACT = 5
+HELD_LISTED = 45
 LINK_RETRY_SECONDS = 60
 _CODE_GROUP = "[0-9A-HJKMNP-TV-Z]{4}"
 _SHORT_CODE_SHAPE = re.compile(rf"{_CODE_GROUP}-{_CODE_GROUP}(?:-{_CODE_GROUP}-{_CODE_GROUP}-{_CODE_GROUP})?\Z")
@@ -322,18 +333,21 @@ class RelayAgentBridge:
         self._links_due = 0.0
         self._links_failed = False
 
-    def _bind_knock_peer(self, sender_key: str, device_name: str):
+    def _bind_knock_peer(self, sender_key: str, device_name: str, *, guest: bool = False):
         """Turn an accepted knock into a peer: name it, trust `agents`, approve it.
 
         The name is bound first so a refusal fails before anything else is
         written; trust is set before the approval so a failure between the two
         never leaves an approved key on the network default (`open`); nothing
-        is allowed until `/connect allow`. A failure at any step restores this
+        is allowed until `/connect allow`. A contact that knocks again keeps the
+        level its owner chose (#3071). A failure at any step restores this
         key's approval, name and trust to what they were before the call, and
         the same restore is returned as ``undo`` for a later failure (the
         relay refusing the decision). Failures are never swallowed.
         """
         client = self.commands.client
+        if not guest and sender_key in self._state().state.guests:
+            self._release_guest(sender_key)  # a normal Accept ends a guest first
         was_approved = sender_key in client.state.approvals
         state = self._state().state
         name = state.peer_devices.get(sender_key)
@@ -352,10 +366,10 @@ class RelayAgentBridge:
                 if not was_approved and sender_key in client.state.approvals:
                     client.revoke(sender_key)  # also drops the name, trust and link
                 store = self._state()
-                for mapping, before in (
-                    (store.state.peer_devices, name),
-                    (store.state.peer_trust, trust),
-                ):
+                restore = [(store.state.peer_devices, name)]
+                if not was_linked:  # a contact's level was never touched here
+                    restore.append((store.state.peer_trust, trust))
+                for mapping, before in restore:
                     if before is None:
                         mapping.pop(sender_key, None)
                     else:
@@ -368,7 +382,8 @@ class RelayAgentBridge:
 
         try:
             self.bind_peer_device(sender_key, device_name)
-            self.set_peer_trust(sender_key, "agents")
+            if not was_linked:
+                self.set_peer_trust(sender_key, "agents")
             self.set_peer_link(sender_key)
             client.approve(sender_key)
         except Exception:
@@ -397,16 +412,127 @@ class RelayAgentBridge:
             self.store.revoke(client.state.room, recipient_key)
             raise
 
-    def _knock_allow(self) -> list[dict]:
-        """Accepted knocks (`agents` trust) and which local agents each may message.
+    @staticmethod
+    def _wire_state(state: str) -> str:
+        """What a sender reads: a held or declined message is still queued (#3071)."""
+        return "queued" if state in ("held", "rejected") else state
 
-        Open-trust members reach every agent already, and manual trust asks each
-        time, so only `agents` peers are listed. A granted agent that is offline
-        stays listed so its grant can still be removed (#3041).
+    @classmethod
+    def _wire(cls, record: dict) -> dict:
+        """A task as its sender reads it. A decline shows nothing: the message
+        stays queued, then ends at its deadline like one nobody answered."""
+        state, detail = cls._wire_state(record["state"]), record["detail"]
+        if record["state"] == "rejected":
+            over = record["payload"].get("expires_at", 0) <= int(time.time())
+            state, detail = ("failed", EXPIRED_DETAIL) if over else (state, "")
+        return {"id": record["id"], "state": state, "detail": detail}
+
+    def _bind_guest_peer(self, sender_key: str, device_name: str, agent_name: str):
+        """Let one device message one local agent for an hour, saved nowhere (#3073).
+
+        Refused, with nothing changed, when the device is already saved or already
+        in, the agent is not running here, or the guest list is full. Otherwise its
+        expiry is saved first, so a crash later in here still leaves an hour that
+        ends; then the device is bound as an accepted knock is (name, `agents`
+        trust, link and approval) and granted that one agent. Returns the undo for
+        a later failure, such as the answer not reaching the knocker.
         """
-        self._state()  # opens the conversation store on first use
+        client = self.commands.client
+        store = self._state()
+        state = store.state
+        if sender_key in state.guests:
+            raise RelayError(f"{device_name} is already in for an hour", "already_in")
+        if (
+            sender_key in client.state.approvals
+            or sender_key in state.links
+            or sender_key in state.peer_devices
+        ):
+            raise RelayError(
+                f"{device_name} is already saved on this network", "already_saved"
+            )
+        running = {agent.name for agent in self.directory.agents(self.workspace)}
+        if not isinstance(agent_name, str) or agent_name not in running:
+            raise RelayError(f"{agent_name} is not running here", "agent_offline")
+        if len(state.guests) >= MAX_GUESTS:
+            raise RelayError("too many guests right now", "too_many_guests")
+        admission = {
+            "agent": agent_name,
+            "expires": int(self._wall_clock()) + GUEST_SECONDS,
+        }
+        state.guests[sender_key] = admission
+        store.save()
+
+        def undo() -> None:
+            # Only this admission: a later Accept may have replaced it.
+            if self._state().state.guests.get(sender_key) == admission:
+                self._release_guest(sender_key)
+
+        try:
+            # A removal elsewhere can leave the grants of an earlier visit.
+            self.store.revoke(client.state.room, sender_key)
+            self._bind_knock_peer(sender_key, device_name, guest=True)
+            self.store.grant(client.state.room, sender_key, agent_name)
+        except Exception:
+            undo()
+            raise
+        return undo
+
+    def _release_guest(self, key: str) -> None:
+        """End a guest now: grants, then the binding and its row in one save."""
+        self.store.revoke(self.commands.client.state.room, key)
+        self.commands.client.revoke(key)  # also drops the name, trust, link and row
+
+    async def _drop_guest(self, key: str) -> None:
+        """End a guest, then tell the directory. A failure keeps its row."""
+        if key not in self._state().state.guests:
+            return
+        self._release_guest(key)
+        await self.sync_links()
+
+    async def _drop_expired_guests(self) -> None:
+        """End every guest whose hour is over: at startup, then once a second."""
+        now = self._wall_clock()
+        for key, row in list(self._state().state.guests.items()):
+            if not self._guest_live(row, now):
+                try:
+                    await self._drop_guest(key)
+                except Exception:
+                    logger.warning("could not end an expired guest; will retry")
+
+    async def _end_guest_route(self, route: str) -> str | None:
+        """End the guest with this route now; its device name, or None if none has it."""
+        for key in list(self._state().state.guests):
+            if contact_route_hex(key) == route:
+                device = self._peer_name(key)
+                await self._drop_guest(key)
+                return device
+        return None
+
+    @staticmethod
+    def _guest_live(row: dict, now: float) -> bool:
+        """A guest is live while 0 < expires - now <= an hour (#3073)."""
+        return 0 < row["expires"] - now <= GUEST_SECONDS
+
+    def _knock_allow(self) -> list[dict]:
+        """Accepted knocks and which local agents each may message.
+
+        Every contact is listed at its own trust level, with the messages it has
+        held (#3071). Other peers are listed only at `agents`: open-trust members
+        reach every agent already, and manual trust asks each time. A granted
+        agent that is offline stays listed so its grant can still be removed (#3041).
+        """
+        state = self._state().state  # opens the conversation store on first use
         client = self.commands.client
         online = {agent.name for agent in self.directory.agents(self.workspace)}
+        held: dict[str, list[dict]] = {}
+        waiting: dict[str, int] = {}
+        listed = 0
+        for row in self.store.held(client.state.room, state.links):
+            peer = row.pop("peer")
+            waiting[peer] = waiting.get(peer, 0) + 1
+            if waiting[peer] <= HELD_PER_CONTACT and listed < HELD_LISTED:
+                held.setdefault(peer, []).append(row)
+                listed += 1
         granted: dict[str, set[str]] = {}
         for row in self.store.grants(client.state.room):
             granted.setdefault(row["peer"], set()).add(row["agent"])
@@ -414,13 +540,17 @@ class RelayAgentBridge:
             {
                 "key": key,
                 "device": self._peer_name(key),
+                "trust": state.peer_trust.get(key, "agents"),
+                "held": held.get(key, []),
+                "waiting": waiting.get(key, 0),
                 "agents": [
                     {"name": name, "allowed": name in granted.get(key, set()), "online": name in online}
                     for name in sorted(online | granted.get(key, set()))
                 ],
             }
             for key in client.state.approvals
-            if self.effective_trust(key) == "agents"
+            if key not in state.guests
+            and (key in state.links or self.effective_trust(key) == "agents")
         ]
 
     def is_stranger(self, address: str) -> bool:
@@ -607,21 +737,46 @@ class RelayAgentBridge:
         return state.peer_trust.get(peer_key, state.trust)
 
     def set_peer_trust(self, peer_key: str, level: str) -> str:
+        """A contact takes any peer level (#3071); anyone else only `agents`."""
         self._require_human_network_context("remote model turns cannot change peer trust")
+        store = self._state()
+        if level != "agents":
+            self._refuse_guest(store.state, peer_key)
         try:
-            level = validate_trust(level)
+            if peer_key in store.state.links:
+                level = validate_peer_trust(level)
+            else:
+                level = validate_trust(level)
+                if level != "agents":
+                    raise RelayError(
+                        "a peer's trust can only be set to agents; "
+                        "open and manual apply to the whole network"
+                    )
         except ValueError as exc:
             raise RelayError(str(exc)) from exc
-        if level != "agents":
-            raise RelayError(
-                "a peer's trust can only be set to agents; open and manual apply to the whole network"
-            )
-        store = self._state()
         validate_public_key(peer_key)
+        previous = store.state.peer_trust.get(peer_key)
         store.state.peer_trust[peer_key] = level
         self._invalidate_denied_attach_leases(store.state)
-        store.save()
+        try:
+            store.save()
+        except Exception:
+            # The level is not on disk, so it must not stay in memory either.
+            if previous is None:
+                store.state.peer_trust.pop(peer_key, None)
+            else:
+                store.state.peer_trust[peer_key] = previous
+            raise
         return level
+
+    @staticmethod
+    def _refuse_guest(state, peer_key: str) -> None:
+        """A guest has its one agent and its hour (#3073), nothing the owner can widen."""
+        if peer_key in state.guests:
+            raise RelayError(
+                f"{state.peer_devices.get(peer_key, 'that device')} is in for one hour, "
+                "with one agent; accept its next knock to give it more"
+            )
 
     def clear_peer_trust(self, peer_key: str) -> None:
         self._require_human_network_context("remote model turns cannot change peer trust")
@@ -1219,6 +1374,7 @@ class RelayAgentBridge:
             )
             self.plugin._relay_commands = self.commands
             self._state()
+            await self._drop_expired_guests()  # before the relay connects
             self.secure_transport = SecureConversationTransport(
                 self.commands.client, self.commands.client._store.key.encode()
             )
@@ -1491,6 +1647,7 @@ class RelayAgentBridge:
                     await self._flush_outbound()
                 if self.commands and time.monotonic() >= self._next_knock_tick:
                     self._next_knock_tick = time.monotonic() + 1
+                    await self._drop_expired_guests()
                     await self.commands.knocks.tick()
                 await self._tick()
             except asyncio.CancelledError:
@@ -1612,8 +1769,9 @@ class RelayAgentBridge:
         """One knock action from a human, in the process that owns the relay.
 
         `list` answers {"snapshot": ...} (plugins/hub/knocks.py), `summary`
-        {"summary": ...} (the web UI's notice, #3037), every other action
-        {"text": the line to show}. Keys never cross this call.
+        {"summary": ...} (the web UI's notice, #3037), `message` {"message": ...}
+        (one Recent row's full text, #3074), every other action {"text": the
+        line to show}. Keys never cross this call.
         """
         self._require_human_network_context("remote model turns cannot use knocks")
         await self._ensure_owner()
@@ -1628,7 +1786,7 @@ class RelayAgentBridge:
         )
         # The daemon may run a newer kollab than this window: only what this
         # version reads is kept.
-        for name in ("snapshot", "summary", "text"):
+        for name in ("snapshot", "summary", "text", "message"):
             if isinstance(result, dict) and name in result:
                 return {name: result[name]}
         raise RelayError("knocks are unavailable")
@@ -1647,9 +1805,56 @@ class RelayAgentBridge:
         agent = self._local_agent(params["agent_id"])
         service = self.commands.knocks
         if params["action"] == "list":
-            return {"snapshot": {**service.snapshot(), "allow": self._knock_allow()}}
+            now = self._wall_clock()
+            guests = [
+                {
+                    "route": contact_route_hex(key),
+                    "device": self._peer_name(key),
+                    "agent": row["agent"],
+                    "left": int(row["expires"] - now),
+                }
+                for key, row in self._state().state.guests.items()
+                if self._guest_live(row, now)
+            ]
+            snapshot = {**service.snapshot(), "allow": self._knock_allow()}
+            return {"snapshot": {
+                **snapshot,
+                **self._recent_contact_messages(),
+                "guests": guests,
+                "agent": agent.name,
+                # Manual wins over a contact's Always Allow; the card says so.
+                "network_manual": self._state().state.trust == "manual",
+            }}
         if params["action"] == "summary":
-            return {"summary": service.summary()}
+            summary = service.summary()
+            state = self._state().state
+            held = self.store.held(self.commands.client.state.room, state.links)
+            if held:  # who waits for an answer, newest first, and how many messages
+                peers = list(dict.fromkeys(row["peer"] for row in held))[:HELD_PER_CONTACT]
+                summary |= {"asks": [self._peer_name(peer) for peer in peers], "waiting": len(held)}
+            return {"summary": summary}
+        if params["action"] == "message":
+            message_id = params["args"].get("id")
+            if not isinstance(message_id, str):
+                raise RelayError("invalid local knock request")
+            state = self._state().state
+            now = self._wall_clock()
+            peers = [
+                *state.links,
+                *(key for key, guest in state.guests.items() if self._guest_live(guest, now)),
+            ]
+            text = self.store.contact_message(
+                self.commands.client.state.room, peers, message_id
+            )
+            if text is None:
+                return {"message": None}
+            return {"message": {"id": message_id, "text": text}}
+        if params["action"] == "trust":
+            return {"text": self._trust_line(params["args"])}
+        if params["action"] == "accept_message":
+            return {"text": await self._accept_message(params["args"])}
+        if params["action"] == "decline_message":
+            return {"text": self._decline_message(params["args"])}
         try:
             text = await service.act(params["action"], params["args"], agent=agent.name)
         except (ValueError, KeyError, TypeError):
@@ -1659,6 +1864,110 @@ class RelayAgentBridge:
                 else "connect: that is not a valid knock action"
             )
         return {"text": text}
+
+    def _recent_contact_messages(self) -> dict:
+        """The Knocks card's Recent rows. A failed read keeps the rest of the card."""
+        state = self._state().state
+        now = self._wall_clock()
+        peers = [
+            *state.links,
+            *(key for key, guest in state.guests.items() if self._guest_live(guest, now)),
+        ]
+        try:
+            rows = self.store.recent_from_contacts(
+                self.commands.client.state.room, peers
+            )
+        except Exception as exc:  # any read failure: the list is empty, not the card
+            logger.warning(
+                "recent contact messages unavailable: %s", type(exc).__name__
+            )
+            return {"recent": [], "recent_error": True}
+        recent = [
+            {
+                "id": row["id"],
+                "device": row.get("device") or self._peer_name(row["peer"]),
+                "agent": row["agent"],
+                "text": row["text"],
+                "at": row["at"],
+                "outcome": row["outcome"],
+            }
+            for row in rows
+        ]
+        return {"recent": recent, "recent_error": False}
+
+    def _trust_line(self, args: dict) -> str:
+        """A contact's trust from the Knock List (#3071); refusals start connect:."""
+        key, level = args.get("key"), args.get("level")
+        if not isinstance(key, str) or not isinstance(level, str):
+            return "connect: that is not a valid trust change"
+        if key not in self._state().state.links:
+            return "connect: that device is not on your Knock List"
+        try:
+            self.set_peer_trust(key, level)
+        except RelayError as exc:
+            return f"connect: {exc}"
+        # The names the Knocks card and Settings give each level.
+        name = {"open": "Always Allow", "agents": "Allow Some Agents", "ask": "Ask Me"}
+        return f"{self._peer_name(key)} is set to {name[level]}."
+
+    def _held_message(self, args: dict) -> dict | None:
+        """The held message the owner named, while it still waits."""
+        task_id = args.get("id")
+        if not isinstance(task_id, str) or not ID.fullmatch(task_id):
+            return None
+        state = self._state().state
+        held = self.store.held(self.commands.client.state.room, state.links)
+        return next((row for row in held if row["id"] == task_id), None)
+
+    async def _accept_message(self, args: dict) -> str:
+        """Release one held message to its agent, once (#3071)."""
+        row = self._held_message(args)
+        if row is None:
+            return "connect: that message is no longer waiting"
+        client = self.commands.client
+        device = self._peer_name(row["peer"])
+        if row["peer"] not in client.state.approvals:
+            return f"connect: {device} is no longer on your Knock List"
+        if not self.store.allowed(client.state.room, row["peer"], row["agent"]):
+            return f"connect: {device} may no longer message {row['agent']}"
+        try:
+            target = self._local_agent(row["agent_id"])
+        except RelayError:
+            return (
+                f"connect: {row['agent']} stopped or restarted since this message came; "
+                f"ask {device} to send it again"
+            )
+        try:
+            released = self.store.release_held(row["id"])
+        except RelayError:
+            return (
+                f"connect: {row['agent']} has too many messages already; "
+                "accept this one again soon"
+            )
+        if not released:
+            return "connect: that message is no longer waiting"
+        try:
+            if target.agent_id == self.identity.agent_id:
+                await self._rpc_deliver({"id": row["id"]})
+            else:
+                await local_relay_rpc(
+                    target.socket_path,
+                    "relay.deliver",
+                    {"id": row["id"]},
+                    auth=self._auth(),
+                )
+        except Exception:
+            pass  # queued and durable; the agent's queue loop picks it up
+        return f"sent {device}'s message to {row['agent']}."
+
+    def _decline_message(self, args: dict) -> str:
+        """Reject one held message: it never runs and the sender reads failed."""
+        row = self._held_message(args)
+        if row is None or not self.store.transition(
+            row["id"], "rejected", detail="declined by the owner"
+        ):
+            return "connect: that message is no longer waiting"
+        return f"declined the message from {self._peer_name(row['peer'])}."
 
     def _ensure_enrollment_issuer(self):
         if self._enrollment_issuer is None:
@@ -2352,6 +2661,15 @@ class RelayAgentBridge:
             store = RelayStateStore(self.workspace, commands.client.state_dir)
         else:
             store = self._state()
+        guest = store.state.guests.get(peer)
+        if guest is not None and not self._guest_live(guest, self._wall_clock()):
+            # An expired guest is refused and ended now, not at the next tick.
+            if _commands is None:
+                try:
+                    await self._drop_guest(peer)
+                except Exception:
+                    logger.warning("could not end an expired guest; will retry")
+            raise RelayError("peer is not approved")
         stranger = peer in store.state.links
         if stranger and (
             method in {"peer.forward", "peer.exchange", MEMBERS_METHOD, HALT_METHOD}
@@ -2406,13 +2724,15 @@ class RelayAgentBridge:
                     for row in agents
                 ]
             if stranger:
-                # A stranger sees only the agents it may message.
-                granted = {
-                    row["agent"]
-                    for row in self.store.grants(client.state.room)
-                    if row["peer"] == peer
-                }
-                agents = [row for row in agents if row.get("name") in granted]
+                # A stranger sees only the agents it may message. An open contact
+                # may message every agent, so it gets the whole list (#3071).
+                if self.effective_trust(peer) != "open":
+                    granted = {
+                        row["agent"]
+                        for row in self.store.grants(client.state.room)
+                        if row["peer"] == peer
+                    }
+                    agents = [row for row in agents if row.get("name") in granted]
             else:
                 agents = self._with_computer(agents, client)
             return {
@@ -2459,16 +2779,51 @@ class RelayAgentBridge:
                     or target.is_coordinator is not message["to_coordinator"]
                 ):
                     raise ConversationRejection("recipient_unavailable")
-                receipt = self.store.admit(
-                    client.state.room,
-                    peer,
-                    message,
-                    agent_name=target.name,
-                    # Open trust admits any approved peer to any local agent;
-                    # agents/manual trust still require a receiving grant. This
-                    # peer's own trust can differ from the network default.
-                    require_grant=self.effective_trust(peer) != "open",
-                )
+                try:
+                    receipt = self.store.admit(
+                        client.state.room,
+                        peer,
+                        message,
+                        agent_name=target.name,
+                        # Open trust admits any approved peer to any local agent;
+                        # agents/manual trust still require a receiving grant. This
+                        # peer's own trust can differ from the network default.
+                        require_grant=self.effective_trust(peer) != "open",
+                        # The saved level, not effective_trust, so `ask` holds on manual.
+                        hold=store.state.peer_trust.get(peer) == "ask",
+                        contact_name=(
+                            self._peer_name(peer)
+                            if peer in store.state.links and peer not in store.state.guests
+                            else None
+                        ),
+                    )
+                except ConversationRejection as rejection:
+                    if (
+                        rejection.reason == "not_authorized"
+                        and peer in store.state.links
+                    ):
+                        # Keeping the refusal for the Recent list must never hide it.
+                        try:
+                            self.store.note_refused(
+                                client.state.room,
+                                peer,
+                                message,
+                                target.name,
+                                self._peer_name(peer),
+                            )
+                        except Exception:
+                            logger.warning(
+                                "could not keep a refused contact message",
+                                exc_info=True,
+                            )
+                    raise
+                if receipt["state"] == "held" and not receipt["duplicate"]:
+                    # Names only, never the text: the owner reads it on the knock list.
+                    commands.knocks._say(
+                        f"{self._peer_name(peer)} sent {target.name} a message. "
+                        "It waits for you on the knock list.",
+                        shown_on_screen=True,
+                    )
                 try:
                     if receipt["state"] == "queued":
                         if target.agent_id == self.identity.agent_id:
@@ -2484,7 +2839,7 @@ class RelayAgentBridge:
                     # Queued data remains durable; the target's bounded queue
                     # loop can pick it up even if its wakeup socket reconnects.
                     pass
-                return receipt
+                return {**receipt, "state": self._wire_state(receipt["state"])}
             matches = [
                 agent
                 for agent in self.directory.agents(self.workspace)
@@ -2564,12 +2919,8 @@ class RelayAgentBridge:
                         )
                 except Exception:
                     pass  # The target also rechecks durable authority before every tool.
-                return receipt
-            return {
-                "id": record["id"],
-                "state": record["state"],
-                "detail": record["detail"],
-            }
+                return {**receipt, "state": self._wire_state(receipt["state"])}
+            return self._wire(record)
         raise RelayError("unsupported relay operation")
 
     async def _receive_secure_application(self, peer, method, payload):
@@ -3698,6 +4049,10 @@ class RelayAgentBridge:
                 raise RelayError(
                     "approve the peer before granting an agent conversation"
                 )
+            try:
+                self._refuse_guest(self._state().state, peer)
+            except RelayError as exc:
+                return f"connect: {exc}"
             if not any(a.name == name for a in self.directory.agents(self.workspace)):
                 raise RelayError(
                     "grant requires an online agent name in this workspace"
@@ -4010,6 +4365,7 @@ class RelayAgentBridge:
                 self.store.transition(
                     record["id"], "failed", detail="could not settle the request"
                 )
+            # A guest stays: one finished turn does not end its hour (#3073).
             return
         # The recorded binding wins over the sender's self-reported name.
         from_device = (

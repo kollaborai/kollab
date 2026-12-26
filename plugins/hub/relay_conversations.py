@@ -34,6 +34,13 @@ NUMBER_KEEP = 2048
 NUMBER_KINDS = frozenset({"request", "question"})
 MAX_ACTIVE = 64
 MAX_AGENT_ACTIVE = 8
+# Held messages per peer, waiting for the owner (#3071). Held rows are not active.
+MAX_HELD = 20
+# Rows such a peer's held messages may leave in the shared history in a day.
+MAX_HELD_KEPT = 200
+# Messages that pass the hold as answers to one message of this device's agent.
+MAX_ANSWERS = 10
+EXPIRED_DETAIL = "receiving queue deadline exceeded"
 # Most replies a turn-end frame can announce; more than the receiving agent's
 # queue holds is not a real turn.
 MAX_TURN_REPLIES = 64
@@ -58,6 +65,24 @@ CONVERSATION_REJECTION_DETAILS = {
     "recipient_unavailable": "conversation recipient is unavailable",
 }
 CONVERSATION_REJECTION_REASONS = frozenset(CONVERSATION_REJECTION_DETAILS)
+# The Recent list of contact messages: a day, a short refusal text, bounded rows.
+RECENT_SECONDS = 86400
+RECENT_CHARS = 280
+REFUSALS_PER_PEER = 20
+REFUSALS_KEPT = 200
+RECENT_OUTCOMES = {
+    "held": "held",
+    "queued": "waiting",
+    "delivered": "delivered",
+    "running": "delivered",
+    "waiting_answer": "delivered",
+    "reply_pending": "delivered",
+    "completed": "delivered",
+    "rejected": "declined",
+    "failed": "ended",
+    "cancelled": "ended",
+    "interrupted": "ended",
+}
 
 
 class ConversationRejection(RelayError):
@@ -332,6 +357,13 @@ class ConversationStore:
                 CREATE TABLE IF NOT EXISTS numbers (
                     room TEXT NOT NULL, n INTEGER NOT NULL, kind TEXT NOT NULL,
                     ref TEXT NOT NULL, PRIMARY KEY(room, n), UNIQUE(room, ref));
+                CREATE TABLE IF NOT EXISTS contact_refusals (
+                    id TEXT PRIMARY KEY, room TEXT NOT NULL, peer TEXT NOT NULL,
+                    agent_name TEXT NOT NULL, text TEXT NOT NULL,
+                    created INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS contact_messages (
+                    id TEXT PRIMARY KEY, room TEXT NOT NULL, peer TEXT NOT NULL,
+                    device TEXT NOT NULL, created INTEGER NOT NULL);
             """)
             db.execute("BEGIN IMMEDIATE")
             # Preserve private receipts from earlier development builds; those
@@ -551,7 +583,8 @@ class ConversationStore:
                 )
             query = (
                 "UPDATE tasks SET state='cancelled', detail='permission revoked', updated=? "
-                "WHERE room=? AND peer=? AND state IN ('queued','running','waiting_answer','reply_pending')"
+                "WHERE room=? AND peer=? AND state IN "
+                "('queued','running','waiting_answer','reply_pending','held')"
             )
             args = [int(time.time()), room, peer]
             if agent is not None:
@@ -965,7 +998,8 @@ class ConversationStore:
             ).fetchone():
                 return False
             rows = db.execute(
-                "SELECT payload FROM tasks WHERE room=? AND peer=? AND agent_name=?",
+                "SELECT payload FROM tasks WHERE room=? AND peer=? AND agent_name=? "
+                "AND state NOT IN ('held','rejected')",  # never reached the agent
                 (room, peer, agent),
             ).fetchall()
         for row in rows:
@@ -1036,6 +1070,39 @@ class ConversationStore:
         if payload["reply_to"] != payload["thread_id"]:
             return False
         return self._expected_event(db, room, peer, payload) is not None
+
+    @staticmethod
+    def _answers_request(db, room: str, peer: str, payload: dict, now: int) -> bool:
+        """True when this answers a message the receiving agent itself sent (#3071).
+
+        `reply_to` names that message, on its thread, before its deadline. A few
+        answers pass, or as many as the sender's end-of-turn frame counted: one
+        request must not become a way around the owner."""
+        asked = payload["reply_to"] and db.execute(
+            "SELECT 1 FROM outbound_queue WHERE id=? AND thread=? AND room=? "
+            "AND peer=? AND kind='message' AND state IN ('queued','delivered') "
+            "AND expires>? AND json_extract(payload,'$.from')=?",
+            (
+                payload["reply_to"],
+                payload["thread_id"],
+                room,
+                peer,
+                now,
+                payload["to"],
+            ),
+        ).fetchone()
+        if not asked:
+            return False
+        answers, limit = db.execute(
+            "SELECT coalesce(sum(json_extract(payload,'$.turn_end') IS NULL),0), "
+            "min(json_extract(payload,'$.turn_end.replies')) FROM tasks "
+            "WHERE room=? AND peer=? AND state NOT IN ('held','rejected') "
+            "AND json_extract(payload,'$.reply_to')=?",
+            (room, peer, payload["reply_to"]),
+        ).fetchone()
+        if "turn_end" in payload:
+            return limit is None
+        return answers < min(MAX_ANSWERS, MAX_ANSWERS if limit is None else limit)
 
     def _answer_question(self, db, room: str, peer: str, payload: dict):
         question = db.execute(
@@ -1647,6 +1714,8 @@ class ConversationStore:
         *,
         agent_name: str,
         require_grant: bool = True,
+        hold: bool = False,
+        contact_name: str | None = None,
     ) -> dict:
         self._scope(room, peer)
         payload = validate_message(
@@ -1698,21 +1767,32 @@ class ConversationStore:
                 "AND updated<?",
                 (now - 86400,),
             )
+            db.execute(
+                "DELETE FROM contact_messages WHERE created<?",
+                (now - RECENT_SECONDS,),
+            )
             if db.execute("SELECT count(*) FROM tasks").fetchone()[0] >= MAX_TASKS:
                 raise RelayError("conversation history capacity reached")
-            active = db.execute(
-                "SELECT count(*) FROM tasks WHERE state IN "
-                "('queued','running','waiting_answer','reply_pending')"
-            ).fetchone()[0]
-            local_active = db.execute(
-                "SELECT count(*) FROM tasks WHERE agent_id=? "
-                "AND state IN ('queued','running','waiting_answer','reply_pending')",
-                (destination.agent_id,),
-            ).fetchone()[0]
-            if active >= MAX_ACTIVE or local_active >= MAX_AGENT_ACTIVE:
+            # A held message waits for the owner outside the active limits (#3071).
+            held_now = (
+                hold
+                and not expected
+                and not self._answers_request(db, room, peer, payload, now)
+            )
+            if held_now:
+                kept, held_count = db.execute(
+                    "SELECT count(*), coalesce(sum(state='held'),0) FROM tasks "
+                    "WHERE room=? AND peer=? AND (state IN ('held','rejected','cancelled') "
+                    "OR (state='failed' AND detail=?))",
+                    (room, peer, EXPIRED_DETAIL),
+                ).fetchone()
+                if held_count >= MAX_HELD or kept >= MAX_HELD_KEPT:
+                    raise RelayError("receiving agent queue is full")
+            elif self._queue_full(db, destination.agent_id):
                 raise RelayError("receiving agent queue is full")
+            state = "held" if held_now else "queued"
             db.execute(
-                "INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,'queued',?,?,'')",
+                "INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,'')",
                 (
                     payload["id"],
                     room,
@@ -1722,10 +1802,32 @@ class ConversationStore:
                     fingerprint,
                     encoded,
                     int(expected),
+                    state,
                     now,
                     now,
                 ),
             )
+            if contact_name is not None:
+                db.execute(
+                    "INSERT OR REPLACE INTO contact_messages "
+                    "(id, room, peer, device, created) VALUES (?,?,?,?,?)",
+                    (payload["id"], room, peer, contact_name, now),
+                )
+                db.execute(
+                    "DELETE FROM contact_messages WHERE created<?",
+                    (now - RECENT_SECONDS,),
+                )
+                db.execute(
+                    "DELETE FROM contact_messages WHERE room=? AND peer=? "
+                    "AND rowid NOT IN (SELECT rowid FROM contact_messages "
+                    "WHERE room=? AND peer=? ORDER BY created DESC, rowid DESC LIMIT 20)",
+                    (room, peer, room, peer),
+                )
+                db.execute(
+                    "DELETE FROM contact_messages WHERE rowid NOT IN "
+                    "(SELECT rowid FROM contact_messages "
+                    "ORDER BY created DESC, rowid DESC LIMIT 200)"
+                )
             if expected:
                 db.execute(
                     "UPDATE expectations SET consumed=1 WHERE id=?",
@@ -1735,7 +1837,228 @@ class ConversationStore:
                     "UPDATE outbound_grants SET state='completed' WHERE id=? AND state='sent'",
                     (payload["reply_to"],),
                 )
-            return {"id": payload["id"], "state": "queued", "duplicate": False}
+            return {"id": payload["id"], "state": state, "duplicate": False}
+
+    @staticmethod
+    def _queue_full(db, agent_id: str) -> bool:
+        """True when this device, or this agent, has all the messages it may take."""
+        active, local_active = db.execute(
+            "SELECT count(*), coalesce(sum(agent_id=?),0) FROM tasks WHERE state IN "
+            "('queued','running','waiting_answer','reply_pending')",
+            (agent_id,),
+        ).fetchone()
+        return active >= MAX_ACTIVE or local_active >= MAX_AGENT_ACTIVE
+
+    def held(self, room: str, peers: list[str]) -> list[dict]:
+        """Messages held for the owner from these peers, newest first (#3071)."""
+        keys = set(peers)
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id, peer, agent_name, agent_id, payload, created FROM tasks "
+                "WHERE room=? AND state='held' ORDER BY created DESC, rowid DESC",
+                (room,),
+            ).fetchall()
+        out = []
+        for row in rows:
+            if row["peer"] in keys:
+                payload = json.loads(row["payload"])
+                out.append(
+                    {
+                        "id": row["id"],
+                        "peer": row["peer"],
+                        "agent": row["agent_name"],
+                        "agent_id": row["agent_id"],
+                        "text": payload["content"][:RECENT_CHARS],
+                        "chars": len(payload["content"]),
+                        "at": row["created"],
+                        "expires": payload["expires_at"],
+                    }
+                )
+        return out
+
+    def release_held(self, task_id: str) -> bool:
+        """Queue a held message the owner accepted, unless its deadline has passed.
+
+        It keeps waiting when its agent's queue is full (RelayError)."""
+        now = int(time.time())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT agent_id FROM tasks WHERE id=? AND state='held'", (task_id,)
+            ).fetchone()
+            if row and self._queue_full(db, row["agent_id"]):
+                raise RelayError("receiving agent queue is full")
+            return bool(
+                db.execute(
+                    "UPDATE tasks SET state='queued', updated=? WHERE id=? "
+                    "AND state='held' "
+                    "AND coalesce(json_extract(payload,'$.expires_at'),0)>?",
+                    (now, task_id, now),
+                ).rowcount
+            )
+
+    def note_refused(
+        self,
+        room: str,
+        peer: str,
+        payload: dict,
+        agent_name: str,
+        device_name: str = "",
+    ) -> None:
+        """Keep a contact's refused message for the Recent list, in bounded space."""
+        self._scope(room, peer)
+        now = int(time.time())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "INSERT OR IGNORE INTO contact_refusals "
+                "(id, room, peer, agent_name, text, created) VALUES (?,?,?,?,?,?)",
+                (
+                    payload["id"],
+                    room,
+                    peer,
+                    agent_name,
+                    payload["content"],
+                    now,
+                ),
+            )
+            db.execute(
+                "DELETE FROM contact_refusals WHERE created<?",
+                (now - RECENT_SECONDS,),
+            )
+            db.execute(
+                "DELETE FROM contact_messages WHERE created<?",
+                (now - RECENT_SECONDS,),
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO contact_messages "
+                "(id, room, peer, device, created) VALUES (?,?,?,?,?)",
+                (payload["id"], room, peer, device_name, now),
+            )
+            db.execute(
+                "DELETE FROM contact_messages WHERE room=? AND peer=? "
+                "AND rowid NOT IN (SELECT rowid FROM contact_messages "
+                "WHERE room=? AND peer=? ORDER BY created DESC, rowid DESC LIMIT 20)",
+                (room, peer, room, peer),
+            )
+            db.execute(
+                "DELETE FROM contact_messages WHERE rowid NOT IN "
+                "(SELECT rowid FROM contact_messages "
+                "ORDER BY created DESC, rowid DESC LIMIT 200)"
+            )
+            db.execute(
+                "DELETE FROM contact_refusals WHERE room=? AND peer=? AND rowid NOT IN "
+                "(SELECT rowid FROM contact_refusals WHERE room=? AND peer=? "
+                "ORDER BY created DESC, rowid DESC LIMIT ?)",
+                (room, peer, room, peer, REFUSALS_PER_PEER),
+            )
+            db.execute(
+                "DELETE FROM contact_refusals WHERE rowid NOT IN "
+                "(SELECT rowid FROM contact_refusals "
+                "ORDER BY created DESC, rowid DESC LIMIT ?)",
+                (REFUSALS_KEPT,),
+            )
+
+    def recent_from_contacts(
+        self, room: str, peers: list[str], limit: int = 20
+    ) -> list[dict]:
+        """The newest messages from these contacts, each with what became of it.
+
+        Kind "message" rows from current contacts and bounded contact snapshots,
+        plus refusals, all from the last day. Text is cut to RECENT_CHARS.
+        """
+        marks = ",".join("?" * len(peers))
+        task_filter = (
+            f"tasks.peer IN ({marks}) OR tasks.id IN "
+            "(SELECT id FROM contact_messages WHERE room=tasks.room)"
+            if peers
+            else "tasks.id IN (SELECT id FROM contact_messages WHERE room=tasks.room)"
+        )
+        refusal_filter = (
+            f"cr.peer IN ({marks}) OR cr.id IN "
+            "(SELECT id FROM contact_messages WHERE room=cr.room)"
+            if peers
+            else "cr.id IN (SELECT id FROM contact_messages WHERE room=cr.room)"
+        )
+        since = int(time.time()) - RECENT_SECONDS
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id, peer, agent_name AS agent, "
+                "coalesce((SELECT device FROM contact_messages cm "
+                "WHERE cm.id=tasks.id AND cm.room=tasks.room), '') AS device, "
+                f"substr(json_extract(payload, '$.content'), 1, {RECENT_CHARS}) "
+                "AS text, "
+                "created AS at, state, 'task' AS source, rowid AS seq FROM tasks "
+                f"WHERE tasks.room=? AND ({task_filter}) AND tasks.created>=? "
+                "AND json_extract(tasks.payload, '$.kind')='message' "
+                "UNION ALL "
+                "SELECT cr.id, cr.peer, cr.agent_name, coalesce(cm.device, ''), "
+                f"substr(cr.text, 1, {RECENT_CHARS}), cr.created, '', 'refusal', cr.rowid "
+                "FROM contact_refusals cr LEFT JOIN contact_messages cm "
+                "ON cm.id=cr.id AND cm.room=cr.room "
+                f"WHERE cr.room=? AND ({refusal_filter}) "
+                "AND cr.created>=? AND cr.id NOT IN (SELECT id FROM tasks) "
+                "ORDER BY at DESC, seq DESC LIMIT ?",
+                (
+                    room,
+                    *peers,
+                    since,
+                    room,
+                    *peers,
+                    since,
+                    limit,
+                ),
+            ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "peer": row["peer"],
+                "device": row["device"],
+                "agent": row["agent"],
+                "text": row["text"],
+                "at": row["at"],
+                "outcome": (
+                    "refused"
+                    if row["source"] == "refusal"
+                    else RECENT_OUTCOMES.get(row["state"], f"unknown:{row['state']}")
+                ),
+            }
+            for row in rows
+        ]
+
+    def contact_message(
+        self, room: str, peers: list[str], message_id: str
+    ) -> str | None:
+        """The full text of a contact's message while the Recent list shows it."""
+        marks = ",".join("?" * len(peers))
+        task_filter = (
+            f"tasks.peer IN ({marks}) OR tasks.id IN "
+            "(SELECT id FROM contact_messages WHERE room=tasks.room)"
+            if peers
+            else "tasks.id IN (SELECT id FROM contact_messages WHERE room=tasks.room)"
+        )
+        refusal_filter = (
+            f"cr.peer IN ({marks}) OR cr.id IN "
+            "(SELECT id FROM contact_messages WHERE room=cr.room)"
+            if peers
+            else "cr.id IN (SELECT id FROM contact_messages WHERE room=cr.room)"
+        )
+        since = int(time.time()) - RECENT_SECONDS
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT json_extract(tasks.payload, '$.content') AS text FROM tasks "
+                f"WHERE tasks.id=? AND tasks.room=? AND ({task_filter}) AND tasks.created>=? "
+                "AND json_extract(tasks.payload, '$.kind')='message'",
+                (message_id, room, *peers, since),
+            ).fetchone()
+            if row is None:
+                row = db.execute(
+                    "SELECT cr.text FROM contact_refusals cr "
+                    f"WHERE cr.id=? AND cr.room=? AND ({refusal_filter}) AND cr.created>=? "
+                    "AND cr.id NOT IN (SELECT id FROM tasks)",
+                    (message_id, room, *peers, since),
+                ).fetchone()
+        return None if row is None else row["text"]
 
     def task(
         self, task_id: str, *, room: str | None = None, peer: str | None = None
@@ -1758,8 +2081,9 @@ class ConversationStore:
                 dict(r)
                 for r in db.execute(
                     "SELECT id, peer, room FROM tasks WHERE agent_id=? AND state='queued' "
+                    "AND coalesce(json_extract(payload,'$.expires_at'),0)>? "
                     "ORDER BY created, rowid LIMIT ?",
-                    (agent_id, MAX_AGENT_ACTIVE),
+                    (agent_id, int(time.time()), MAX_AGENT_ACTIVE),
                 )
             ]
 
@@ -1793,10 +2117,16 @@ class ConversationStore:
             raise RelayError("invalid conversation queue deadline")
         now = int(time.time())
         with self._connect() as db:
+            db.execute(
+                "DELETE FROM contact_refusals WHERE created<?", (now - RECENT_SECONDS,)
+            )
             return db.execute(
-                "UPDATE tasks SET state='failed', detail='receiving queue deadline exceeded', updated=? "
-                "WHERE state='queued' AND (created<? OR coalesce(json_extract(payload,'$.expires_at'),0)<=?)",
-                (now, now - max_age, now),
+                "UPDATE tasks SET state='failed', detail=?, updated=? "
+                "WHERE (state='queued' AND "
+                "(updated<? OR coalesce(json_extract(payload,'$.expires_at'),0)<=?)) "
+                "OR (state='held' AND "
+                "coalesce(json_extract(payload,'$.expires_at'),0)<=?)",
+                (EXPIRED_DETAIL, now, now - max_age, now, now),
             ).rowcount
 
     def transition(self, task_id: str, state: str, *, detail: str = "") -> bool:
@@ -1813,6 +2143,13 @@ class ConversationStore:
                 query = (
                     "UPDATE tasks SET state=?, detail=?, updated=? WHERE id=? "
                     "AND state IN ('queued','waiting_answer')"
+                )
+            elif state in TERMINAL:
+                # A held message (#3071) is declined, cancelled or expires; never runs.
+                query = (
+                    "UPDATE tasks SET state=?, detail=?, updated=? WHERE id=? "
+                    "AND state IN ('queued','running','waiting_answer',"
+                    "'reply_pending','held')"
                 )
             return bool(
                 db.execute(query, (state, detail, int(time.time()), task_id)).rowcount

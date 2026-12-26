@@ -462,20 +462,62 @@ def _card_data(snap: dict, overview: Optional[dict]) -> dict:
             for row in snap["missed"]
         ],
         "expected": [row["route"] for row in snap["contacts"]],
+        "guests": [dict(row) for row in snap.get("guests") or []],
+        "agent": snap.get("agent") or "",
+        "network_manual": bool(snap.get("network_manual")),
         "blocked": [{"route": row["route"], "device": row["device"]} for row in snap["blocked"]],
         "contacts": [
             {
                 "key": peer["key"],
                 "device": peer["device"],
                 "route": contact_route_hex(peer["key"]),
+                # An older daemon may send none of these; they read as agents.
+                "trust": peer.get("trust", "agents"),
+                "held": [
+                    {
+                        "id": row["id"],
+                        "agent": row["agent"],
+                        "text": row["text"],
+                        "at": row["at"],
+                        "left": max(0, int(row["expires"] - time.time())),
+                    }
+                    for row in peer.get("held", [])
+                ],
+                "waiting": peer.get("waiting", 0),
                 "agents": [dict(agent) for agent in peer["agents"]],
             }
             for peer in snap.get("allow") or []
         ],
+        "recent": [
+            {
+                "id": row["id"],
+                "device": row["device"],
+                "agent": row["agent"],
+                "text": row["text"],
+                "at": row["at"],
+                "outcome": row["outcome"],
+            }
+            for row in snap.get("recent") or []
+        ],
+        "recent_error": bool(snap.get("recent_error")),
     }
 
+# Settings' buttons for a contact's trust, each with its level and name (#3071).
+_TRUST_ACTIONS = {
+    "always_allow": ("open", "Always Allow"),
+    "allow_some": ("agents", "Allow Some Agents"),
+    "ask_me": ("ask", "Ask Me"),
+}
+_TRUST_LINES = {
+    "open": "Always Allow: straight to any of your agents, nobody is asked.",
+    "agents": "Allow Some Agents: only the agents you allow below.",
+    "ask": "Ask Me: new messages wait for you first.",
+}
 _KNOCK_ROW_ACTIONS = {
-    "ringing": ["accept", "reject", "block"],
+    "held": ["accept_message", "decline_message"],
+    "held_cut": ["decline_message"],  # never accept what is not all on screen
+    "ringing": ["accept", "accept_once", "reject", "block"],
+    "guest": ["end_guest"],
     "call": ["stop"],
     "missed": ["knock_back", "block", "delete"],
     "blocked": ["unblock"],
@@ -517,10 +559,26 @@ class ConnectKnocksPanel:
         ]
         if not snap["online"]:
             panel["notice"] = "This device is offline: knocks cannot reach it."
-        rows = []
+        allow = snap.get("allow") or []
+        manual, agent = bool(snap.get("network_manual")), snap.get("agent")
+        rows, actions = [], dict(_KNOCK_ROW_ACTIONS)
+        if not agent:  # Let In Once always names its one agent (#3073)
+            actions["ringing"] = [a for a in actions["ringing"] if a != "accept_once"]
         for row in snap["ringing"]:
             rows.append(("ringing", row["id"], row["device"], f"device ID {row['fingerprint']}"
-                         f" · {_clock(row['left'])} left · \"{_quote(row['text'])}\"", "Ringing"))
+                         f" · {_clock(row['left'])} left · \"{_quote(row['text'])}\""
+                         + (f" · Let In Once: {agent}, for one hour" if agent else ""), "Ringing"))
+        now = int(time.time())
+        for peer in allow:
+            for row in peer.get("held") or []:
+                cut = row.get("chars", 0) > len(row["text"]) or len(row["text"]) > 200
+                kind = "held_cut" if cut else "held"
+                rows.append((
+                    kind, row["id"], peer["device"],
+                    f"for {row['agent']} · {_clock(int(row['expires']) - now)} left · \"{_quote(row['text'])}\""
+                    + (" · Read all of it to accept it: Knocks in an agent's session panel." if cut else ""),
+                    "Waiting For You",
+                ))
         for row in snap["calls"]:
             state = (f"Ringing {_clock(row['left'])}" if row["state"] == "ringing"
                      else f"Redialing, next in {_clock(row['left'])}")
@@ -534,18 +592,40 @@ class ConnectKnocksPanel:
         for row in snap["contacts"]:
             rows.append(("contact", row["route"], row["route"],
                          "First knock accepted" if row["expected"] else "", "Contacts"))
-        allow = snap.get("allow") or []
+        for row in snap.get("guests") or []:
+            rows.append((
+                "guest", row["route"], row["device"],
+                f"{row['agent']} · {_clock(row['left'])} left", "In For An Hour",
+            ))
         panel["rows"] = [
             {
-                "id": f"{kind}:{key}",
+                "id": f"{kind.removesuffix('_cut')}:{key}",
                 "label": label or "Unknown Device",
                 "detail": detail,
                 "group": group,
                 "current": False,
                 "badges": [],
-                "actions": _KNOCK_ROW_ACTIONS[kind],
+                "actions": actions[kind],
             }
             for kind, key, label, detail, group in rows
+        ] + [
+            {
+                "id": f"trust:{peer['key']}",
+                "label": "Who Sees Their Messages First",
+                "detail": _TRUST_LINES[peer.get("trust", "agents")]
+                + (
+                    " Network trust is manual, so only the agents you allow count."
+                    if manual and peer.get("trust") == "open" else ""
+                ),
+                "group": f"Allow {peer['device']}",
+                "current": False,
+                "badges": [],
+                "actions": [
+                    name for name, (level, _label) in _TRUST_ACTIONS.items()
+                    if level != peer.get("trust", "agents")
+                ],
+            }
+            for peer in allow
         ] + [
             {
                 "id": f"allow:{peer['key']}:{agent['name']}",
@@ -558,21 +638,27 @@ class ConnectKnocksPanel:
                 "actions": ["disallow" if agent["allowed"] else "allow"],
             }
             for peer in allow
+            if manual or peer.get("trust") != "open"  # an open contact reaches every agent
             for agent in peer["agents"]
         ]
         if not allow:
             panel["empty_groups"] = [{"group": "Allow", "reason": ALLOW_EMPTY}]
         panel["row_actions"] = [
             {"id": "accept", "label": "Accept"},
+            {"id": "accept_once", "label": "Let In Once"},
             {"id": "knock_back", "label": "Knock Back"},
             {"id": "reject", "label": "Reject", "confirm": True},
             {"id": "block", "label": "Block", "confirm": True},
             {"id": "stop", "label": "Stop"},
+            {"id": "end_guest", "label": "End Now"},
             {"id": "delete", "label": "Delete"},
             {"id": "unblock", "label": "Unblock"},
             {"id": "unexpect", "label": "Remove"},
             {"id": "allow", "label": "Allow"},
             {"id": "disallow", "label": "Remove"},
+            {"id": "accept_message", "label": "Accept"},
+            {"id": "decline_message", "label": "Decline"},
+            *({"id": name, "label": label} for name, (_level, label) in _TRUST_ACTIONS.items()),
         ]
         if snap["missed"]:
             panel["toolbar_actions"] = [{"id": "clear", "label": "Clear Missed"}]
@@ -615,6 +701,16 @@ class ConnectKnocksPanel:
         return ok_result(f"{peer['device']} {verb} message {name}.", panel=fresh)
 
     async def act(self, ctx: Any, action: str, payload: dict) -> dict:
+        if action == "message":
+            # One Recent row's full text; the card itself shows only the cut preview.
+            result = await ctx.hub_knocks(
+                "message", {"id": str(payload.get("id") or "")}
+            )
+            found = result.get("message") if isinstance(result, dict) else None
+            text = found.get("text") if isinstance(found, dict) else None
+            if not isinstance(text, str):
+                return error_result("This message is no longer kept.")
+            return ok_result(text)
         if action in ("allow", "disallow"):
             return await self._allow(ctx, action, payload)
         if action == "knock":
@@ -635,13 +731,28 @@ class ConnectKnocksPanel:
                 if match is None:
                     return error_result("That is not a contact route.", {field: "domain/c/16 hex"})
                 args = {"route": match.group(1).lower()}
-        elif action in ("accept", "reject", "block", "stop", "delete", "unblock", "unexpect", "knock_back"):
+        elif action in (
+            "accept", "accept_once", "reject", "block", "stop", "delete", "unblock",
+            "unexpect", "knock_back", "end_guest",
+        ):
             kind, _, key = str(payload.get("id") or "").partition(":")
             if action not in _KNOCK_ROW_ACTIONS.get(kind, ()):
                 raise PanelError("that knock is gone", status=404)
             args = {"id": key} if kind in ("ringing", "missed") else {"route": key}
+            if action == "accept_once" and payload.get("agent"):
+                args["agent"] = str(payload["agent"])
             if action == "knock_back":
                 args["text"] = KNOCK_BACK_TEXT
+        elif action == "trust":
+            args = {
+                "key": str(payload.get("key") or ""),
+                "level": str(payload.get("level") or ""),
+            }
+        elif action in _TRUST_ACTIONS:
+            key = str(payload.get("id") or "").removeprefix("trust:")
+            action, args = "trust", {"key": key, "level": _TRUST_ACTIONS[action][0]}
+        elif action in ("accept_message", "decline_message"):
+            args = {"id": str(payload.get("id") or "").removeprefix("held:")}
         else:
             raise unknown_action(self.name, action)
         result = await ctx.hub_knocks(action, args)
@@ -652,7 +763,9 @@ class ConnectKnocksPanel:
         if not isinstance(text, str) or text.startswith("connect:"):
             reason = (text or "").removeprefix("connect:").strip() or "Try again."
             return error_result(reason[:1].upper() + reason[1:], panel=fresh)
-        return ok_result(text[:1].upper() + text[1:] + ".", panel=fresh)
+        # The hub's line may already end in a period (trust, accept, decline).
+        line = text[:1].upper() + text[1:]
+        return ok_result(line if line.endswith(".") else line + ".", panel=fresh)
 
 
 # ----------------------------------------------------------------- halt

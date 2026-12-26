@@ -118,6 +118,11 @@ addressed as `agent@device`, under the same trust and hub rules.
   human answer. No device opens its agents. This is the Codex model, kept for
   people who want it.
 
+A **contact** (a device whose knock was accepted) also has a level of its own
+(#3071): `agents` (the start), `open` (it may message every agent) or `ask`
+(each message waits for the owner). It is about messages only: a contact never
+opens an agent, at any level. A network on `manual` overrides a contact's `open`.
+
 **Members.** Every device on a network approves every other. A join by code
 approves only the pair, so devices tell each other: each sends the members it
 approved a signed list of the devices a person on it accepted (by code, or by

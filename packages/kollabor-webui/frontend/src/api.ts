@@ -669,7 +669,15 @@ export type NetworkGroup = {
 };
 
 /** What an agent here says about knocks on this device; names and this device's own lines, never a stranger's text. */
-export type KnockSummary = { ringing: string[]; missed: number; notices: { at: number; text: string }[] };
+export type KnockSummary = {
+  ringing: string[];
+  missed: number;
+  notices: { at: number; text: string }[];
+  /** Devices with a message waiting, newest first; absent when none waits (#3071). */
+  asks?: string[];
+  /** How many messages wait; absent when none does (#3071). */
+  waiting?: number;
+};
 
 /** This computer's relay name and the agents on other computers; `remote` is empty off a network.
  * `live: false`: no local agent answered the network probe, so `remote` is the last roster seen.

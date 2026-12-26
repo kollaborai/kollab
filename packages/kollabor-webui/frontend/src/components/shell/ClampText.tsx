@@ -31,6 +31,7 @@ export function ClampText({ text, title, lines = 3, className }: { text: string;
     <div
       ref={ref}
       data-full-text={text}
+      tabIndex={cut && !open ? 0 : undefined} // focus opens the hover card, so a keyboard reads the rest too
       onClick={() => {
         if (window.matchMedia("(pointer: coarse)").matches && (cut || open)) setOpen((value) => !value);
       }}

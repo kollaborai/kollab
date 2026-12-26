@@ -294,7 +294,11 @@ CONNECT_SUBCOMMANDS = [
         "status", "", "Show network, this device, contact route, online agents"
     ),
     SubcommandInfo("name", "<name>", "Name this device"),
-    SubcommandInfo("trust", "open|agents|manual", "Trust level for this network"),
+    SubcommandInfo(
+        "trust",
+        "open|agents|manual",
+        "Trust level for this network; <device> open|agents|ask for one contact",
+    ),
     SubcommandInfo(
         "knock", '<route> "text"', "Ring a stranger's contact route; redials for an hour"
     ),
@@ -19733,7 +19737,7 @@ class HubPlugin(BasePlugin):
             return {}
         summary = result.get("summary") if isinstance(result, dict) else None
         if not isinstance(summary, dict) or not any(
-            summary.get(name) for name in ("ringing", "missed", "notices")
+            summary.get(name) for name in ("ringing", "missed", "notices", "waiting")
         ):
             return {}
         return summary

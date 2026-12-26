@@ -252,6 +252,11 @@ def _noop(*_args, **_kwargs):
     return None
 
 
+def _unwired(*_args, **_kwargs):
+    """Let In Once and End Now refuse where nothing wired them, never a no-op."""
+    raise RelayError("Let In Once is not available here")
+
+
 class KnockService:
     """The device side of knocks. Runs in the process that owns the relay connection."""
 
@@ -267,8 +272,12 @@ class KnockService:
         links_changed: Callable[[], Any] = _noop,
         setting: Callable[[str, Any], Any] = lambda _name, default: default,
         clock: Callable[[], float] = time.time,
+        bind_guest: Callable[[str, str, str], Callable[[], None]] = _unwired,
+        end_guest: Callable[[str], Any] = _unwired,
     ):
         self.client = client
+        self._bind_guest = bind_guest
+        self._end_guest = end_guest
         self.store = KnockStore(path)
         self.ringing: dict[str, Ringing] = {}
         self.calls: dict[str, Call] = {}  # by route: one call per route
@@ -470,6 +479,45 @@ class KnockService:
             logger.debug("links not declared after an accept; the refresh retries")
         how = f"{entry.device} knocked and was accepted, as expected" if expected else f"accepted {entry.device}"
         return f"{how}. /connect allow {entry.device} <agent> lets it message one of your agents"
+
+    async def _accept_once(self, entry: Ringing, agent_name: str) -> str:
+        """Let the device in for one hour, for one agent, saved nowhere (#3073)."""
+        try:
+            undo = self._bind_guest(entry.key, entry.device, agent_name)
+        except RelayError as exc:  # the knock keeps ringing
+            if getattr(exc, "code", "") == "name_taken":
+                return f"connect: {entry.device} is already on this network"
+            return f"connect: {exc}"
+        except OSError:
+            return (
+                f"connect: could not save {entry.device} for one hour; "
+                "it is still ringing"
+            )
+        try:
+            result = await self._send_answer(entry, "accept")
+        except BaseException:  # cancelled mid-answer: nobody was let in
+            undo()
+            raise
+        if result != "answered":
+            undo()
+            if result == "busy":  # the knock keeps ringing: try again
+                return (
+                    f"connect: the accept to {entry.device} could not be sent; "
+                    "try again"
+                )
+            self.ringing.pop(entry.id, None)
+            return f"connect: {entry.device} hung up before the accept reached it"
+        if self.ringing.pop(entry.id, None) is None:  # rejected or blocked meanwhile
+            undo()
+            return f"connect: the knock from {entry.device} was already answered"
+        try:
+            await self._links_changed()
+        except Exception:
+            logger.debug("links not declared after a guest was let in")
+        return (
+            f"{entry.device} can message {agent_name} for one hour; "
+            "it is not added to your Knock List"
+        )
 
     def _result(self, frame: dict[str, Any]) -> None:
         knock_id, result = frame.get("id"), frame.get("result")
@@ -724,6 +772,19 @@ class KnockService:
             store.muted[contact_route_hex(entry.key)] = int(self._clock()) + REJECT_MUTE_SECONDS
             store.save()
             return f"rejected {entry.device}"
+        if action == "accept_once":
+            entry = self.ringing.get(args.get("id"))
+            if entry is None:
+                return "connect: that knock is no longer ringing"
+            return await self._accept_once(entry, args.get("agent") or agent)
+        if action == "end_guest":
+            try:
+                device = await self._end_guest(args.get("route"))
+            except (RelayError, OSError):
+                return "connect: could not end that guest now; try again"
+            if device is None:
+                return "connect: that guest is no longer let in"
+            return f"{device} is no longer let in"
         if action == "block":
             entry = self.ringing.pop(args.get("id"), None)
             missed = self._missed(args.get("id"))

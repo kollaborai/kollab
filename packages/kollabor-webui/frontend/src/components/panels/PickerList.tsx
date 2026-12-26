@@ -242,10 +242,12 @@ export function PickerList({
                   {row.detail ? (
                     <span
                       className={cn(
-                        "text-muted-foreground font-mono text-[11px] leading-relaxed",
-                        panel.panel === "llm" && row.group === "ACP Agents"
-                          ? "block min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"
-                          : "overflow-x-auto whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] pr-6 [scrollbar-width:none]",
+                        "text-muted-foreground text-[11px] leading-relaxed",
+                        panel.panel === "connect-knocks"
+                          ? "min-w-0 break-words" // sentences and people's messages: all of it, before Accept
+                          : panel.panel === "llm" && row.group === "ACP Agents"
+                          ? "block min-w-0 overflow-hidden font-mono text-ellipsis whitespace-nowrap"
+                          : "overflow-x-auto font-mono whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] pr-6 [scrollbar-width:none]",
                       )}
                       title={row.detail}
                     >
