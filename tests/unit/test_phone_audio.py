@@ -261,7 +261,7 @@ async def test_call_revocation_disconnect_and_timeout(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_call_routes_are_narrow(tmp_path):
-    """The real HTTP gate lets a phone reach only create, status, events and stop."""
+    """The real HTTP gate lets a phone reach only create, status, events and stop, and the voice settings (#3638)."""
     import secrets
 
     from kollabor_engine.phone_link import PhoneLink, PhoneLinkError
@@ -272,11 +272,12 @@ async def test_call_routes_are_narrow(tmp_path):
         ("GET", "/voice/sessions/abc"),
         ("GET", "/voice/sessions/abc/events"),
         ("DELETE", "/voice/sessions/abc"),
-    ]
-    denied = [
         ("GET", "/voice/settings"),
         ("PUT", "/voice/settings"),
+    ]
+    denied = [
         ("GET", "/voice/settings/prompt"),
+        ("PUT", "/voice/settings/prompt"),
         ("POST", "/voice/sessions/abc/join"),
         ("POST", "/voice/sessions/abc/turns"),
         ("POST", "/voice/sessions/abc/turns/t1/interrupted"),
