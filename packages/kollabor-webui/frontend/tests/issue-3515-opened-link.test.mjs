@@ -26,6 +26,14 @@ describe("opened phone links", () => {
     expect(app.localStorage.getItem("kollab.phone.directory")).toBe("https://kollabor.ai/relay/v1/phone/");
     expect(app.document.head.children[0].src).toBe("./loader.js");
   });
+  it("says that a code has expired instead of dropping it", async () => {
+    const app = setup(); app.opened(invite.replace("253402300799&review=1", "1700000000"));
+    expect(app.text()).toContain("Where Your Messages Go");
+    await app.click("Agree and Continue");
+    expect(app.text()).toContain("This QR code has expired. Create a new one on your computer.");
+    expect(app.text()).toContain("Scan QR Code Instead");
+    expect(app.localStorage.getItem("kollab.phone.directory")).toBeNull();
+  });
   it("asks consent for a link that started the app, before the page could hear of it", () => {
     const app = setup(false, "", { "kollab.phone.opened-link": invite });
     expect(app.text()).toContain("Where Your Messages Go");
