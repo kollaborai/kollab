@@ -4365,6 +4365,11 @@ class RelayAgentBridge:
                 self.store.transition(
                     record["id"], "failed", detail="could not settle the request"
                 )
+            if record["peer"] in self._state().state.guests:
+                try:
+                    await self._drop_guest(record["peer"])
+                except Exception:
+                    logger.warning("could not end a finished guest conversation")
             return
         # The recorded binding wins over the sender's self-reported name.
         from_device = (
