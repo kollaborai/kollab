@@ -7132,21 +7132,21 @@ class HubPlugin(BasePlugin):
                 await asyncio.sleep(interval)
                 if self._identity:
                     assert self._presence is not None
-                    # Ensure session_log is set (may not have been ready at first publish)
-                    if not self._identity.session_log:
-                        llm_svc = (
-                            self.event_bus.get_service("llm_service")
-                            if self.event_bus
-                            else None
+                    # The open chat's file: New Chat, /resume and /branch change it (#3592),
+                    # and it may not have been ready at the first publish.
+                    llm_svc = (
+                        self.event_bus.get_service("llm_service")
+                        if self.event_bus
+                        else None
+                    )
+                    if (
+                        llm_svc
+                        and hasattr(llm_svc, "conversation_logger")
+                        and llm_svc.conversation_logger
+                    ):
+                        self._identity.session_log = str(
+                            llm_svc.conversation_logger.session_file
                         )
-                        if (
-                            llm_svc
-                            and hasattr(llm_svc, "conversation_logger")
-                            and llm_svc.conversation_logger
-                        ):
-                            self._identity.session_log = str(
-                                llm_svc.conversation_logger.session_file
-                            )
                     self._refresh_presence_model()
                     self._presence.heartbeat()
 
