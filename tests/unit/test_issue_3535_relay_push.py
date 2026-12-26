@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import secrets
+from types import SimpleNamespace
 
 import h2.config
 import h2.connection
@@ -18,7 +19,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa, utils
 from nacl.signing import SigningKey
 
-from plugins.hub import push_sender
+from plugins.hub import push_sender, relay_backend
 from plugins.hub import relay_service as relay
 from plugins.hub.push_sender import PushConfig, PushSender, load_config
 
@@ -232,8 +233,10 @@ async def test_google_grant_and_unregistered():
 
 
 @pytest.mark.asyncio
-async def test_slow_delivery_does_not_block_frames_and_quota():
-
+async def test_slow_delivery_does_not_block_frames_and_quota(monkeypatch):
+    # The relay counts in fixed windows of ten minutes; none may end during the test.
+    clock = SimpleNamespace(monotonic=lambda: 1000.0)
+    monkeypatch.setattr(relay_backend, "time", clock)
     app = relay.create_app(
         relay.RelayConfig("https://relay.example", "a" * 32, dev_in_memory=True)
     )
