@@ -11,7 +11,7 @@ PhoneLink's fetch transport cannot carry a browser WebSocket. The Terminal view 
 Carry Terminal WebSocket frames over the existing encrypted PhoneLink session, keep terminal receives in the stream lane, and make the HTTP fallback cancelable and correctly ordered. The tunnel only admits the engine's session terminal route; it is not a general WebSocket proxy.
 
 ## What people see
-PhoneLink Terminal tabs connect and exchange shell input and output while other app views remain available. LAN and older peers retain the HTTP socket fallback.
+PhoneLink Terminal tabs connect and exchange shell input and output while other app views remain available. LAN browser terminals use the Web UI's `/engine` WebSocket proxy; the HTTP socket fallback remains for PhoneLink transports that do not carry WebSockets.
 
 ## Contract
 - `WS_OPEN`, `WS_MSG` and `WS_CLOSE` are encrypted phone session packet operations, each keyed by a random 32-character stream id.

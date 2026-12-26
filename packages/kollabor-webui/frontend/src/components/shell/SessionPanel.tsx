@@ -591,6 +591,11 @@ export function SessionPanel({
         </div>
         {action}
       </div>
+      {session.provider === "acp" && (
+        <p className="text-muted-foreground break-words">
+          {session.protocol ?? "ACP protocol: unknown"}
+        </p>
+      )}
       {session.acp_waiting && <p className="text-amber-600">Waiting for Approval</p>}
       {status && <p className={statusError ? "text-destructive break-words" : "text-muted-foreground break-words"}>{status}</p>}
       <div className="flex flex-col gap-0.5" role="group" aria-label="Session view">

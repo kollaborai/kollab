@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SidebarMenu, SidebarTrigger } from "@/components/ui/sidebar";
+import { FileAnchor, FileLink, FileLinksContext, fileUrlTransform, useFileLinks } from "@/components/code/file-links";
 import { cn } from "@/lib/utils";
 import { RecoveredChatPart } from "@/chat-stream-parts";
 import { SessionPanel, type SessionView } from "./SessionPanel";
@@ -29,8 +30,10 @@ type DeliveryFailure = Pick<InputRequest, "id" | "text" | "attachments"> & { tar
 // Room posts may contain Markdown. Never load embedded media from a peer.
 const RoomAnswerText = memo(function RoomAnswerText({ text }: { text: string }) {
   return <div className="space-y-2 text-sm leading-relaxed [overflow-wrap:anywhere] [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-auto [&_ul]:list-disc [&_ul]:pl-5">
-    <Markdown skipHtml components={{ img: ({ alt }) => alt ?? null,
-      a: ({ children, href }) => <a className="underline" href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
+    <Markdown skipHtml urlTransform={fileUrlTransform} components={{ img: ({ alt }) => alt ?? null,
+      a: ({ children, href }) => <FileAnchor className="underline" href={href} target="_blank" rel="noopener noreferrer">{children}</FileAnchor>,
+      // A code block's text ends with a line break, so only inline code reads as a file name.
+      code: ({ children, className }) => <FileLink name={children}><code className={className}>{children}</code></FileLink>,
     }}>{text}</Markdown>
   </div>;
 });
@@ -224,6 +227,14 @@ export function RoomChat({
   const [sheet, setSheet] = useState(false);
   const [status, setStatus] = useState("");
   const target = peers[selected].session;
+  // Each agent's messages open files from that agent's own folder.
+  const showFiles = (member: number) => { setSelected(member); setView("code"); };
+  const fileLinks = [
+    useFileLinks({ sessionId: room.members[0].id, workspace: first.session?.workspace ?? "",
+      running: first.snapshot.running, onShow: () => showFiles(0) }),
+    useFileLinks({ sessionId: room.members[1].id, workspace: second.session?.workspace ?? "",
+      running: second.snapshot.running, onShow: () => showFiles(1) }),
+  ];
   const shown = !target || (!target.workspace && ["code", "git", "terminal"].includes(view)) ? "chat" : view;
   const supportsImages = peers.every(({ session }) => session && (
     session.supports_vision ?? profiles.find((p) => p.name === session.profile)?.supports_vision ?? true
@@ -414,7 +425,7 @@ export function RoomChat({
             </header>}
             {line.images?.map(({ sessionId, url }, i) =>
               <RecoveredChatPart key={i} part={{ type: "image", url }} sessionId={sessionId} />)}
-            {!human ? <RoomAnswerText text={line.text} />
+            {!human ? <FileLinksContext.Provider value={fileLinks[author]}><RoomAnswerText text={line.text} /></FileLinksContext.Provider>
               : <div className="text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{line.text}</div>}
             {human && <span className="text-muted-foreground mt-1 block text-xs">
               {room.members.map((m, i) => {

@@ -38,6 +38,7 @@ from livekit.agents import (
     Agent,
     AgentSession,
     APIError,
+    StopResponse,
     inference,
     llm,
     stt,
@@ -48,6 +49,7 @@ from livekit.agents.language import LanguageCode
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, NOT_GIVEN
 from livekit.agents.voice import room_io
 from livekit.agents.voice.agent_activity import _SpeechHandleContextVar
+from livekit.agents.voice.transcription.filters import filter_emoji, filter_markdown
 from livekit.plugins import silero
 
 from kollabor_voice.turn_errors import rejected_detail
@@ -66,6 +68,9 @@ GREETING = "Greet the user briefly and ask what they want to talk about."
 # A reply quiet this long hands the floor back (#388): its turn runs on, the rest
 # is said once nobody speaks, and words said in the quiet get an answer of their own.
 HAND_BACK_S = 3.0
+# How long a pause may be before it ends the user's turn. LiveKit learns it from how this
+# user talks, between these bounds (#3501); its own 0.5 s cuts people off mid-thought.
+ENDPOINTING = {"mode": "dynamic", "min_delay": 0.7, "max_delay": 4.0, "alpha": 0.9}
 
 
 @dataclass(frozen=True)
@@ -106,8 +111,14 @@ async def rebatch(frames, size: int = STT_BATCH):
         yield AudioFrame(sequence + 1, STT_RATE, pending)
 
 
-async def _single(frame):
-    yield frame
+async def _single(item):
+    yield item
+
+
+async def plain(line: str) -> str:
+    """One whole line through LiveKit's own markdown and emoji filters (#3500)."""
+    parts = filter_emoji(filter_markdown(_single(line)))
+    return "".join([part async for part in parts]).strip()
 
 
 # -- engine ---------------------------------------------------------------------
@@ -244,9 +255,10 @@ def load_models() -> Models:
     return Models(vad, inference.TurnDetector(version="v1-mini"))
 
 
-def turn_handling(turn_detection, endpointing: dict | None = None) -> dict:
-    handling = {
+def turn_handling(turn_detection, endpointing: dict = ENDPOINTING) -> dict:
+    return {
         "turn_detection": turn_detection,
+        "endpointing": endpointing,
         # The demo's talk-over (LiveKit's defaults): half a second of speech
         # pauses the voice. Words in it commit a user turn, which interrupts the
         # reply and so cancels the Kollab turn; no words within 2 s (a cough)
@@ -255,9 +267,6 @@ def turn_handling(turn_detection, endpointing: dict | None = None) -> dict:
         # Every reply is a real Kollab turn: never start one speculatively.
         "preemptive_generation": {"enabled": False},
     }
-    if endpointing:
-        handling["endpointing"] = endpointing
-    return handling
 
 
 class _KollabLLM(llm.LLM):
@@ -448,6 +457,12 @@ class KollabAgent(Agent):
         super().__init__(instructions="")
         self.worker, self.turn = worker, None
 
+    async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
+        words = await self.worker.whole_turn((new_message.text_content or "").strip())
+        if not words:
+            raise StopResponse()
+        new_message.content = [words]
+
     async def llm_node(self, chat_ctx, tools, model_settings):
         worker = self.worker
         text, greeting = _turn_text(chat_ctx)
@@ -486,7 +501,10 @@ class KollabAgent(Agent):
         worker, turn = self.worker, None
         async for sentence in text:
             turn = self.turn  # llm_node set it before it produced this sentence
-            async with self.session.tts.synthesize(sentence.strip()) as stream:
+            line = await plain(sentence)
+            if not line:
+                continue
+            async with self.session.tts.synthesize(line) as stream:
                 async for event in stream:
                     if turn and not turn.heard_audio:
                         turn.heard_audio = True
@@ -571,15 +589,18 @@ class Worker:
             config.voice_session_id, config.voice_session_id, config.generation
         )
         self.stopping = asyncio.Event()
-        # Session defaults, like the demo. Tests shorten them (and the 3 s AEC warm-up
-        # in which LiveKit ignores a talk-over after the agent starts speaking).
-        self.endpointing: dict | None = None
+        # Tests shorten these (and the 3 s AEC warm-up in which LiveKit ignores a
+        # talk-over after the agent starts speaking).
+        self.endpointing: dict = ENDPOINTING
         self.session_options: dict = {}
         self.session = self.agent = self.greeting_task = self.pump = None
         self.outbox: asyncio.Queue = asyncio.Queue()
         self.cuts: set[asyncio.Task] = set()  # talk-over cuts on their way (cuts_sent)
         self.last_reply = None  # the newest reply's SpeechHandle (cuts_sent)
         self.stt_ms = self.language = None  # last utterance, joins the next turn
+        self.writing = asyncio.Lock()  # held while Parakeet writes an utterance down
+        self.wrote = False  # that utterance had words
+        self.kept = ""  # words whose turn is not written down whole (whole_turn)
         self.user_speaking, self.agent_state, self.shown = False, "idle", None
         self.spoke_over = False  # the user started over the agent: the next turn is a talk-over
         # Turns whose reply handed the floor back (#388): they run on, and what they
@@ -820,6 +841,27 @@ class Worker:
 
     async def transcribe(self, samples) -> tuple[str, str | None]:
         """One utterance to the single Parakeet owner."""
+        async with self.writing:
+            text, language = await self._transcribe(samples)
+            self.wrote = bool(text)
+        return text, language
+
+    async def whole_turn(self, words: str) -> str:
+        """The user's turn, once all of it is written down; "" while more of it comes.
+
+        LiveKit ends a turn on the words it has. After a pause the second half can still be
+        with Parakeet (a busy computer): it ends a turn of its own, which takes these words
+        along, so one sentence stays one message (#3501).
+        """
+        self.kept = " ".join(filter(None, (self.kept, words)))
+        if self.writing.locked():
+            async with self.writing:
+                if self.wrote:
+                    return ""
+        words, self.kept = self.kept, ""
+        return words
+
+    async def _transcribe(self, samples) -> tuple[str, str | None]:
         if self.stopping.is_set():
             return "", None
         pieces, language, stt_ms = [], None, 0
