@@ -11,6 +11,11 @@ import tempfile
 import threading
 from pathlib import Path
 
+try:
+    from . import voice_file
+except ImportError:  # its own runtime runs this file as a script
+    import voice_file
+
 
 class Engine:
     def __init__(self, config):
@@ -35,7 +40,7 @@ class Engine:
             raise ValueError("MPS is unavailable; choose auto or cpu in /voice config")
         if device == "cuda" and not torch.cuda.is_available():
             raise ValueError("CUDA is unavailable; choose auto or cpu in /voice config")
-        self.device, self.cfg = device, config["vibevoice_cfg"]
+        self.device = device
         model = config["model_path"]
         # The processor loads the tokenizer that its settings name, from the internet. Name the copy that is here.
         settings = Path(model) / "preprocessor_config.json"
@@ -54,15 +59,20 @@ class Engine:
             device
         )
         self.model.eval()
-        self.model.set_ddpm_inference_steps(num_steps=config["vibevoice_steps"])
-        self.prompt = torch.load(
-            config["prompt_path"], map_location=device, weights_only=False
-        )
+        self.tune(config)
         self.rate = int(
             getattr(
                 getattr(self.processor, "audio_processor", None), "sampling_rate", 24000
             )
         )
+
+    def tune(self, config):
+        """The voice and the way it speaks. The model stays as it is."""
+        self.prompt = self.torch.load(
+            config["prompt_path"], map_location=self.device, weights_only=False, pickle_module=voice_file
+        )
+        self.cfg = config["vibevoice_cfg"]
+        self.model.set_ddpm_inference_steps(num_steps=config["vibevoice_steps"])
 
     def stream(self, text, emit):
         """Pass each audio chunk to emit while the rest is still generating."""
@@ -137,6 +147,9 @@ def main():
                         "device": engine.device,
                         "rate": engine.rate,
                     }
+                elif request["op"] == "tune" and engine is not None:
+                    engine.tune(request["config"])
+                    response = {"ok": True}
                 elif request["op"] == "stream" and engine is not None:
                     identity = request.get("id")
 

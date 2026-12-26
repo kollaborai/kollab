@@ -13,7 +13,7 @@ from .control import atomic_json, manifest, service_root
 
 # Cosine score at or above which a segment is the enrolled user (speaker.py).
 # Measured false accepts and rejects: bench/README.md.
-SPEAKER_THRESHOLD = 0.45
+SPEAKER_THRESHOLD = 0.35
 
 # Engines by preference id; the labels are what people read.
 STT_ENGINES = {"whisper": "Whisper Base", "parakeet": "Parakeet v3"}

@@ -84,7 +84,8 @@ class VoiceClient:
         # claim rides the lifecycle lock; a slow capture teardown (CoreAudio
         # stop, VAD model load) can legitimately exceed a 2s budget while the
         # server still completes the claim. Callers retry on TimeoutError.
-        budget = 2.0 if op != "claim" else 8.0
+        # The start of a reading ends a talk and loads the same model.
+        budget = 8.0 if op in {"claim", "speaker_read"} else 2.0
         try:
             return await asyncio.wait_for(exchange(), budget)
         except TimeoutError:
@@ -96,6 +97,13 @@ class VoiceClient:
 
     def launch(self) -> None:
         """Start the shared service. Its setup ends once nobody waits for it."""
+        self._start("--while-wanted", SETUP_WANTED_SECONDS)
+
+    def bring(self, model: str) -> subprocess.Popen:
+        """Bring one model in a process of its own group (bootstrap.bring), which says on its last line what failed."""
+        return self._start("--bring", model, stdout=subprocess.PIPE)
+
+    def _start(self, *args, stdout=None) -> subprocess.Popen:
         if os.name != "posix":
             raise VoiceError(
                 "unsupported",
@@ -129,17 +137,10 @@ class VoiceClient:
             {key: value for key, value in os.environ.items() if key in allowed}
         )
         with (logs / "service.log").open("ab") as log:
-            subprocess.Popen(
-                module_command(
-                    sys.executable,
-                    "kollabor_voice.bootstrap",
-                    "--root",
-                    self.root,
-                    "--while-wanted",
-                    SETUP_WANTED_SECONDS,
-                ),
+            return subprocess.Popen(
+                module_command(sys.executable, "kollabor_voice.bootstrap", "--root", self.root, *args),
                 stdin=subprocess.DEVNULL,
-                stdout=log,
+                stdout=stdout or log,
                 stderr=log,
                 start_new_session=True,
                 env=env,
@@ -211,6 +212,16 @@ class VoiceClient:
                 progress(state)
                 await asyncio.sleep(0.3)
         raise VoiceError("setup_timeout", "Voice setup timed out")
+
+    async def forget_voiceprint(self) -> bool:
+        """Delete the voiceprint, with or without the voice service running. False: there was none."""
+        try:
+            return (await self.call("speaker_forget"))["forgotten"]
+        except (OSError, RuntimeError, ValueError):  # not running, or a service from before the speaker gate
+            path = self.root / "voiceprint.json"
+            forgotten = path.exists()
+            path.unlink(missing_ok=True)
+            return forgotten
 
     async def voice_out(
         self,

@@ -19,29 +19,39 @@ from .spoken_form import spoken_form
 
 class VibeVoiceWorker:
     def __init__(self, root, preferences, progress):
-        from .assets import ensure_models
         from .bootstrap import start_with
+
+        self.root = root
+        config = self._config(preferences, progress)
+
+        def start(python):
+            progress(state="warming", detail="Warming VibeVoice Realtime 0.5B")
+            self._start(root, python, config)
+
+        spec = manifest()["tts"]["vibevoice"]
+        start_with(root, spec, start, progress, "Installing isolated VibeVoice support")
+
+    def tune(self, preferences, progress):
+        """Another voice, or another way to speak, with the model that is loaded."""
+        self.exchange({"op": "tune", "config": self._config(preferences, progress)})
+
+    def _config(self, preferences, progress):
+        from .assets import ensure_models
         from .parts import vibevoice_files
 
         spec = manifest()["tts"]["vibevoice"]
-        paths = ensure_models(root, progress, vibevoice_files(preferences))
+        paths = ensure_models(self.root, progress, vibevoice_files(preferences))
         model = paths.get("vibevoice") or Path(preferences["vibevoice_model"]).expanduser()
         prompt = preferences["vibevoice_prompt"]
         if not prompt:
             prompt = paths["vibevoice-prompts"] / spec["voices"][preferences["vibevoice_voice"]]["name"]
-        config = {
+        return {
             **preferences,
             "prompt_path": str(Path(prompt).expanduser()),
             "model_path": str(model),
             "tokenizer_path": str(paths["qwen2.5-tokenizer"]),
             "code_path": str(paths["vibevoice-code"]),
         }
-
-        def start(python):
-            progress(state="warming", detail="Warming VibeVoice Realtime 0.5B")
-            self._start(root, python, config)
-
-        start_with(root, spec, start, progress, "Installing isolated VibeVoice support")
 
     def _start(self, root, python, config):
         env = {
@@ -170,22 +180,27 @@ class SpeechEngine:
                 return
             self.key = key
             engine = preferences["tts_engine"]
+            tune = not force and self._same_model(preferences)
 
             def progress(**state):
                 self.state = {"engine": engine, **state}
 
-            progress(state="loading", detail="Preparing speech engine")
+            if not tune:
+                progress(state="loading", detail="Preparing speech engine")
             try:
                 errors = speech_errors(preferences, check_files=True)
                 if errors:
                     raise ValueError("; ".join(errors.values()))
-                if self.worker:
-                    self.worker.close()
-                    self.worker = None
-                if engine == "vibevoice":
-                    self.worker = VibeVoiceWorker(self.root, preferences, progress)
-                elif self.prepare:
-                    self.prepare(progress)
+                if tune:  # takes a moment, and a talk goes on meanwhile
+                    self.worker.tune(preferences, lambda **_: None)
+                else:
+                    if self.worker:
+                        self.worker.close()
+                        self.worker = None
+                    if engine == "vibevoice":
+                        self.worker = VibeVoiceWorker(self.root, preferences, progress)
+                    elif self.prepare:
+                        self.prepare(progress)
                 self.state = {
                     "state": "ready",
                     "engine": engine,
@@ -203,6 +218,12 @@ class SpeechEngine:
             except Exception as exc:
                 progress(state="error", detail=str(exc))
                 raise
+
+    def _same_model(self, preferences) -> bool:
+        """The model that these settings need is loaded and answers."""
+        keys = ("tts_engine", "vibevoice_model", "vibevoice_device")
+        same = self.preferences and all(self.preferences[key] == preferences[key] for key in keys)
+        return bool(self.worker and same and self.status()["state"] == "ready")
 
     def stream(self, text):
         """Yield (samples, rate) chunks; VibeVoice yields while it generates.

@@ -1,4 +1,4 @@
-"""Verified, resumable model cache. Only the singleton installer writes it."""
+"""Verified, resumable model cache. One process at a time writes a model; the others wait for it."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from . import file_lock
 from .control import manifest
 
 logger = logging.getLogger(__name__)
@@ -148,10 +149,15 @@ def reuse(source: Path, path: Path, item: dict) -> bool:
 
 
 def ensure_models(root: Path, progress, bundles=None) -> dict[str, Path]:
-    paths = {}
-    for key, bundle in (bundles or manifest()["bundles"]).items():
-        target = root / "models" / key / bundle["revision"]
-        target.mkdir(parents=True, exist_ok=True)
+    return {
+        key: ensure_model(root, progress, key, bundle) for key, bundle in (bundles or manifest()["bundles"]).items()
+    }
+
+
+def ensure_model(root: Path, progress, key: str, bundle: dict) -> Path:
+    target = root / "models" / key / bundle["revision"]
+    target.mkdir(parents=True, exist_ok=True)
+    with file_lock.locked_file(root / "models" / f"{key}.lock"):
         for item in bundle["files"]:
             path = target / item["name"]
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -178,12 +184,11 @@ def ensure_models(root: Path, progress, bundles=None) -> dict[str, Path]:
                 bundle["base_url"] + item["name"],
                 path,
                 item,
-                lambda done, total, key=key, item=item: progress(
+                lambda done, total, item=item: progress(
                     state="downloading",
                     detail=f"{key} / {item['name']}",
                     downloaded=done,
                     total=total,
                 ),
             )
-        paths[key] = target
-    return paths
+    return target

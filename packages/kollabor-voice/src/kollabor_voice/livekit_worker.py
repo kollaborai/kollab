@@ -531,6 +531,7 @@ class Worker:
         self.busy = False  # the agent works
         self.lines: asyncio.Queue[Line] = asyncio.Queue()  # what the agent said, not yet played
         self.unheard: list[Line] = []  # the line being said, or cut and not yet told to the agent
+        self.left_out: list[str] = []  # what somebody else said since the user's last words (Only My Voice)
         self.preparing = False  # a line is on its way to the speaker, not heard yet
         self.floor = asyncio.Event()  # the user is quiet and their turn is over: a line may play
         self.floor.set()
@@ -817,9 +818,8 @@ class Worker:
             async for event in self.adapter.transcribe(self.binding, frames):
                 if event.kind == "speaker_rejected":
                     if not echo:  # else it most likely was the agent's own voice
-                        self.error(
-                            "speaker_rejected", "Speaker Gate left out a line of speech."
-                        )
+                        self.left_out = [*self.left_out, event.text][-event.keep :]
+                        self.error("speaker_rejected", "Kollab left out a line that did not sound like you.")
                 elif event.kind == "transcript" and event.text:
                     if echo and echoes(event.text, echo):
                         continue
@@ -847,6 +847,7 @@ class Worker:
             return
         heard, missed = self._talked_over()
         talk_over, self.spoke_over = self.spoke_over or bool(missed), False
+        left_out, self.left_out = self.left_out, []
         turn = self.turn = Turn(str(uuid.uuid4()), time.monotonic())
         self.metric("stt", self.stt_ms, turn.id)
         self.stt_ms = None
@@ -856,7 +857,7 @@ class Worker:
             if not self.listening.is_set():
                 raise EngineError("agent_away", "The agent is not running.", True)
             await self.kollab.send(
-                self._body(turn.id, text, talk_over=talk_over, heard=heard, missed=missed)
+                self._body(turn.id, text, talk_over=talk_over, heard=heard, missed=missed, left_out=left_out)
             )
         except EngineError as exc:
             if not self.stopping.is_set():

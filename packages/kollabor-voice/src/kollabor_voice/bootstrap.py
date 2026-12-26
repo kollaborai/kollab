@@ -19,7 +19,7 @@ from . import file_lock
 from .assets import ensure_models, kept, shared_copy
 from .control import SetupWanted, atomic_json, end_setup_processes, manifest, prepare_root, service_root
 from .module_runtime import isolated_env, module_command
-from .parts import setup_parts
+from .parts import model_parts, setup_parts
 from .speech_settings import load_speech_preferences
 from .tools import ensure_tool, find_tool
 
@@ -37,9 +37,14 @@ def ensure_runtime(
     progress,
     detail="Installing voice support (first time only, a few minutes)",
 ):
-    """Install and verify a pinned, isolated runtime; caller serializes setup."""
+    """Install and verify a pinned, isolated runtime. One process at a time; the others wait for it."""
     signature = hashlib.sha256(json.dumps(pins).encode()).hexdigest()[:16]
-    runtime = root / "runtimes" / signature
+    (root / "runtimes").mkdir(exist_ok=True)
+    with file_lock.locked_file(root / "runtimes" / f"{signature}.lock"):
+        return _ensure_runtime(root, root / "runtimes" / signature, pins, imports, progress, detail)
+
+
+def _ensure_runtime(root, runtime, pins, imports, progress, detail):
     python = runtime / "bin/python"
     marker = runtime / "ready.json"
     probe = [str(python), "-I", "-c", imports]
@@ -56,7 +61,6 @@ def ensure_runtime(
             pass  # A marker is not proof of a working environment.
     if not ready:
         progress("installing", detail)
-        runtime.parent.mkdir(exist_ok=True)
         uv = find_tool("uv", root)
         interpreter = sys.executable
         if sys.version_info[:2] not in RUNTIME_PYTHONS:
@@ -136,13 +140,13 @@ def start_with(root: Path, packages: dict, start, progress, detail: str):
 
 
 class Setup:
-    """What the picked engines need, brought onto this computer all at the same time (#3004)."""
+    """Parts of voice (parts.py), brought onto this computer all at the same time (#3004)."""
 
-    def __init__(self, root: Path, preferences: dict):
+    def __init__(self, root: Path, parts: dict):
         self.root, self.space = root, 0  # space: the bytes of the disk that the missing things take
         self.jobs, self.failed = {}, set()  # a job is (part, name)
         self.size, self.here = {}, {}  # job -> {file: bytes}, all of them and those on this computer
-        for part, (packages, bundles) in setup_parts(preferences).items():
+        for part, (packages, bundles) in parts.items():
             if packages:
                 self.add_packages(part, packages)
             for key, bundle in bundles.items():
@@ -230,7 +234,7 @@ class Setup:
 
 def install(root: Path, preferences: dict, report) -> Path:
     """Bring what is missing. report(**step) gets what setup.json says meanwhile. Returns the service's Python."""
-    return Setup(root, preferences).run(report)
+    return Setup(root, setup_parts(preferences)).run(report)
 
 
 def end_when_unwanted(root: Path, seconds: float) -> None:
@@ -242,6 +246,24 @@ def end_when_unwanted(root: Path, seconds: float) -> None:
     end_setup_processes()
 
 
+def readable(exc: Exception) -> str:
+    """What went wrong, for the person."""
+    if isinstance(exc, subprocess.SubprocessError):  # its text is the command; service.log has the output
+        return "Kollab could not install voice support. Check the internet connection, then try again."
+    return str(exc)
+
+
+def bring(root: Path, model: str) -> None:
+    """Bring one model while the voice that is here goes on (#3638). Changes no setting. Prints what failed."""
+    preferences = load_speech_preferences(root)
+    try:
+        parts = {"support": setup_parts(preferences)["support"], model: model_parts(preferences)[model]}
+        Setup(root, parts).run(lambda **_: None)
+    except Exception as exc:
+        print(json.dumps({"error": readable(exc)}), flush=True)
+        raise SystemExit(1) from exc
+
+
 def main() -> None:
     # client.launch refuses off POSIX too: the service serves on AF_UNIX, and on Windows os.execve
     # starts a new process, which would drop the setup lock taken below (#268).
@@ -250,9 +272,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=service_root())
     parser.add_argument("--while-wanted", type=float)
+    parser.add_argument("--bring")
     args = parser.parse_args()
     root = args.root
     prepare_root(root)
+    if args.bring:
+        return bring(root, args.bring)
     lock = (root / "service.lock").open("a+")
     if not file_lock.try_lock(lock.fileno()):
         return  # The current owner performs setup and owns audio.
@@ -281,10 +306,7 @@ def main() -> None:
             isolated_env(os.environ),
         )
     except Exception as exc:
-        reason = str(exc)
-        if isinstance(exc, subprocess.SubprocessError):  # its text is the command; service.log has the output
-            reason = "Kollab could not install voice support. Check the internet connection, then try again."
-        report(state="error", detail=f"Voice setup failed: {reason}")
+        report(state="error", detail=f"Voice setup failed: {readable(exc)}")
         raise
 
 
