@@ -339,10 +339,12 @@ A notification comes in two cases:
   schedule or a voice call started never counts, and neither does one that was
   stopped or ended with an error.
 - An agent asked for approval and nobody answered for ten seconds.
+- An agent has used 80 % of its [spend limit](spend-limit.md), or has paused there. These
+  two have no switch of their own.
 
 A chat sends at most one in 30 seconds, and a newer one replaces one that still
 waits. With **Show What It Says** off, a notification has only the agent's name
-and `Finished` or `Needs approval`. Every paired phone has its own switches.
+and what happened, such as `Finished` or `Needs approval`. Every paired phone has its own switches.
 
 The computer follows the chats its engine has open, which are all chats opened in
 the web UI or on a phone. It does not follow an agent that only runs in a

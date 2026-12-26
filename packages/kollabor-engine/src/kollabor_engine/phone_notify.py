@@ -18,7 +18,8 @@ from kollabor_events.chat_stream import outcome_for_stop_reason
 
 from .session_context import current_phone
 
-APPROVAL_WAIT = 10  # seconds a prompt stays open before a phone hears of it
+APPROVAL_WAIT = 10  # seconds a prompt stays open, or a spend limit is near, before a phone hears of it
+NEAR_LIMIT = 0.8  # the share of a spend limit that is worth a warning
 AWAY = 120  # seconds without a person at the computer before its own turns are told
 CHAT_GAP = 30  # seconds between two notes of one chat
 MAX_TEXT = 150
@@ -84,6 +85,16 @@ def _what_it_asks(event: dict[str, Any]) -> str:
     return _one_line(" ".join(map(str, what)) if isinstance(what, list) else str(what))
 
 
+def limit_step(state: dict[str, Any] | None) -> tuple[int, str, str]:
+    """How close an agent is to its spend limit: a rank that grows, the kind of note and its text."""
+    if not state or state["limit_usd"] is None:
+        return 0, "", ""
+    limit, used = state["limit_usd"], state["used_usd"]
+    if state["paused"]:
+        return (2, "at_limit", f"${limit}") if state["price_known"] else (2, "no_price", "")
+    return (1, "near_limit", f"${used:.2f} of ${limit}") if used >= NEAR_LIMIT * limit else (0, "", "")
+
+
 def chat_title(session: Any) -> str:
     """The name the sidebar shows for this chat's agent."""
     from kollabor_agent.agent_manager import default_display_name
@@ -140,6 +151,13 @@ class PhoneNotifier:
         elif kind == "permission_granted":
             if not self._from_phone.pop((chat, str(event.get("permission_id"))), False):
                 self._at_computer = self.clock()  # answered in the terminal, or a page there
+        elif kind == "spend_limit":
+            # The session still holds the state before this event, and after a restart the one it read from the agent.
+            before, (step, note, text) = limit_step(session.spend_limit)[0], limit_step(event["state"])
+            if step > before:
+                self._wait(
+                    session, note, text, APPROVAL_WAIT, lambda: limit_step(session.spend_limit)[1] == note
+                )
 
     def turn_ended(self, session: Any, event: dict[str, Any], failed: bool, answer: str) -> None:
         """A turn is over and the chat's history has its last words."""
@@ -150,8 +168,8 @@ class PhoneNotifier:
         if reason == "cancelled":
             if not self._from_phone.pop((chat, "stop"), False):
                 self._at_computer = now  # stopped in the terminal, or a page there
-        elif failed or outcome_for_stop_reason(reason) != "completed":
-            return
+        elif failed or reason == "spend_limit" or outcome_for_stop_reason(reason) != "completed":
+            return  # the spend limit has its own note
         elif True in senders or (False in senders and now - self._at_computer >= AWAY):
             self._wait(session, "finished", first_sentence(answer), 0, lambda: True)
 

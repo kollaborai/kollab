@@ -120,7 +120,12 @@ _LANGUAGE_SHAPE = re.compile(r"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$")
 _IANA_TIMEZONES = available_timezones()
 MAX_PHONES = 8
 NOTE_LIFE = 300  # seconds a notification may wait for the relay
-NOTE_LABELS = {"finished": "Finished", "approval": "Needs approval"}
+NOTE_LABELS = {
+    "finished": "Finished", "approval": "Needs approval",
+    # No switch of their own: who sets a spend limit wants to hear of it.
+    "near_limit": "Near its spend limit", "at_limit": "Paused at its spend limit",
+    "no_price": "Paused: no known price for this model",
+}
 MIC_B64_CHARS = 4 * -(-MIC_BYTES // 3)  # base64 length of one mic frame
 LEGACY_CHUNK = 8192
 # A relayed reply is sealed twice (phone session, then device) and base64-encoded three times
@@ -1201,7 +1206,7 @@ class PhoneLink:
         """Hand each note that is due to every phone that wants it."""
         now = self._notifier.clock()
         for session, kind, text, approval in self._notifier.due():
-            phones = [key for key, row in self.records.items() if (row.get("notify") or {}).get(kind)]
+            phones = [key for key, row in self.records.items() if row.get("notify") and row["notify"].get(kind, True)]
             if phones:
                 title = await asyncio.to_thread(chat_title, session)
                 note = {"title": title, "kind": kind, "text": text, "approval": approval}
