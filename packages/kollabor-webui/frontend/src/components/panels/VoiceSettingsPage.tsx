@@ -547,7 +547,7 @@ function Models({ page }: { page: Page }) {
             return (
               <li key={id} data-model={id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 @xl:grid-cols-[8rem_minmax(0,1fr)_4rem_minmax(9rem,auto)]">
                 <span className="col-start-1 row-start-1 text-sm font-semibold">{name}</span>
-                <span className={cn(NOTE, "col-start-1 row-start-2 @xl:col-start-2 @xl:row-start-1")}>{does}<span className="@xl:hidden">, {size(model.total)}</span></span>
+                <span className={cn(NOTE, "col-start-1 row-start-2 @xl:col-start-2 @xl:row-start-1")}>{does}<span className="@xl:hidden">, <span className="whitespace-nowrap">{size(model.total)}</span></span></span>
                 <span className={cn(NOTE, "col-start-3 row-start-1 hidden tabular-nums @xl:block")}>{size(model.total)}</span>
                 <span className="col-start-2 row-span-2 row-start-1 flex min-h-9 items-center justify-end text-[13px] @xl:col-start-4 @xl:row-span-1">
                   {here && modelInUse(settings, id) ? (
