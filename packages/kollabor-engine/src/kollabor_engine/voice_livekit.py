@@ -72,7 +72,7 @@ _SUPERVISE = (
 
 
 def mint_livekit_jwt(
-    api_key: str,
+    key_name: str,
     api_secret: str,
     *,
     identity: str,
@@ -80,10 +80,10 @@ def mint_livekit_jwt(
     expires_at_s: int,
     now_s: int | None = None,
 ) -> str:
-    """HS256 LiveKit access token (iss=key, sub=identity, video grants)."""
+    """HS256 LiveKit access token (iss=the key's name, sub=identity, video grants)."""
     now = int(time.time()) if now_s is None else now_s
     claims = {"sub": identity, "nbf": now, "exp": expires_at_s, "video": video}
-    return sign(api_key, api_secret, claims)
+    return sign(key_name, api_secret, claims)
 
 
 def room_name_for(binding: VoiceSessionBinding) -> str:
@@ -299,7 +299,8 @@ class LiveKitRuntime:
         self.port = 0
         self.rtc_udp_port = 0
         self.livekit_url = "ws://127.0.0.1:0"
-        self._api_key = "kv" + secrets.token_hex(8)
+        # The server's key pair: the name stands in every token, the secret only signs it.
+        self._key_name = "kv" + secrets.token_hex(8)
         self._api_secret = secrets.token_urlsafe(32)
         self._server: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
@@ -373,7 +374,7 @@ class LiveKitRuntime:
                 self.rtc_udp_port = _free_port(socket.SOCK_DGRAM)
                 self.livekit_url = f"ws://127.0.0.1:{self.port}"
                 env = dict(os.environ)
-                env["LIVEKIT_KEYS"] = f"{self._api_key}: {self._api_secret}"
+                env["LIVEKIT_KEYS"] = f"{self._key_name}: {self._api_secret}"
                 rtc_config = json.dumps(
                     {
                         "rtc": {
@@ -430,7 +431,7 @@ class LiveKitRuntime:
         if process is None or process.returncode is not None:
             return False
         token = mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity="engine-health",
             video={"roomList": True},
@@ -607,7 +608,7 @@ class LiveKitRuntime:
         config = {
             "livekit_url": self.livekit_url,
             "worker_token": mint_livekit_jwt(
-                self._api_key,
+                self._key_name,
                 self._api_secret,
                 identity=f"worker-{binding.voice_session_id}",
                 video={
@@ -663,7 +664,7 @@ class LiveKitRuntime:
         cmd, cmd_env = await self._bridge_command()
         room = room_name_for(binding)
         token = mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity=f"phone-{binding.voice_session_id}",
             video={
@@ -778,7 +779,7 @@ class LiveKitRuntime:
     async def _user_in_room(self, room: str) -> bool | None:
         """Whether a browser is in the room, from the server's RoomService; None if it cannot say."""
         token = mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity="engine",
             video={"room": room, "roomAdmin": True},
@@ -821,7 +822,7 @@ class LiveKitRuntime:
         self, binding: VoiceSessionBinding, *, room_name: str, expires_at_utc_ms: int
     ) -> str:
         return mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity=f"{USER_PREFIX}{binding.owner_id}-{binding.voice_session_id[:8]}",
             video={
