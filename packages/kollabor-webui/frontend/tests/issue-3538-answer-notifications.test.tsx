@@ -70,3 +70,19 @@ it("does not choose a different option if once is unavailable", async () => {
   expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "approve", authorizeApproval: async () => {} })).toBe("stale");
   expect(api.request).not.toHaveBeenCalled();
 });
+
+it("accepts an empty options list as a normal prompt", async () => {
+  const api = { getPermissions: vi.fn(async () => ({ pending_prompts: [{ ...prompt, acp_options: [] }] })), request: vi.fn(async () => ({})) };
+  expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "deny" })).toBe("answered");
+});
+it("does not claim a failed post was never approved", async () => {
+  const api = { getPermissions: vi.fn(async () => ({ pending_prompts: [prompt] })), request: vi.fn(async () => { throw new TypeError("connection lost"); }) };
+  expect(await answerNotedPermission({ api: api as never, sessionId: "chat", permissionId: "new", decision: "deny" })).toBe("unsent");
+});
+it("expires while waiting for unlock", async () => {
+  const { answerFromNotification } = await import("../src/phonelink/notifications");
+  let now = 1000;
+  const answer = vi.fn();
+  await answerFromNotification({ session: "chat", approval: "new", answer: "allow", at: 1000 }, async () => { now = 62000; }, () => now, answer);
+  expect(answer).not.toHaveBeenCalled();
+});
