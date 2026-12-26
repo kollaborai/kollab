@@ -426,7 +426,6 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
 
   const page = await context.newPage();
   page.setDefaultTimeout(120_000); // a busy computer is slow, not wrong
-  watchPage(page);
   const pageErrors = [];
   const consoleErrors = [];
   const externalRequests = [];
@@ -680,6 +679,12 @@ export async function launchAcceptanceBrowser() {
   const folder = process.env.KOLLAB_BROWSER_ARTIFACT_DIR;
   if (folder) {
     // Every suite closes the browser at its end, also when it failed. A page that is still open then says why (#3706).
+    const newContext = browser.newContext.bind(browser); // browser.newPage() goes through it too
+    browser.newContext = async (...args) => {
+      const context = await newContext(...args);
+      context.on("page", watchPage);
+      return context;
+    };
     const close = browser.close.bind(browser);
     browser.close = async (...args) => {
       await saveOpenPages(browser, path.join(folder, "open-pages"));
