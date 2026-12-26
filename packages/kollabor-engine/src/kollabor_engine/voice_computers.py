@@ -317,6 +317,8 @@ class VoiceComputers:
         kept_there = await self._tell_the_main_one("server", kind=kind, server=asdict(server))
         await asyncio.to_thread(self.servers.save, kind, server, plain=kept_there)
         await self.here.setup.leave()
+        if (await self.room.status())["state"] not in ("ready", "unsupported"):
+            await self.room.start()  # 0.1 GB, for the first talk
 
     async def forget_server(self, kind: str) -> None:
         await self._tell_the_main_one("server", kind=kind, server=None)

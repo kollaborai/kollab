@@ -76,6 +76,7 @@ What is not on the boards:
 - One panel is open at a time. A row whose panel is closed names its server.
 - **Choose Where It Runs** on the setup page of a Mac too. Without it, whoever has a server must first download 5 GB for
   nothing. Once a server or another computer is picked, the download on this one ends. What has come already stays.
+- After a test that passes, this computer brings its own 0.1 GB by itself.
 
 | Connects with | Fields |
 |---|---|

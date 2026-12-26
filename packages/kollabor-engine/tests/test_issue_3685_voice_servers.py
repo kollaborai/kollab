@@ -251,6 +251,16 @@ async def test_a_download_here_ends_when_something_else_takes_over(web, world): 
         assert (said.status_code, world.me.state) == (200, state), id
 
 
+@pytest.mark.parametrize("before, after", [("needed", "running"), ("ready", "ready"), ("unsupported", "unsupported")])
+async def test_this_computer_gets_its_own_part_by_itself(web, world, before, after):  # noqa: F811
+    world.room.state, world.wrong = before, ServerError(f"{HOST} does not answer.")
+    await add(web)
+    assert world.room.state == before, "nothing is downloaded for a server that does not work"
+    world.wrong = None
+    assert (await add(web)).status_code == 200 and saved()["runs_on"]["id"] == "server"
+    assert world.room.state == after and ("start" in world.room.asked) == (before == "needed")
+
+
 async def test_automatic_never_takes_a_server(web, world):  # noqa: F811
     await add(web)
     world.me.state = "unsupported"
@@ -288,10 +298,10 @@ async def test_the_setup_is_only_the_part_of_this_computer(web, world):  # noqa:
     await add(web)
     now = await world.computers.setup()
     assert (now["computer"], now["here"], now["server"]["company"]) == (HOST, False, False), "the pages say whose it is"
-    assert (now["state"], now["computer"], now["here"], now["voice"]) == ("needed", HOST, False, None)
+    assert (now["state"], now["computer"], now["here"], now["voice"]) == ("running", HOST, False, None)
     assert now["total"] == world.room.total and list(now["parts"]) == ["support"]
-    assert (await world.computers.start())["state"] == "running" and not world.computers._warming
     assert (await world.computers.pause())["state"] == "paused"
+    assert (await world.computers.start())["state"] == "running" and not world.computers._warming
     world.room.state = "ready"
     assert (await world.computers.setup())["state"] == "ready"
     assert set(world.me.asked) <= {"status", "leave"}

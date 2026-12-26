@@ -11,8 +11,8 @@ whoever runs such a server, or has the key of one.
 3. Fill in the fields and press **Test**. Kollab has the server speak a sentence, sends the sound back to it, and compares
    the words. When they are the same, voice runs there from now on, for all of your computers.
 
-Nothing is saved while the test does not pass, and voice stays where it was. The first time you press the microphone, the
-computer in front of you downloads 0.1 GB, only what carries the talk.
+Nothing is saved while the test does not pass, and voice stays where it was. Once it passes, the computer in front of you
+downloads 0.1 GB by itself, only what carries the talk. Your other computers do so when you first press the microphone there.
 
 An address inside your own network may begin with `http://` or `ws://`. Every other address needs `https://` or `wss://`,
 because anybody on the way could listen otherwise. `127.0.0.1` and `localhost` are a different computer on each of yours, so
