@@ -1,9 +1,12 @@
 // Browser proof for #3667: the Security switch and a looser approval mode both keep their old value when Face ID is cancelled.
-// Run after `npm run build:store`: node tests/issue-3667-lock-off-browser-proof.mjs [screenshot-directory]
+// Builds the phone store bundle in a temporary directory, then runs:
+//   node tests/issue-3667-lock-off-browser-proof.mjs [screenshot-directory]
 // Captures the enabled, cancelled, confirmed, and re-enabled Security switch plus the cancelled Approval Mode at 390px.
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { access, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -11,6 +14,7 @@ import { chromium } from "playwright-core";
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mobileRoot = path.resolve(frontendRoot, "../../../desktop/mobile");
 const screenshotDir = path.resolve(process.argv[2] ?? path.join(frontendRoot, "dist/issue-3667-lock-off-proof"));
+let buildRoot;
 const mimeTypes = new Map([
   [".css", "text/css; charset=utf-8"],
   [".html", "text/html; charset=utf-8"],
@@ -27,8 +31,11 @@ const server = createServer(async (request, response) => {
     response.writeHead(400).end();
     return;
   }
-  const file = path.resolve(mobileRoot, pathname === "/" ? "index.html" : pathname.slice(1));
-  if (file !== mobileRoot && !file.startsWith(`${mobileRoot}${path.sep}`)) {
+  const relative = pathname === "/" ? "index.html" : pathname.slice(1);
+  const builtAsset = relative === "loader.js" || relative.startsWith("dist/");
+  const root = builtAsset ? buildRoot : mobileRoot;
+  const file = path.resolve(root, relative);
+  if (file !== root && !file.startsWith(`${root}${path.sep}`)) {
     response.writeHead(403).end();
     return;
   }
@@ -39,13 +46,25 @@ const server = createServer(async (request, response) => {
 });
 
 await mkdir(screenshotDir, { recursive: true });
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const browser = await chromium.launch({
-  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
-  args: process.platform === "linux" ? ["--no-sandbox"] : [],
-});
-
+let browser;
 try {
+  buildRoot = await mkdtemp(path.join(os.tmpdir(), "kollab-phone-3667-store-"));
+  const build = spawnSync(process.execPath, ["scripts/build-store.mjs", "--outDir", buildRoot], {
+    cwd: frontendRoot,
+    encoding: "utf8",
+    maxBuffer: 10 * 1024 * 1024,
+  });
+  assert.equal(build.status, 0, `node scripts/build-store.mjs --outDir <temporary directory> failed\n${build.stdout}\n${build.stderr}`);
+  for (const asset of ["loader.js", "dist/phonelink/app/phone-app.js", "dist/phonelink/app/phone-app.css"])
+    await access(path.join(buildRoot, asset));
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  browser = await chromium.launch({
+    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
+    args: process.platform === "linux" ? ["--no-sandbox"] : [],
+  });
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     isMobile: true,
@@ -169,6 +188,9 @@ try {
   await context.close();
   console.log("PASS: cancelled Face ID keeps Approval Mode at Default and sends no change");
 } finally {
-  await browser.close();
-  server.close();
+  await browser?.close();
+  if (server.listening) await new Promise((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
+  if (buildRoot) await rm(buildRoot, { recursive: true, force: true });
 }
