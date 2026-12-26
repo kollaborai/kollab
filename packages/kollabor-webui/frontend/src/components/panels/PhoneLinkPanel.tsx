@@ -22,6 +22,7 @@ import {
 } from "@/phonelink/loader/app-shell";
 import { erasePhoneData, OFFLINE_UNPAIR_MESSAGE } from "@/phonelink/erase";
 import { responsiveQrSvg } from "@/utils/qr-svg";
+import { APP_STORE_URL } from "@/phonelink/version-gate";
 import { inPhoneApp } from "@/utils/page-route";
 
 type PhoneLinkPanelProps = {
@@ -266,8 +267,22 @@ function PhoneLinkManager({ api, onOpenNetwork, before }: PhoneLinkPanelProps & 
                 <p className="text-muted-foreground mt-1 text-sm">
                   Choose Link a Phone, then scan the code with your phone’s
                   camera. Kollab opens in Safari or Chrome and loads its app
-                  from this computer. No extra app to install.
+                  from this computer.
                 </p>
+                {inPhoneApp(window.location.pathname) ? null : (
+                  <p className="text-muted-foreground mt-2 text-sm">
+                    On an iPhone you can use the app instead. Get{" "}
+                    <a
+                      href={APP_STORE_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-foreground underline underline-offset-4"
+                    >
+                      Kollab AI in the App Store
+                    </a>
+                    , tap Pair a Computer and scan the code there.
+                  </p>
+                )}
               </div>
               {!offer ? (
                 <div className="flex min-w-0 flex-col gap-2 sm:flex-row">

@@ -59,11 +59,11 @@ describe("PhoneLink version gate (#2150)", () => {
     );
   });
 
-  it("uses the Android store listing and the iOS support fallback until configured", () => {
+  it("opens the app in the phone's own store, and the support page elsewhere", () => {
     expect(storeUpdateUrl("android")).toBe(
       "https://play.google.com/store/apps/details?id=ai.kollabor.kollab",
     );
-    expect(storeUpdateUrl("ios")).toBe("https://kollabor.ai/support");
+    expect(storeUpdateUrl("ios")).toBe("https://apps.apple.com/app/id6846615203");
     expect(storeUpdateUrl("other")).toBe("https://kollabor.ai/support");
     expect(detectStorePlatform("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X")).toBe("ios");
     expect(detectStorePlatform("Mozilla/5.0 (Linux; Android 15; Pixel 9)")).toBe("android");
