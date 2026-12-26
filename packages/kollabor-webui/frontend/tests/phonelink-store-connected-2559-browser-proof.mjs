@@ -286,7 +286,16 @@ try {
       await line.getByText(text, { exact: true }).waitFor({ timeout: 60_000 });
       assert.ok(await page.getByText("synthetic-history-219", { exact: false }).isVisible(), `the chat is gone behind: ${text}`);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `too wide: ${text}`);
-      const [box, bar] = [await composer.boundingBox(), await page.locator(".kollab-phone-banner").boundingBox()];
+      const layout = await page.waitForFunction(() => {
+        const composer = document.querySelector('textarea[aria-label="Message input"]');
+        const banner = document.querySelector(".kollab-phone-banner");
+        const visible = composer?.getBoundingClientRect().height > 0 && banner?.getBoundingClientRect().height > 0;
+        if (!visible || !composer || !banner) return false;
+        const box = composer.getBoundingClientRect();
+        const bar = banner.getBoundingClientRect();
+        return { box: { y: box.y, height: box.height }, bar: { y: bar.y } };
+      }, null, { timeout: 60_000 });
+      const { box, bar } = await layout.jsonValue();
       assert.ok(box.y + box.height <= bar.y, `the line covers the message box: ${JSON.stringify({ box, bar })}`);
       await page.screenshot({ path: path.join(screenshotDir, `phonelink-connection-2173-${name}-390.png`), animations: "disabled" });
     };
