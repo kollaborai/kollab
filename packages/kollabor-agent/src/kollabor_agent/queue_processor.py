@@ -686,6 +686,7 @@ class QueueProcessor:
     # This agent's spend limit (#2168), set by the app. None: nothing limits it.
     spend_limit: SpendLimit | None = None
     on_spend_pause: Callable[[], None] | None = None  # work waits for the limit
+    _cut_origin: dict[str, Any] | None = None  # the voice grant of the spoken turn that the limit cut
 
     def __init__(
         self,
@@ -881,19 +882,24 @@ class QueueProcessor:
 
     def take_up_after_limit(self) -> bool:
         """True when a drain has work that waited for the limit. A cut turn is open again, so the drain finishes it."""
-        cut = bool(self.session_stats.pop("cut_by_spend_limit", 0))
+        cut = self.session_stats.pop("cut_by_spend_limit", 0)
         if cut:
             self.turn_completed = False
-        return cut or not self.processing_queue.empty()
+        if cut == 2:  # it stays under the voice rules; after a restart its grant is gone, so its tools are refused
+            self.active_origin_context, self._cut_origin = self._cut_origin or _invalid_voice_context(None), None
+        return bool(cut) or not self.processing_queue.empty()
 
     async def _end_turn_at_limit(self) -> None:
         """End the turn instead of calling the model. The tool calls before it have their results already."""
         if not self._cut_by_limit:
             self.message_display_service.display_system_message(self.spend_limit.pause_text)
-        self.session_stats["cut_by_spend_limit"] = 1
+            self._cut_origin = None  # a new chat may have dropped the turn it belonged to
+        if is_voice_origin(self.active_origin_context):
+            self._cut_origin = self.active_origin_context
+        spoken = self._cut_origin is not None or self.session_stats.get("cut_by_spend_limit") == 2
+        self.session_stats["cut_by_spend_limit"] = 2 if spoken else 1
         self.turn_completed = True
         self.active_voice = None
-        revoke_voice_admission_context(self.active_origin_context)
         self.active_origin_context = None
         await self._persist_native_input_outcomes(self.active_request_ids, "spend_limit")
         self._publish_spend()
