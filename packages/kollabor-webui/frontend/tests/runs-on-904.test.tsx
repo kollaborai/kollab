@@ -332,6 +332,17 @@ describe("the chat", () => {
     expect(document.querySelector("[data-slot=aui_voice-notice]")).toBeNull();
   });
 
+  it("opens the setup when the press was faster than the news that voice is not here yet", async () => {
+    const engine = new Engine(list(), status({ state: "ready" }));
+    const { setup, opened } = await show(engine, chat("Voice is not set up yet."));
+    engine.setup = status({ state: "needed", downloaded: 0, computer: "studio", here: false });
+    await press("Talk");
+    expect(opened.settings).toBe(true);
+    expect(setup.getView()).toMatchObject({ page: true, runsOn: false });
+    expect(engine.calls).toEqual(["POST /voice/setup/start"]);
+    expect(document.querySelector("[data-slot=aui_voice-notice]")).toBeNull();
+  });
+
   it.each([
     ["was off and is back", off, status({ computer: "studio", here: false })],
     ["is another one, and was ready before", status({ state: "running", computer: "studio", here: false }), status()],

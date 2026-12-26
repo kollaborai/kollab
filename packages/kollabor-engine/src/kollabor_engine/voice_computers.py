@@ -40,12 +40,14 @@ logger = logging.getLogger(__name__)
 
 FRESH_S = 15.0  # what the other computers said counts for this long
 AWAY_FRESH_S = 3.0  # and this long while the one that is wanted is not among them
+TALK_FRESH_S = 300.0  # a talk does not wait for news from all of them: its link finds out when one is gone
 ANSWER_S = 6.0  # a computer that needs longer to say how its voice is counts as off
 WAKE_S = 60.0  # for the voice service there to start
 WAKE_AGAIN_S = 1.0
 KNOWN_S = 30 * 86400.0  # one that is off stays on the list for this long
 # Two setups as one: the first of these that either is in.
 STATES = ("unsupported", "error", "running", "paused", "needed", "ready")
+NOT_SET_UP = "Voice is not set up yet."  # the page then shows the setup
 # Why a computer does not say how its voice is. For every other reason it counts as off.
 AWAY = {"computer_closed": "closed", "computer_old": "old"}
 
@@ -224,18 +226,18 @@ class VoiceComputers:
 
     # --- which one ---
 
-    async def now(self) -> HereVoice | FarVoice:
+    async def now(self, fresh: float = FRESH_S) -> HereVoice | FarVoice:
         """The computer that hears and speaks. A picked one that is off is not replaced: the person picked it."""
         choice = await asyncio.to_thread(self.settings.runs_on)
         if choice["id"]:
-            return self.here if choice["id"] == self._me() else await self._far(choice["id"], choice["name"])
-        return await self._automatic()
+            return self.here if choice["id"] == self._me() else await self._far(choice["id"], choice["name"], fresh)
+        return await self._automatic(fresh)
 
-    async def _automatic(self) -> HereVoice | FarVoice:
+    async def _automatic(self, fresh: float = FRESH_S) -> HereVoice | FarVoice:
         here = (await self.here.setup.status())["state"]
         if here not in ("needed", "unsupported"):  # ready, or the person set it up here
             return self.here
-        others = {row["state"]: row["id"] for row in reversed(await self._look())}
+        others = {row["state"]: row["id"] for row in reversed(await self._look(fresh))}
         if "ready" in others:
             return self._others[others["ready"]]
         if here == "unsupported":
@@ -244,8 +246,8 @@ class VoiceComputers:
                     return self._others[others[state]]
         return self.here
 
-    async def _far(self, id: str, name: str) -> FarVoice:
-        await self._look()
+    async def _far(self, id: str, name: str, fresh: float = FRESH_S) -> FarVoice:
+        await self._look(fresh)
         if id not in self._others:
             await self._look(AWAY_FRESH_S)
         return self._others.get(id) or FarVoice(id, name)
@@ -302,17 +304,21 @@ class VoiceComputers:
 
     async def for_talk(self) -> Computer | None:
         """The other computer that hears and speaks for a new talk. None: this one does."""
-        voice = await self.now()
+        voice = await self.now(TALK_FRESH_S)
         if voice.here:
             return None
-        if (await self.room.status())["state"] == "unsupported":
+        room = (await self.room.status())["state"]
+        if room == "unsupported":
             raise RuntimeHostError("unsupported_platform", 422, CANNOT_RUN)
         if not voice.routes:
             raise voice._away()
+        there = next(row["state"] for row in self._rows if row["id"] == voice.id)
+        if room != "ready" or there in ("needed", "running", "paused", "error"):
+            raise RuntimeHostError("voice_not_set_up", 409, NOT_SET_UP)
         return Computer(id=voice.id, name=voice.name)
 
     async def link(self, computer: Computer) -> str:
-        far = await self._far(computer.id, computer.name)
+        far = await self._far(computer.id, computer.name, TALK_FRESH_S)
         try:
             return await far.link()
         except RuntimeHostError as exc:

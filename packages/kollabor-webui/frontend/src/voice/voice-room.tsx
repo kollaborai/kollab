@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, useSyncExterna
 import type { EngineApi } from "../api";
 import { createLiveKitRoom } from "./livekit-room";
 import {
-  microphoneLook, setupLine, setupShare, talkLine, voiceFace, voiceNotice, type Microphone,
+  microphoneLook, NOT_SET_UP, setupLine, setupShare, talkLine, voiceFace, voiceNotice, type Microphone,
 } from "./microphone";
 import { VoiceRoomController } from "./room-controller";
 import { isActive, roomReachable } from "./room-state";
@@ -134,6 +134,12 @@ export function VoiceNotice({ typed }: { typed: string }) {
   useEffect(() => {
     if (typed) controller?.forget();
   }, [typed, controller]);
+  const missing = room?.error === NOT_SET_UP;
+  useEffect(() => {
+    if (!missing || !setup) return;
+    controller?.forget();
+    void setup.refresh().then(setup.open);
+  }, [missing, setup, controller]);
   if (!ctx || !controller || !room || !REACHABLE) return null;
   if (microphoneLook(room) === "starting") {
     const line = setupLine(room);

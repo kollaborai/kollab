@@ -250,6 +250,7 @@ async def test_a_computer_that_is_off_keeps_its_place(world):
 
 async def test_a_picked_computer_stays_picked_while_it_is_off(world):
     world.add(STUDIO, "studio")
+    world.room.state = "ready"
     await world.computers.choose(STUDIO)
     assert world.config.values["voice.runs_on"] == {"id": STUDIO, "name": "studio"}
     assert await now(world) == "studio" and await world.computers.for_talk() == Computer(id=STUDIO, name="studio")
@@ -696,6 +697,28 @@ async def test_a_talk_starts_on_a_computer_that_cannot_hear(talk, linux):
     await asyncio.wait_for(talk.runtime.started.wait(), 5)
     assert talk.runtime.calls == ["server", Computer(id=STUDIO, name="studio")]
     assert await talk.control.link(view.voice_session_id) == "/tmp/one.sock"
+
+
+async def test_a_talk_does_not_ask_every_computer_first(talk, linux):
+    """One that is slow to answer would hold up each talk."""
+    await linux.computers.list()
+    linux.computers._looked -= 60
+    looks, linux.link = linux.looks, {"socket_path": "/tmp/one.sock"}
+    await linux.computers.link(await linux.computers.for_talk())
+    assert linux.looks == looks
+    linux.computers._looked -= 300
+    await linux.computers.for_talk()
+    assert linux.looks == looks + 1
+
+
+MISSING = [("needed", "ready"), ("running", "ready"), ("ready", "needed"), ("ready", "error")]
+
+
+@pytest.mark.parametrize("room, there", MISSING)
+async def test_a_press_before_the_page_knows_the_setup_starts_no_talk(talk, linux, room, there):
+    linux.room.state, linux.studio.state = room, there
+    with pytest.raises(RuntimeHostError, match="Voice is not set up yet."):
+        await linux.computers.for_talk()
 
 
 async def test_without_another_computer_it_says_so(talk):

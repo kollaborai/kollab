@@ -81,6 +81,9 @@ export function microphoneTrouble(trouble: NonNullable<VoiceRoomState["trouble"]
   };
 }
 
+/** The engine's answer when the press was faster than the page's own look at the setup: the page then shows the setup. */
+export const NOT_SET_UP = "Voice is not set up yet.";
+
 /** What the engine says about the computer that hears and speaks, and the button that helps (#904). */
 const ABOUT_THE_COMPUTER: [RegExp, string, VoiceNotice["does"]][] = [
   [/^Voice cannot run on this computer\.$/, "Choose Where It Runs", "choose"],
@@ -99,7 +102,7 @@ export function voiceNotice(room: VoiceRoomState, phone = false, other: string |
     return { line: `${instead.wanted} is not connected. Kollab hears you with ${instead.used}.`, button: null, does: null };
   }
   if (!error) return null;
-  if (isActive(room)) return { line: error, button: null, does: null };
+  if (isActive(room) || error === NOT_SET_UP) return { line: error, button: null, does: null };
   if (/active in another chat|room was replaced|newer voice activation/i.test(error)) return { line: "Voice is on in another chat.", button: "Use It Here", does: "start" };
   const [, button, does] = ABOUT_THE_COMPUTER.find(([says]) => says.test(error)) ?? [];
   if (button && does) return { line: phone ? error.replace("this computer", "your computer") : error, button, does };
