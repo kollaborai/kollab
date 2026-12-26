@@ -367,6 +367,8 @@ function RuntimeShell({
   onViewChange: setView,
   locked,
   composerNotice,
+  notificationNotice,
+  onDismissNotificationNotice,
   knocks,
 }: {
   session: Session;
@@ -398,6 +400,8 @@ function RuntimeShell({
   locked: string;
   /** Shown just above the composer, or atop the pane when another view is open (#3037). */
   composerNotice?: ReactNode;
+  notificationNotice?: string;
+  onDismissNotificationNotice: () => void;
   /** What rings and was missed on this chat's folder's device, for the session panel's Knocks row (#3075). */
   knocks?: { ringing: number; missed: number } | null;
 }) {
@@ -510,6 +514,15 @@ function RuntimeShell({
         </span>
         <SessionControlsButton onClick={() => setPanelSheetOpen(true)} />
       </ShellHeader>
+      {notificationNotice ? (
+        <NoticeBar onDismiss={onDismissNotificationNotice}>
+          {notificationNotice === "stale"
+            ? `${sessionLabel} no longer waits for this approval.`
+            : notificationNotice === "unsent"
+              ? "Couldn't send the decision. If the command still waits, answer it here."
+              : "Your computer is offline. Nothing was approved."}
+        </NoticeBar>
+      ) : null}
       <div data-slot="session-background" className="flex min-h-0 flex-1 dark:bg-black">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {session.harness && Boolean(session.acp_plan?.entries?.length) && (
@@ -2099,19 +2112,6 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           {whatsNewActive ? <WhatsNewPage onExit={returnToChat} /> : null}
           {pluginPage ? <PluginPage pluginId={pluginPage.plugin} pageId={pluginPage.page} onExit={returnToChat} /> : null}
           <div className={whatsNewActive || pluginPage ? "hidden" : "contents"}>
-          {notificationNotice?.session === activeId ? (
-            <NoticeBar onDismiss={() => setNotificationNotice(null)}>
-              {notificationNotice.text === "stale" ? `${activeSession ? sessionHeading(
-                activeSession,
-                (activeSession.device
-                  ? targetsOn(activeSession.device, network.remote, activeSession.network, activeSession.workspace ?? undefined).agents
-                  : poolSeenBy(agents, liveAgents, activeSession)
-                ).find((agent) => agent.name === activeSession.identity)?.display_name,
-              ) : "Agent"} no longer waits for this approval.` : notificationNotice.text === "unsent"
-                ? "Couldn't send the decision. If the command still waits, answer it here."
-                : "Your computer is offline. Nothing was approved."}
-            </NoticeBar>
-          ) : null}
           {welcomeGuideNotice ? (
             <NoticeBar onDismiss={() => setWelcomeGuideNotice(false)}>
               {WELCOME_GUIDE_DISMISSED_NOTICE}
@@ -2304,6 +2304,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                   onViewChange={setSessionView}
                   locked={busy ? busyMessage || "Loading…" : ""}
                   composerNotice={knockCard}
+                  notificationNotice={notificationNotice?.session === activeId ? notificationNotice.text : undefined}
+                  onDismissNotificationNotice={() => setNotificationNotice(null)}
                   knocks={knockCounts(network, activeSession.workspace)}
                 />
               </ChatSession>

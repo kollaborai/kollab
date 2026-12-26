@@ -24,7 +24,7 @@ object Notes {
         if (tap == prefs.getString("tap", null)) return null
         prefs.edit().putString("tap", tap).apply()
         NotificationManagerCompat.from(context).cancel(session, 0)
-        return Opened(session, intent.getStringExtra("kollab.approval"), intent.getStringExtra("kollab.answer"), intent.getLongExtra("kollab.at", 0L))
+        return Opened(session, intent.getStringExtra("kollab.approval"), intent.getStringExtra("kollab.answer"), System.currentTimeMillis())
     }
     fun show(context: Context, data: Map<String, String>) {
         if (inFront) return
@@ -59,12 +59,10 @@ object Notes {
             .setContentTitle(title).setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true).setContentIntent(pending).setPriority(NotificationCompat.PRIORITY_DEFAULT)
         if (approval != null && session != null && launch != null) {
-            // Conservative bound until the actual press time can be captured reliably.
-            val createdAt = System.currentTimeMillis()
             listOf("allow" to "Allow once", "deny" to "Deny").forEachIndexed { index, (answer, label) ->
                 val actionIntent = Intent(launch).setAction("ai.kollabor.notifications.$answer.$approval")
                     .putExtra("kollab.session", session).putExtra("kollab.tap", UUID.randomUUID().toString())
-                    .putExtra("kollab.approval", approval).putExtra("kollab.answer", answer).putExtra("kollab.at", createdAt)
+                    .putExtra("kollab.approval", approval).putExtra("kollab.answer", answer)
                 val actionPending = PendingIntent.getActivity(context, 31 * approval.hashCode() + index + 1, actionIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 builder.addAction(NotificationCompat.Action.Builder(0, label, actionPending)
                     .setAuthenticationRequired(true).build())
