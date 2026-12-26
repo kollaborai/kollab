@@ -8,7 +8,10 @@ import pytest
 from kollabor.goals.driver import goal_execution_unavailable_reason
 from kollabor.llm.turn_watchdog import TurnWatchdog
 from kollabor_agent import queue_processor as queue_module
+from kollabor_agent.queue_processor import QueuedInput
 from kollabor_agent.spend_limit import SpendLimit
+from kollabor_agent.voice_admission import is_voice_origin, issue_voice_admission_context, validate_voice_origin
+from kollabor_agent.voice_tool_policy import VOICE_TOOL_POLICY_ID
 from kollabor_events.data_models import ConversationMessage
 from tests.unit.llm import test_queue_processor as queue_fixtures
 
@@ -323,3 +326,93 @@ def test_without_a_limit_nothing_changes(agent, ends, published):
     assert len(lapis.calls) == 4
     assert ends == []
     assert "spend_limit" not in [event for event, _ in published]
+
+
+class SpokenTo(Agent):
+    """Remembers for each model call whether the voice rules held for its tools, and whether its grant was good."""
+
+    def __init__(self, folder, answers):
+        super().__init__(folder, answers)
+        self.rules = []
+
+    async def call_model(self, new_message, parent, execution_context=None):
+        spoken = is_voice_origin(execution_context)
+        self.rules.append(("spoken" if validate_voice_origin(execution_context) else "refused") if spoken else "typed")
+        return await super().call_model(new_message, parent, execution_context)
+
+    def speak(self, text):
+        binding = dict.fromkeys(
+            (
+                "owner_id",
+                "voice_session_id",
+                "control_session_id",
+                "conversation_session_id",
+                "agent_id",
+                "thread_id",
+                "voice_provider_profile_id",
+                "voice_prompt_revision",
+            ),
+            "x",
+        )
+        binding |= {"voice_tool_policy": VOICE_TOOL_POLICY_ID, "generation": 1, "service_lease_epoch": 1}
+        self.run(self.send(QueuedInput(text, {}, issue_voice_admission_context(binding, "turn-1"))))
+
+
+@pytest.fixture
+def spoken_to(tmp_path):
+    made = []
+
+    def make(*answers):
+        made.append(SpokenTo(tmp_path, answers))
+        return made[-1]
+
+    yield make
+    for each in made:
+        each.fixture.tearDown()
+
+
+def test_a_spoken_turn_goes_on_under_the_voice_rules(spoken_to):
+    lapis = spoken_to("tool", "tool", "done", "typed answer")
+    lapis.limit.set(1)
+    lapis.speak("delete the old logs")
+    lapis.limit.set(20)
+    lapis.run(lapis.go_on())
+    assert lapis.rules == ["spoken", "spoken", "spoken"]
+
+    lapis.run(lapis.send("thanks"))
+    assert lapis.rules[3:] == ["typed"], "the voice rules end with the spoken turn"
+
+
+def test_after_a_restart_the_tools_of_a_cut_spoken_turn_are_refused(spoken_to):
+    before = spoken_to("tool")
+    before.limit.set(1)
+    before.speak("delete the old logs")
+
+    after = spoken_to("tool", "done")
+    after.fixture.session_stats.update(before.fixture.session_stats)
+    after.run(after.queue.continue_conversation("parent"))  # still at the limit: something else tries to go on
+    after.limit.set(20)
+    after.run(after.go_on())
+    assert after.rules == ["refused", "refused"]
+
+
+def test_a_new_chat_forgets_that_the_cut_turn_was_spoken(spoken_to):
+    lapis = spoken_to("tool", "tool", "done")
+    lapis.limit.set(1)
+    lapis.speak("delete the old logs")
+    lapis.fixture.session_stats.clear()  # New Chat
+
+    lapis.run(lapis.send("fix it"))
+    lapis.limit.set(20)
+    lapis.run(lapis.go_on())
+    assert lapis.rules == ["spoken", "typed", "typed"]
+
+
+def test_new_words_in_the_pause_do_not_lift_the_voice_rules(spoken_to):
+    lapis = spoken_to("tool", "done")
+    lapis.limit.set(1)
+    lapis.speak("delete the old logs")
+    lapis.run(lapis.send("go on"))
+    lapis.limit.set(20)
+    lapis.run(lapis.go_on())
+    assert lapis.rules == ["spoken", "refused"], "typed words join the spoken turn, as they do without a limit"
