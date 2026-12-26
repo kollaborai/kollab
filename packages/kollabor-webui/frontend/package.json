@@ -38,6 +38,7 @@
     "test:e2e:voice-setup-2976": "node tests/acceptance/voice-setup-2976.browser.mjs",
     "test:e2e:voice-settings-3638": "node tests/acceptance/voice-settings-3638.browser.mjs",
     "test:e2e:voice-runs-on-904": "node tests/acceptance/voice-runs-on-904.browser.mjs",
+    "test:e2e:chat-file-links": "node tests/acceptance/chat-file-links-3304.browser.mjs",
     "test:e2e:chat-follow": "node tests/acceptance/chat-follow-2035.browser.mjs",
     "test:e2e:failed-turn-label": "node tests/acceptance/failed-turn-label-2043.browser.mjs",
     "test:e2e:mascot-host": "node tests/acceptance/mascot-host-2630.browser.mjs",
