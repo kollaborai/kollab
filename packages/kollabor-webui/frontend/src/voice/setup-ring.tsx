@@ -12,7 +12,8 @@ const NO_SUBSCRIBE = () => () => undefined;
 
 export function useVoiceSetup(): VoiceSetupView & { setup: VoiceSetup | null } {
   const setup = useContext(VoiceSetupContext);
-  const view = useSyncExternalStore(setup?.subscribe ?? NO_SUBSCRIBE, () => setup?.getView() ?? NO_SETUP);
+  const now = () => setup?.getView() ?? NO_SETUP;
+  const view = useSyncExternalStore(setup?.subscribe ?? NO_SUBSCRIBE, now, now);
   return { ...view, setup };
 }
 

@@ -84,13 +84,10 @@ export class VoiceSetup {
   private async ask(path: string, method = "POST", body?: string) {
     const mine = ++this.asked;
     clearTimeout(this.poll);
-    let status: VoiceSetupStatus | null = null;
-    try {
-      status = await this.api.json<VoiceSetupStatus>(`/voice/setup${path}`, { method, body });
-    } catch {
-      status = this.view.status; // the engine is away for a moment, or is older than this page
-    }
+    const said = await this.api.json<VoiceSetupStatus>(`/voice/setup${path}`, { method, body }).catch(() => null);
     if (mine !== this.asked) return;
+    // No setup in the answer: the engine is away for a moment, or is older than this page.
+    const status = said?.parts ? said : this.view.status;
     const before = this.view.status?.state;
     const done = status?.state === "ready" && before !== undefined && before !== "ready" && before !== "needed";
     this.set({ status, ...(done ? { fresh: true, card: !this.view.page } : null) });
