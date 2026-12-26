@@ -23,6 +23,7 @@ from kollabor_voice.speech_settings import load_speech_preferences, save_speech_
 
 from kollabor_ai.profile_manager import LLMProfile
 from kollabor_ai.prompt_overrides import PromptOverrideStore
+from kollabor_config.config_utils import get_global_config_path
 
 GB = 1_000_000_000
 
@@ -193,6 +194,21 @@ async def test_a_choice_that_an_older_kollab_saved_is_the_default_again(web, pag
     page.config.values |= {"voice.livekit.personality": "max_gen_z", "voice.livekit.reasoning": 3}
     state = (await web.get("/voice/settings")).json()
     assert (state["personality"], state["reasoning"]) == ("casual", "chat")
+
+
+async def test_the_page_goes_on_with_what_another_program_saved(web, page, tmp_path):
+    """An agent writes the same file after each answer."""
+    page.settings = VoiceSettingsService(prompts=PromptOverrideStore(tmp_path / "prompts"))
+    assert (await web.put("/voice/settings", json={"personality": "neutral"})).status_code == 200
+    file = get_global_config_path()
+    assert tmp_path in file.parents
+    saved = json.loads(file.read_text())
+    saved["voice"]["livekit"]["reasoning"] = "low"
+    file.write_text(json.dumps(saved))
+    assert (await web.get("/voice/settings")).json()["reasoning"] == "low"
+    assert (await web.put("/voice/settings", json={"personality": "professional"})).status_code == 200
+    now = json.loads(file.read_text())["voice"]["livekit"]
+    assert now == {"personality": "professional", "reasoning": "low"}
 
 
 async def test_a_picked_voice_speaks_when_its_file_is_here(web, page, computer, monkeypatch):
