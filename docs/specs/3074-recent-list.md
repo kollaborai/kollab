@@ -52,14 +52,14 @@ Priority score = 3 x 3 x 3 / (2 + 0) = 13.5
 - Empty line: "No messages from contacts yet."
 
 ## Contract
-- `plugins/hub/relay_conversations.py`: `recent_from_contacts(room, peers, limit=20)` returns `{id, peer, agent, text, at, outcome}` from incoming messages in `tasks` and from a new small table, `contact_refusals`, no older than a day. `note_refused` writes that table when trust refuses a contact's message; it keeps the newest 20 per contact and 200 in all, so a flood cannot grow it. `conversation_events` is not used: it also holds this device's own replies. The text is cut to 280 characters for the list; the hover card fetches the full text by id, only for a current contact.
-- `plugins/hub/relay_agent.py`: `knocks("list")` adds `recent` for peers in `state.links`.
+- `plugins/hub/relay_conversations.py`: `recent_from_contacts(room, peers, limit=20)` returns `{id, peer, device, agent, text, at, outcome}` from incoming messages in `tasks`, bounded contact identity snapshots, and `contact_refusals`, no older than a day. Contact snapshots retain only the newest 20 per peer and 200 overall, and store the device name needed after removal. `note_refused` writes `contact_refusals` when trust refuses a contact's message. `conversation_events` is not used: it also holds this device's own replies. The text is cut to 280 characters for the list; the hover card fetches the full text by id while the message remains in the one-day recent window.
+- `plugins/hub/relay_agent.py`: `knocks("list")` adds `recent` for current contacts and live one-hour guests; bounded message snapshots keep recently removed contacts visible by their saved device name.
 - `kollabor/panels/connect.py`: `_card_data` gains `recent`; a `message` read returns one row's full text.
 - Outcomes: `held` waits for the owner; `queued` waits for its agent; `delivered`, `running`, `waiting_answer`, `reply_pending` and `completed` were delivered; `rejected` was declined; `failed`, `cancelled` and `interrupted` ended before an answer; a `contact_refusals` row was refused.
 
 ## Configuration
 - Row count 20 and preview length 280 are fixed in code: they size the response over PhoneLink.
-- Refused messages are saved in the hub's conversation database.
+- Recent contact identity snapshots and refused messages are saved in the hub's conversation database for at most a day.
 
 ## Packaging
 Core hub plus the web UI card; it reads the hub's own records.
@@ -67,15 +67,15 @@ Core hub plus the web UI card; it reads the hub's own records.
 ## Security and privacy
 - The text shown is what a contact sent to this device. It stays on this device and is shown only to its owner.
 - The full text is fetched only on hover or tap, and only for one row.
-- The only new thing stored is the text of the last refused messages, on this device, for at most a day. Nothing new reaches the relay.
+- The new local data is bounded: refused text plus contact message IDs and device-name snapshots stay in this device's database for at most a day. Nothing new reaches the relay.
 
 ## Scenarios
 - If a contact's message was refused because the agent was not allowed, then the row says so and names the agent.
 - If a message is held by Ask Me (#3071), then the row says Waiting for you, and the top of the card offers Accept and Decline.
-- If a contact is removed, then its rows leave the list with it.
+- If a contact is removed, then its recent rows stay visible under its saved device name until they age out.
 - If two contacts send at once, then rows are ordered by time received.
 - If a member device (not a contact) sends a message, then it is not listed.
-- If a device let in for an hour (#3073) sends a message, then it is listed while that device is in.
+- If a device let in for an hour (#3073) sends a message, then it is listed while that guest grant is live.
 
 ## Failure modes
 1. The conversation database is locked: `recent` comes back empty with a note, and the rest of the card shows.

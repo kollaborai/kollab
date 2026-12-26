@@ -1837,7 +1837,12 @@ class RelayAgentBridge:
             message_id = params["args"].get("id")
             if not isinstance(message_id, str):
                 raise RelayError("invalid local knock request")
-            peers = list(self._state().state.links)
+            state = self._state().state
+            now = self._wall_clock()
+            peers = [
+                *state.links,
+                *(key for key, guest in state.guests.items() if self._guest_live(guest, now)),
+            ]
             text = self.store.contact_message(
                 self.commands.client.state.room, peers, message_id
             )
@@ -1862,7 +1867,12 @@ class RelayAgentBridge:
 
     def _recent_contact_messages(self) -> dict:
         """The Knocks card's Recent rows. A failed read keeps the rest of the card."""
-        peers = list(self._state().state.links)
+        state = self._state().state
+        now = self._wall_clock()
+        peers = [
+            *state.links,
+            *(key for key, guest in state.guests.items() if self._guest_live(guest, now)),
+        ]
         try:
             rows = self.store.recent_from_contacts(
                 self.commands.client.state.room, peers
@@ -1875,7 +1885,7 @@ class RelayAgentBridge:
         recent = [
             {
                 "id": row["id"],
-                "device": self._peer_name(row["peer"]),
+                "device": row.get("device") or self._peer_name(row["peer"]),
                 "agent": row["agent"],
                 "text": row["text"],
                 "at": row["at"],
@@ -2781,6 +2791,11 @@ class RelayAgentBridge:
                         require_grant=self.effective_trust(peer) != "open",
                         # The saved level, not effective_trust, so `ask` holds on manual.
                         hold=store.state.peer_trust.get(peer) == "ask",
+                        contact_name=(
+                            self._peer_name(peer)
+                            if peer in store.state.links and peer not in store.state.guests
+                            else None
+                        ),
                     )
                 except ConversationRejection as rejection:
                     if (
@@ -2790,7 +2805,11 @@ class RelayAgentBridge:
                         # Keeping the refusal for the Recent list must never hide it.
                         try:
                             self.store.note_refused(
-                                client.state.room, peer, message, target.name
+                                client.state.room,
+                                peer,
+                                message,
+                                target.name,
+                                self._peer_name(peer),
                             )
                         except Exception:
                             logger.warning(

@@ -113,7 +113,7 @@ try {
         assert.deepEqual(cut, [], `${where}: cut off at ${width}px in ${theme} theme`);
       };
 
-      await page.goto(`${origin}/tests/knocks-3075.fixture.html`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${origin}/tests/knocks-3075.fixture.html`, { waitUntil: "load" });
       await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
       await page.locator('[data-slot="knock-notice"]').getByRole("button", { name: "View", exact: true }).click();
       const once = page.getByRole("button", { name: "Let In Once", exact: true });
