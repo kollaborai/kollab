@@ -459,7 +459,8 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
       try {
         return await route.fulfill({ response: await route.fetch({ timeout: 0 }) });
       } catch (error) {
-        if (page.isClosed()) return; // the test is over
+        // The test is over. While the browser closes, the page does not count as closed yet.
+        if (page.isClosed() || /disposed|has been closed/.test(error.message)) return;
         throw error;
       }
     }
