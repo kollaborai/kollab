@@ -125,6 +125,9 @@ All in `packages/kollabor-webui/frontend`:
   browser's error. `latency`, `bargedIn` and the `voice.metrics` event are no longer read by the page.
 - `desktop/src-tauri/src/desktop.rs`: `window.kollabDesktop.microphone` on macOS, a link the window answers by opening
   the settings.
+- `packages/kollabor-voice`: a room asks the voice service every second whether it still has voice. When another chat
+  took it, the room says "Voice is active in another chat" and ends. Before, it stayed open and its page went on showing
+  that Kollab listens.
 
 ## Configuration
 

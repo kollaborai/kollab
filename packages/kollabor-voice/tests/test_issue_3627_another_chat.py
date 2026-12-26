@@ -1,4 +1,4 @@
-"""#3627: the microphone is green only in the chat that Kollab hears. A chat whose voice another chat took ends its room."""
+"""#3627: the microphone is green only where Kollab hears you. A chat whose voice another chat took ends its room."""
 
 import asyncio
 import time
