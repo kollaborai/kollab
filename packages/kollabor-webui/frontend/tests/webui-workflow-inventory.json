@@ -3612,6 +3612,7 @@
       "src/main.tsx:TooltipProvider:1",
       "src/phonelink/BiometricLock.tsx:BiometricLockScreen:1",
       "src/phonelink/BiometricLock.tsx:Button:1",
+      "src/phonelink/BiometricLock.tsx:FocusScope.Root:1",
       "src/phonelink/BiometricLock.tsx:KollabLogo:1",
       "src/phonelink/BiometricLock.tsx:PhoneAppSecurityBoundaryContent:1",
       "src/phonelink/BiometricLock.tsx:p:1",
