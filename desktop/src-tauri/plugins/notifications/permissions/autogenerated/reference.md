@@ -10,6 +10,32 @@
 <tr>
 <td>
 
+`kollab-notifications:allow-available`
+
+</td>
+<td>
+
+Enables the available command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`kollab-notifications:deny-available`
+
+</td>
+<td>
+
+Denies the available command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `kollab-notifications:allow-enable`
 
 </td>
