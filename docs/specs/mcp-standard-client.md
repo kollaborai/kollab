@@ -1070,6 +1070,19 @@ streams, or a real provider; the keyring in the process fixture is simulated.
   for token rotation before deleting. If a tool call may already have executed,
   report its outcome as unknown rather than retrying. A failed disconnect or
   uncertain ownership must not be presented as a successful forget.
+  The identity gate must remain held while the coordinator asks existing
+  sessions to stop, then checks every connection slot. It must reject new
+  connections throughout that interval. A cancelled caller retains the gate
+  until its stop operation actually finishes, then exits without deletion; a
+  failed stop or still-held slot also prevents deletion.
+  Other server identities must remain available. The stop operation must check
+  the effective server identity and owner before disconnecting, because a
+  project can shadow a global server name.
+  The internal guard now accepts a stop callback under the identity gate and
+  waits for it even when the caller is cancelled. Offline fixtures exercise
+  cancellation, failed stops, remaining connections and unrelated identities.
+  The engine does not yet supply the callback or verify session identities,
+  so the experimental removal route remains disabled.
 - Delete only the inventoried generations and their legacy records. Keep the
   inventory and active pointer until all corresponding secret removals have been
   confirmed in every applicable store; an unavailable keyring, locked vault,

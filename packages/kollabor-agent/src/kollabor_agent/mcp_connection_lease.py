@@ -13,7 +13,7 @@ import secrets
 import stat
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import AsyncIterator, Iterator
+from typing import AsyncIterator, Awaitable, Callable, Iterator
 
 from kollabor_config.file_lock import locked_file, try_lock
 from kollabor_config.private_fs import check_private_dir, ensure_private_dir, open_nofollow, owned_private
@@ -325,10 +325,29 @@ class MCPConnectionRegistry:
             lease.close()
 
     @asynccontextmanager
-    async def forget_guard(self) -> AsyncIterator[None]:
-        """Exclude new connections and refuse removal while any slot is in use."""
+    async def forget_guard(self, *, drain: Callable[[], Awaitable[None]] | None = None) -> AsyncIterator[None]:
+        """Block new connections, optionally drain old ones, then claim every slot."""
         slots: list[int] = []
         async with self._gate():
+            if drain is not None:
+                task = asyncio.ensure_future(drain())
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    # A cancelled caller must not release the gate while a
+                    # stop operation can still affect a later connection.
+                    while not task.done():
+                        try:
+                            await asyncio.shield(task)
+                        except asyncio.CancelledError:
+                            continue
+                        except Exception:
+                            break
+                    try:
+                        task.result()
+                    except (Exception, asyncio.CancelledError):
+                        pass
+                    raise
             try:
                 for number in range(self.MAX_CONNECTIONS):
                     fd = self._try_open_locked(f"slot-{number:02d}.lock")
