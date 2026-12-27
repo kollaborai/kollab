@@ -292,6 +292,35 @@ def test_a_cut_off_reply_is_not_continued_over_the_limit(tmp_path):
         fixture.tearDown()
 
 
+def test_a_timeout_retry_is_not_sent_after_the_limit_is_reached(agent, ends):
+    lapis = agent()
+    lapis.fixture.session_stats["total_cost_usd"] = 0.5
+    lapis.limit.set(5)
+    attempts = []
+
+    async def provider(**_kwargs):
+        attempts.append(lapis.limit.paused)
+        if len(attempts) == 1:
+            lapis.fixture.session_stats["total_cost_usd"] = 5
+            raise TimeoutError("first request timed out after billing")
+        return "retry response"
+
+    lapis.queue._goal_scoped_call_llm = AsyncMock(side_effect=provider)
+
+    async def inner(_new_message, parent, execution_context=None):
+        await lapis.queue._call_llm_retry_once_on_timeout()
+        return parent
+
+    lapis.queue._execute_llm_turn_inner = inner
+    lapis.run(lapis.queue._execute_llm_turn(False, "parent"))
+
+    assert attempts == [False]
+    assert ends == ["spend_limit"]
+    lapis.fixture.message_display_service.display_system_message.assert_called_once_with(
+        "Paused at the $5 spend limit."
+    )
+
+
 def test_the_watchdog_leaves_waiting_messages_alone(agent):
     lapis = agent()
     lapis.fixture.session_stats["total_cost_usd"] = 1
