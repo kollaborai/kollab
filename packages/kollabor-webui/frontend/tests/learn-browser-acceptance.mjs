@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { saveOpenPages, watchPage } from "./open-pages.mjs";
 import { ownViteServer, viteBundled } from "./vite-bundled.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -457,7 +458,7 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
       // Not through Chromium's network: it drops every file that waits for a connection when the computer gets or loses
       // a network address, also for a server on 127.0.0.1, and the page stays blank (#3675).
       try {
-        return await route.fulfill({ response: await route.fetch({ timeout: 0 }) });
+        return await route.fulfill({ response: await route.fetch({ timeout: 0, maxRetries: 3 }) });
       } catch (error) {
         // The test is over. While the browser closes, the page does not count as closed yet.
         if (page.isClosed() || /disposed|has been closed/.test(error.message)) return;
@@ -670,11 +671,27 @@ export async function launchAcceptanceBrowser() {
   // Most helper consumers do not launch a browser.
   const { chromium } = await import("playwright-core");
   const executablePath = process.env.CHROME_PATH;
-  return chromium.launch({
+  const browser = await chromium.launch({
     headless: true,
     ...(executablePath ? { executablePath } : {}),
     args: process.platform === "linux" ? ["--no-sandbox"] : [],
   });
+  const folder = process.env.KOLLAB_BROWSER_ARTIFACT_DIR;
+  if (folder) {
+    // Every suite closes the browser at its end, also when it failed. A page that is still open then says why (#3706).
+    const newContext = browser.newContext.bind(browser); // browser.newPage() goes through it too
+    browser.newContext = async (...args) => {
+      const context = await newContext(...args);
+      context.on("page", watchPage);
+      return context;
+    };
+    const close = browser.close.bind(browser);
+    browser.close = async (...args) => {
+      await saveOpenPages(browser, path.join(folder, "open-pages"));
+      return close(...args);
+    };
+  }
+  return browser;
 }
 
 export async function pickModel(page, profile, model) {
