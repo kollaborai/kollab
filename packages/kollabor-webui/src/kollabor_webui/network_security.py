@@ -284,8 +284,9 @@ def request_origin_is_safe(request, allowed_hosts: Iterable[str]) -> bool:
         return False
 
     origin = request.headers.get("origin")
+    scheme = {"ws": "http", "wss": "https"}.get(request.url.scheme, request.url.scheme)
     if origin is not None:
-        return origin_is_same_origin(origin, host_header, request.url.scheme)
+        return origin_is_same_origin(origin, host_header, scheme)
 
     fetch_site = request.headers.get("sec-fetch-site", "").lower()
     if fetch_site and fetch_site not in {"same-origin", "none"}:
@@ -298,7 +299,7 @@ def request_origin_is_safe(request, allowed_hosts: Iterable[str]) -> bool:
         referer_host_port = _host_and_port(parsed.netloc)
         request_host_port = _host_and_port(host_header)
         if (
-            parsed.scheme.lower() != request.url.scheme.lower()
+            parsed.scheme.lower() != scheme.lower()
             or referer_host_port is None
             or request_host_port is None
         ):

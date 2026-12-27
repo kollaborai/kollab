@@ -73,6 +73,12 @@ Sections do not create another network state or action path. Join forms and wiza
 
 Switching top-level settings areas retains Knocks route drafts. Leaving Knocks for Overview or Access closes that child view and discards its unsaved route text, matching Back. The device-name draft remains on the Network root until saved or the dialog closes.
 
+## Stopping a chat turn
+
+When Stop or Send Now stops a turn before the agent answers, the chat says
+“Stopped before the agent answered.” A turn that finishes with no reply instead
+shows “The model sent an empty reply.”
+
 ## Slash commands in the chat
 
 Typing a panel command in the web chat opens its area instead of sending a message:

@@ -20,7 +20,7 @@ export async function resolveStartChoice(input: {
 }): Promise<ModelChoice> {
   const { shown, folder, startedFor, pickedByHand, forOfflineAgent, folderDefault } = input;
   if (!forOfflineAgent && pickedByHand) return shown;
-  if (folder === (startedFor ?? "") && !(forOfflineAgent && pickedByHand)) return shown;
+  if (folder === startedFor && !(forOfflineAgent && pickedByHand)) return shown;
   // This folder's answer is still on its way (or never came): ask now, so a session never starts on another
   // folder's default.
   try {

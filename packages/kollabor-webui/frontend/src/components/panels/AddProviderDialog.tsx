@@ -318,6 +318,7 @@ export function AddProviderDialog({
         name: name.trim(), provider: choice.provider,
         ...(description.trim() ? { description: description.trim() } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") ? { model: model.trim() || discoveredModels[0] || "" } : {}),
+        ...(choice.kind === "harness" && discoveredModels[0] ? { model: discoveredModels[0] } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") && keptHidden.length ? { hidden_models: keptHidden } : {}),
         ...((choice.id === "anthropic" || choice.id === "azure") && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
@@ -359,18 +360,23 @@ export function AddProviderDialog({
       const waitsForFirstHarnessProfile = createsFirstProfile && choice.kind === "harness";
       try {
         let discoveryMore = false;
+        const catalogWaitDeadline = Date.now() + 10_000;
+        let missingCheckedModels = false;
         do {
           const choices = await api.listModelChoices("", true);
           models = choices.choices.filter((item) => item.profile === saved);
           discoveryMore = Boolean(choices.discovery?.[saved]?.more);
-          if (!models.length && discoveryMore && waitsForFirstHarnessProfile) {
+          missingCheckedModels = discoveredModels.some((discovered) =>
+            !models.some((item) => item.model === discovered),
+          );
+          if (waitsForFirstHarnessProfile && (discoveryMore || missingCheckedModels)) {
+            if (Date.now() >= catalogWaitDeadline) break;
             setStatus("Provider saved. Waiting for its model catalog...");
             await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
           }
         } while (
-          !models.length
-          && discoveryMore
-          && waitsForFirstHarnessProfile
+          waitsForFirstHarnessProfile
+          && (discoveryMore || missingCheckedModels)
         );
       } catch {
         setStatus("Provider saved. Model discovery is unavailable; using the selected model.");
@@ -379,7 +385,7 @@ export function AddProviderDialog({
       if (createsFirstProfile) {
         const firstModel = models.find((item) => item.model === String(body.model ?? ""))
           ?? models[0]
-          ?? (choice.kind === "harness" || !body.model ? undefined : { model: String(body.model) });
+          ?? (!body.model ? undefined : { model: String(body.model) });
         if (firstModel?.model) {
           const defaultProfile = firstModel.model;
           let created: { name?: string } | null = null;

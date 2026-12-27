@@ -14,6 +14,7 @@ import {
   Thread as AssistantThread,
   UserMessage as AssistantUserMessage,
 } from "@/components/assistant-ui/thread";
+import { ComputerLinkContext } from "@/components/assistant-ui/markdown-text";
 import { ToolFallback, toolErrorLine } from "@/components/assistant-ui/tool-fallback";
 import { ToolGroup } from "@/components/assistant-ui/tool-group";
 import {
@@ -410,6 +411,7 @@ export const Thread: FC<{
 }> = ({ agents = [], bundles = [], commands = [], commandCatalogStatus = "ready", onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled = true, identity, sessionId, activity, onOpenGem, remoteAgents = [], workspace = "", device = "", locked = "", queuePanel, composerNotice, harness = false }) => (
   <PoolContext.Provider value={agents}>
   <WhereContext.Provider value={device || workspace}>
+  <ComputerLinkContext.Provider value={!!device}>
   <ComposerHubContext.Provider value={{ workspace, remote: remoteAgents, bundles, sessionId }}>
     <WelcomeContext.Provider
       value={
@@ -451,6 +453,7 @@ export const Thread: FC<{
       </ComposerPlaceholderContext.Provider>
     </WelcomeContext.Provider>
   </ComposerHubContext.Provider>
+  </ComputerLinkContext.Provider>
   </WhereContext.Provider>
   </PoolContext.Provider>
 );

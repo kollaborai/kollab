@@ -458,13 +458,13 @@ jobs:
         # bounds the run (#1022). Every lane runs its slice through the same
         # parallel runner; the core lane also owns the static web UI checks,
         # the runner unit tests, the controls inventory and the dist build
-        # (team-launch needs the built frontend).
+        # (team-launch and chat-file-links need the built frontend).
         lane: [core, learn, topics, notices]
         include:
           - lane: core
-            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,first-profile-3352,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new,issue-944-update-check,first-run-whats-new-2750,issue-2410-hats
+            suites: agent-sidebar,agent-settings-mcp,sidebar-footer,remote-chat-lifecycle,team-launch,profile-rows,profile-copy,first-profile-3352,plugins,tagged-text-2010,scrollbar-chrome,terminal-request-transport,setup-guide,slash-command-catalog,whats-new,issue-944-update-check,first-run-whats-new-2750,issue-2410-hats,chat-file-links
           - lane: learn
-            suites: learn,learn-loadouts,agent-model-restore-2312
+            suites: learn,learn-loadouts,agent-model-restore-2312,home-provider-3353
           - lane: topics
             suites: learn-topics,gallery,live-pending-input,turn-settle,composer-clear,composer-touch-slot,chat-follow,trajectory-records,failed-turn-label,failed-turn-error
           - lane: notices
@@ -571,15 +571,18 @@ jobs:
 
       - name: Repeat changed Python test files
         env:
-          BASE_REF: ${{ github.event.pull_request.base.sha }}
-        run: uv run python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --jobs "$(nproc)"
+          BASE_REF: HEAD^1  # the main this checkout merged in; the event's base.sha is older (#3618)
+        run: |
+          git rev-parse --verify HEAD^2 > /dev/null  # GitHub checked out the merge; without it nothing would be repeated
+          uv run python scripts/repeat_changed_tests.py --base "$BASE_REF" --runs 20 --jobs "$(nproc)"
 
       # The voice suite needs its own pinned environment (as in support_voice_tests);
       # it is installed only when a voice test changed.
       - name: Repeat changed voice test files
         env:
-          BASE_REF: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: HEAD^1  # the main this checkout merged in; the event's base.sha is older (#3618)
         run: |
+          git rev-parse --verify HEAD^2 > /dev/null  # GitHub checked out the merge; without it nothing would be repeated
           if git diff --name-only --diff-filter=ACMR "$BASE_REF...HEAD" -- packages/kollabor-voice/tests | grep -q .; then
             uv run --no-project --python 3.12 --with numpy==2.5.3 \
               --with pytest --with pytest-asyncio \
@@ -704,10 +707,11 @@ jobs:
       - name: Repeat the browser checks when they change
         if: github.event_name == 'pull_request'
         env:
-          BASE_REF: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: HEAD^1  # the main this checkout merged in; the event's base.sha is older (#3618)
           KOLLAB_UI_STACK_E2E: "1"
           KOLLAB_UI_STACK_DIR: ${{ runner.temp }}/ui-stack
         run: |
+          git rev-parse --verify HEAD^2 > /dev/null  # GitHub checked out the merge; without it nothing would be repeated
           if git diff --name-only --diff-filter=ACMR "$BASE_REF...HEAD" -- tests/integration/test_issue_3160_ui_stack_e2e.py | grep -q .; then
             for i in $(seq 20); do
               echo "run $i of 20"
