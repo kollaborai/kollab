@@ -311,7 +311,7 @@ async def client(workspace, home, profile=None, attach=None, permission_choice=N
         "HOME": str(home),
         # A source checkout runs in the dev channel, whose config root is not HOME/.kollab;
         # name the root the fixtures write to.
-        "KOLLAB_CONFIG_DIR": str(home / ".kollab"),
+        "KOLLAB_CONFIG_DIR": str(config_root(home)),
         "KOLLAB_HUB_SOCKET_ROOT": str(hub_root(home)),
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "PYTHONPATH": str(ROOT),
@@ -444,8 +444,12 @@ async def local_provider(
         await runner.cleanup()
 
 
+def config_root(home):
+    return home / ".kollab-dev" / ".kollab"
+
+
 def configure(home, endpoint):
-    directory = home / ".kollab"
+    directory = config_root(home)
     directory.mkdir(parents=True)
     profile = {
         "provider": "openai",
@@ -470,12 +474,12 @@ def configure(home, endpoint):
 
 def test_source_checkout_config_fixture_uses_the_dev_runtime_root(tmp_path):
     configure(tmp_path, "http://127.0.0.1:1/v1")
-    config = tmp_path / ".kollab-dev" / ".kollab" / "config.json"
+    config = config_root(tmp_path) / "config.json"
     assert config.is_file()
 
 
 def configure_acp(home, workspace, scenario="normal"):
-    directory = home / ".kollab"
+    directory = config_root(home)
     directory.mkdir(parents=True)
     adapter = workspace / "owned_sdk_agent.py"
     adapter.write_text(SDK_AGENT)
@@ -505,7 +509,7 @@ def hub_root(home):
 
 def owned_daemons(home, workspace):
     if os.name == "nt":
-        presence_paths = home.glob(".kollab/**/presence/*.json")
+        presence_paths = config_root(home).glob("**/presence/*.json")
     else:
         # POSIX presence is colocated with the project-scoped socket runtime,
         # not stored under HOME.
@@ -641,7 +645,7 @@ async def test_new_session_registers_live_owned_daemon_in_project_scope(tmp_path
 def test_windows_owned_daemon_lookup_finds_project_scoped_presence(tmp_path, monkeypatch):
     home, workspace = tmp_path / "home", tmp_path / "project"
     workspace.mkdir()
-    presence = home / ".kollab" / "projects" / "encoded-project" / "hub" / "presence"
+    presence = config_root(home) / "projects" / "encoded-project" / "hub" / "presence"
     presence.mkdir(parents=True)
     record = {"pid": 12345, "identity": "probe"}
     (presence / "probe.json").write_text(json.dumps(record))
