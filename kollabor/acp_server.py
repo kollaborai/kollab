@@ -1,4 +1,4 @@
-"""Kollab as an ACP v1 agent, backed by the existing headless daemon.
+"""Kollab as an ACP v2 agent, backed by the existing headless daemon.
 
 Owned sessions stop their daemon on EOF. Attached sessions only detach. Each
 prompt and cancel carries an owner request ID through the daemon's turn queue.
@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import difflib
 import json
 import logging
 import os
@@ -17,20 +18,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import acp
 from acp.exceptions import RequestError
+from acp.experimental import v2 as acp_v2
+from acp.experimental.negotiation import AgentProtocolRouter
 from acp.schema import (
     AgentCapabilities,
     AgentMessageChunk,
+    AgentPlanUpdate,
     AgentThoughtChunk,
+    AllowedOutcome,
     CloseSessionResponse,
+    DeniedOutcome,
     Implementation,
     InitializeResponse,
     LoadSessionResponse,
     NewSessionResponse,
     PermissionOption,
     PromptResponse,
+    RequestPermissionResponse,
     ResumeSessionResponse,
+    SessionInfoUpdate,
     SessionMode,
     SessionModeState,
     SessionNotification,
@@ -39,6 +46,7 @@ from acp.schema import (
     ToolCallProgress,
     ToolCallStart,
     ToolCallUpdate,
+    UsageUpdate,
     UserMessageChunk,
 )
 
@@ -59,6 +67,9 @@ class ClientSession:
     attached: bool
     requests: list[str] = field(default_factory=list)
     permission_tasks: dict[tuple[str, str, str], asyncio.Task] = field(default_factory=dict)
+    # v2 turns: each task with the future that settles once its prompt is accepted or refused.
+    turns: dict[asyncio.Task, asyncio.Future] = field(default_factory=dict)
+    turn_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 @dataclass
@@ -355,7 +366,9 @@ class KollabACPAgent:
         session.engine.approval_mode = mode_id
         return SetSessionModeResponse()
 
-    async def prompt(self, session_id: str, prompt: list[Any], **kwargs: Any) -> PromptResponse:
+    async def prompt(self, session_id: str, prompt: list[Any], *, accepted: Any = None,
+                     **kwargs: Any) -> PromptResponse:
+        """Run one turn to its end; *accepted* is awaited once its message is in the conversation."""
         session = self._session(session_id)
         if any(getattr(block, "type", "text") != "text" for block in prompt):
             raise RequestError.invalid_params({"reason": "Kollab ACP prompts currently accept text"})
@@ -383,6 +396,11 @@ class KollabACPAgent:
                 if event.get("request_id") != request_id:
                     continue
                 kind = event.get("type")
+                # The daemon queues a message behind another client's turn; its first event says the turn began,
+                # except the one that drops it from the queue.
+                if accepted is not None and not (kind == "turn_complete" and event.get("queued")):
+                    await accepted()
+                    accepted = None
                 if event.get("acp_passthrough"):
                     continue
                 if kind == "token":
@@ -581,6 +599,14 @@ class KollabACPAgent:
     async def close_session(self, session_id: str, **kwargs: Any) -> CloseSessionResponse:
         session = self._session(session_id)
         first_error = None
+        turns = dict(session.turns)
+        for task, inserted in turns.items():
+            inserted.cancel()
+            task.cancel()
+        try:
+            await asyncio.gather(*turns, return_exceptions=True)
+        except BaseException as exc:
+            first_error = exc
         for request_id in tuple(session.requests):
             try:
                 await session.engine.daemon.rpc.call("state.acp_cancel", {"request_id": request_id})
@@ -646,6 +672,325 @@ class KollabACPAgent:
             raise first_error
 
 
+class _ACPServerV2Connection:
+    """Translate the existing session engine's updates into ACP v2 shapes."""
+
+    def __init__(self, connection: Any):
+        self.connection = connection
+        self.agent_message_ids: dict[str, str] = {}
+
+    def begin_prompt(self, session_id: str) -> None:
+        self.agent_message_ids[session_id] = uuid.uuid4().hex
+
+    async def session_update(self, session_id: str, update: Any) -> None:
+        if isinstance(update, SessionNotification):
+            update = update.update
+        if isinstance(update, AgentMessageChunk):
+            content = acp_v2.schema.TextContentBlock(
+                type="text", text=update.content.text
+            )
+            converted = acp_v2.schema.AgentMessageChunk(
+                message_id=self.agent_message_ids.setdefault(session_id, uuid.uuid4().hex),
+                content=content,
+            )
+        elif isinstance(update, AgentThoughtChunk):
+            content = acp_v2.schema.TextContentBlock(
+                type="text", text=update.content.text
+            )
+            converted = acp_v2.schema.AgentThoughtChunk(
+                message_id=self.agent_message_ids.setdefault(session_id, uuid.uuid4().hex),
+                content=content,
+            )
+        elif isinstance(update, UserMessageChunk):
+            content = acp_v2.schema.TextContentBlock(
+                type="text", text=update.content.text
+            )
+            converted = acp_v2.schema.UserMessageChunk(
+                message_id=uuid.uuid4().hex, content=content
+            )
+        elif isinstance(update, ToolCallStart):
+            payload = update.model_dump(mode="json", by_alias=True, exclude_none=True)
+            payload["sessionUpdate"] = "tool_call_update"
+            converted = acp_v2.schema.SessionToolCallUpdate.model_validate(payload)
+        elif isinstance(update, ToolCallProgress):
+            payload = update.model_dump(mode="json", by_alias=True, exclude_none=True)
+            payload.pop("sessionUpdate", None)
+            content = payload.pop("content", None) or []
+            tool_call_id = str(payload["toolCallId"])
+            if len(payload) > 1:
+                await self.connection.session_update(
+                    session_id,
+                    acp_v2.schema.SessionToolCallUpdate.model_validate(payload),
+                )
+            for item in content:
+                converted_content = self._tool_content(item)
+                await self.connection.session_update(
+                    session_id,
+                    acp_v2.schema.ToolCallContentChunkUpdate(
+                        tool_call_id=tool_call_id,
+                        content=converted_content,
+                    ),
+                )
+            return
+        elif isinstance(update, UsageUpdate):
+            converted = acp_v2.schema.UsageUpdate.model_validate(
+                update.model_dump(mode="json", by_alias=True, exclude_none=True)
+            )
+        elif isinstance(update, SessionInfoUpdate):
+            # exclude_unset, not exclude_none: an explicit null clears the title.
+            converted = acp_v2.schema.SessionInfoUpdate.model_validate(
+                update.model_dump(mode="json", by_alias=True, exclude_unset=True)
+            )
+        elif isinstance(update, AgentPlanUpdate):
+            payload = update.model_dump(mode="json", by_alias=True, exclude_none=True)
+            # v1 has one plan per session and always sends it whole.
+            converted = acp_v2.schema.SessionPlanUpdate.model_validate({
+                "plan": {"type": "items", "planId": "plan", "entries": payload["entries"]},
+            })
+        else:
+            # An update v2 has no shape for (a mode change, for one) is left out; it must not end the turn.
+            logger.warning("ACP v2 has no update for %s; not sent to the editor", type(update).__name__)
+            return
+        await self.connection.session_update(session_id, converted)
+
+    @staticmethod
+    def _tool_content(item: Any) -> Any:
+        payload = (
+            item.model_dump(mode="json", by_alias=True, exclude_none=True)
+            if hasattr(item, "model_dump")
+            else dict(item)
+        )
+        if payload.get("type") == "diff" and "path" in payload:
+            old_text = payload.pop("oldText", None)
+            new_text = payload.pop("newText", None)
+            path = payload["path"]
+            if old_text is None:
+                change = {"operation": "add", "path": path}
+            elif new_text is None:
+                change = {"operation": "delete", "path": path}
+            else:
+                change = {"operation": "modify", "path": path}
+            patch_lines = []
+            for line in difflib.unified_diff(
+                (old_text or "").splitlines(keepends=True),
+                (new_text or "").splitlines(keepends=True),
+                fromfile=f"a/{path}",
+                tofile=f"b/{path}",
+            ):
+                patch_lines.append(line)
+                if line.startswith((" ", "+", "-")) and not line.endswith(("\n", "\r")):
+                    patch_lines.append("\n\\ No newline at end of file\n")
+            patch_text = "".join(patch_lines)
+            return acp_v2.schema.DiffToolCallContent(
+                changes=[change],
+                patch=(
+                    acp_v2.schema.DiffPatch(format="git_patch", text=patch_text)
+                    if patch_text
+                    else None
+                ),
+            )
+        if payload.get("type") == "diff":
+            return acp_v2.schema.DiffToolCallContent.model_validate(payload)
+        if payload.get("type") == "content":
+            return acp_v2.schema.ContentToolCallContent.model_validate(payload)
+        if payload.get("type") == "terminal":
+            return acp_v2.schema.TerminalToolCallContent.model_validate(payload)
+        return acp_v2.schema.OtherToolCallContent.model_validate(payload)
+
+    async def request_permission(
+        self,
+        *,
+        session_id: str,
+        tool_call: Any,
+        options: list[Any],
+    ) -> RequestPermissionResponse:
+        tool_payload = tool_call.model_dump(mode="json", by_alias=True, exclude_none=True)
+        tool_payload.pop("sessionUpdate", None)
+        subject = acp_v2.schema.ToolCallPermissionSubjectVariant(
+            tool_call=acp_v2.schema.ToolCallUpdate.model_validate(tool_payload)
+        )
+        response = await self.connection.request_permission(
+            session_id=session_id,
+            title=tool_payload.get("title") or "Tool permission",
+            options=[
+                acp_v2.schema.PermissionOption.model_validate(
+                    option.model_dump(mode="json", by_alias=True, exclude_none=True)
+                )
+                for option in options
+            ],
+            subject=subject,
+        )
+        outcome = response.outcome
+        option_id = getattr(outcome, "option_id", None)
+        if getattr(outcome, "outcome", None) == "selected" and option_id is not None:
+            return RequestPermissionResponse(
+                outcome=AllowedOutcome(optionId=option_id, outcome="selected")
+            )
+        return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
+
+
+class _KollabACPAgentV2:
+    """ACP v2 wire adapter for the existing inbound session implementation."""
+
+    def __init__(self, agent: KollabACPAgent):
+        self.agent = agent
+        self.connection: _ACPServerV2Connection | None = None
+
+    def on_connect(self, connection: Any) -> None:
+        self.connection = _ACPServerV2Connection(connection)
+        self.agent.on_connect(self.connection)
+
+    async def initialize(self, protocol_version: int, **kwargs: Any) -> Any:
+        await self.agent.initialize(acp_v2.PROTOCOL_VERSION)
+        return acp_v2.schema.InitializeResponse(
+            protocol_version=acp_v2.PROTOCOL_VERSION,
+            info=acp_v2.schema.Implementation(name="kollab", version=__version__),
+            capabilities=acp_v2.schema.AgentCapabilities(
+                session=acp_v2.schema.SessionCapabilities()
+            ),
+        )
+
+    async def new_session(self, cwd: str, mcp_servers=None, **kwargs: Any) -> Any:
+        response = await self.agent.new_session(cwd, mcp_servers, **kwargs)
+        session = self.agent._session(response.sessionId)
+        return acp_v2.schema.NewSessionResponse(
+            session_id=response.sessionId,
+            config_options=self._config_options(session),
+        )
+
+    async def resume_session(
+        self,
+        session_id: str,
+        cwd: str,
+        mcp_servers=None,
+        replay_from: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if replay_from is None:
+            await self.agent.resume_session(cwd, session_id, mcp_servers, **kwargs)
+        elif isinstance(replay_from, acp_v2.schema.ReplayFromStartVariant):
+            await self.agent.load_session(cwd, session_id, mcp_servers, **kwargs)
+        else:
+            raise RequestError.invalid_params({"replayFrom": "only replay from start is supported"})
+        session = self.agent._session(session_id)
+        return acp_v2.schema.ResumeSessionResponse(config_options=self._config_options(session))
+
+    async def set_config_option(
+        self,
+        config_id: str,
+        session_id: str,
+        value: Any,
+        **kwargs: Any,
+    ) -> Any:
+        if config_id != "mode" or not isinstance(value, str):
+            raise RequestError.invalid_params({"configId": config_id, "value": value})
+        await self.agent.set_session_mode(session_id, value, **kwargs)
+        return acp_v2.schema.SetSessionConfigOptionResponse(
+            config_options=self._config_options(self.agent._session(session_id))
+        )
+
+    async def close_session(self, session_id: str, **kwargs: Any) -> Any:
+        await self.agent.close_session(session_id, **kwargs)
+        return acp_v2.schema.CloseSessionResponse()
+
+    @staticmethod
+    def _config_options(session: ClientSession) -> list[Any]:
+        if session.attached:
+            return []
+        modes = KollabACPAgent._modes(session.engine.approval_mode)
+        return [
+            acp_v2.schema.SelectSessionConfigOption(
+                config_id="mode",
+                name="Approval mode",
+                category="mode",
+                current_value=modes.currentModeId,
+                options=[
+                    acp_v2.schema.SessionConfigSelectOption(value=mode.id, name=mode.name)
+                    for mode in modes.availableModes
+                ],
+            )
+        ]
+
+    async def prompt(self, session_id: str, prompt: list[Any], **kwargs: Any) -> Any:
+        if self.connection is None:
+            raise RequestError.invalid_params({"reason": "initialize is required"})
+        session = self.agent._session(session_id)
+        if any(getattr(block, "type", "text") != "text" for block in prompt):
+            raise RequestError.invalid_params({"reason": "Kollab ACP prompts currently accept text"})
+        text = "".join(str(getattr(block, "text", "")) for block in prompt)
+        if not text.strip():
+            raise RequestError.invalid_params({"reason": "prompt is empty"})
+
+        # v2 answers a prompt when its message is in the conversation; the idle state ends the turn.
+        inserted = asyncio.get_running_loop().create_future()
+        message_id = uuid.uuid4().hex
+        task = asyncio.create_task(self._turn(session, message_id, prompt, text, inserted))
+        session.turns[task] = inserted
+        task.add_done_callback(lambda done: session.turns.pop(done, None))
+        try:
+            await asyncio.wait({inserted})
+        except asyncio.CancelledError:
+            self._withdraw(task, inserted)
+            raise
+        if inserted.cancelled():
+            raise RequestError(-32800, "Request cancelled")
+        inserted.result()
+        return acp_v2.schema.PromptResponse(message_id=message_id)
+
+    async def _turn(self, session: ClientSession, message_id: str, prompt: list[Any], text: str,
+                    inserted: asyncio.Future) -> None:
+        wire = self.connection
+
+        async def accepted() -> None:
+            wire.begin_prompt(session.id)
+            await wire.connection.session_update(session.id, acp_v2.schema.UserMessageChunk(
+                message_id=message_id, content=acp_v2.schema.TextContentBlock(type="text", text=text)))
+            await wire.connection.session_update(session.id, acp_v2.schema.RunningSessionStateUpdate())
+            if not inserted.done():
+                inserted.set_result(None)
+
+        async with session.turn_lock:
+            try:
+                stop_reason = (await self.agent.prompt(session.id, prompt, accepted=accepted)).stopReason
+            except asyncio.CancelledError:
+                if inserted.cancelled():
+                    raise
+                stop_reason = "cancelled"
+            except Exception as exc:
+                if not inserted.done():
+                    inserted.set_exception(exc)
+                    return
+                logger.warning("ACP turn failed after its prompt was accepted: %s", exc)
+                stop_reason = "error"
+                # The prompt is already answered, so the reason can only reach the editor as text.
+                data = getattr(exc, "data", None)
+                reason = data.get("reason") if isinstance(data, dict) else None
+                with contextlib.suppress(Exception):
+                    await self.agent._text(session.id, str(reason or exc))
+            if not inserted.done():  # dropped from the daemon's queue before its turn began
+                inserted.cancel()
+                return
+            with contextlib.suppress(Exception):  # the editor may be gone
+                await wire.connection.session_update(
+                    session.id, acp_v2.schema.IdleSessionStateUpdate(stop_reason=stop_reason))
+
+    @staticmethod
+    def _withdraw(task: asyncio.Task, inserted: asyncio.Future) -> None:
+        """Drop a prompt that is not in the conversation yet; one that is keeps running."""
+        if inserted.cancel():
+            task.cancel()
+
+    async def cancel_session(self, session_id: str, **kwargs: Any) -> None:
+        session = self.agent._session(session_id)
+        for task, inserted in tuple(session.turns.items()):
+            self._withdraw(task, inserted)
+        await self.agent.cancel(session_id, **kwargs)
+
+
+def _create_protocol_router(agent: KollabACPAgent) -> AgentProtocolRouter:
+    return AgentProtocolRouter(v2=lambda _connection: _KollabACPAgentV2(agent))
+
+
 def main(argv: list[str] | None = None, *, protocol: Any = None) -> None:
     parser = argparse.ArgumentParser(prog="kollab acp")
     parser.add_argument("--attach")
@@ -653,14 +998,13 @@ def main(argv: list[str] | None = None, *, protocol: Any = None) -> None:
     args = parser.parse_args(argv)
     protocol = protocol or isolated_stdout()
     agent = KollabACPAgent(attach=args.attach, profile=args.llm)
+    router = _create_protocol_router(agent)
 
     async def run() -> None:
         reader, writer = await acp_streams(protocol)
         first_error = None
         try:
-            # SDK 0.12.1 gates the advertised resume/close routes behind this flag.
-            await acp.run_agent(agent, input_stream=writer, output_stream=reader,
-                                use_unstable_protocol=True)
+            await router.run(input_stream=writer, output_stream=reader)
         except BaseException as exc:
             first_error = exc
         try:
