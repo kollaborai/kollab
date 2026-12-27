@@ -10,6 +10,7 @@ import pytest
 
 from kollabor.application import TerminalLLMChat
 from kollabor_tui.input import input_loop_manager as keyboard
+from kollabor_tui.render_loop import EventDrivenRenderLoop
 
 
 def app(detached: bool) -> TerminalLLMChat:
@@ -19,6 +20,20 @@ def app(detached: bool) -> TerminalLLMChat:
     chat.input_handler = SimpleNamespace(running=True)
     chat.renderer = SimpleNamespace(render_active_area=AsyncMock())
     return chat
+
+
+def main_loop(chat: TerminalLLMChat) -> EventDrivenRenderLoop:
+    """Use the production factory, or the pre-factory setup on the base revision."""
+    factory = getattr(chat, "_create_render_loop", None)
+    if factory:
+        return factory()
+    return EventDrivenRenderLoop(
+        render_callback=chat._render_callback,
+        input_callback=chat._input_callback,
+        target_fps=20.0,
+        input_poll_rate=100.0,
+        name="MainRenderLoop",
+    )
 
 
 async def turns(monkeypatch, loop, count: int, at_turn=None) -> list[float]:
@@ -47,7 +62,7 @@ async def turns(monkeypatch, loop, count: int, at_turn=None) -> list[float]:
 async def test_a_detached_agent_draws_once_and_looks_five_times_a_second(monkeypatch):
     chat = app(detached=True)
 
-    slept = await turns(monkeypatch, chat._create_render_loop(), 50)
+    slept = await turns(monkeypatch, main_loop(chat), 50)
 
     assert chat.renderer.render_active_area.await_count == 1  # the first one
     assert sum(slept) == pytest.approx(10)
@@ -56,7 +71,7 @@ async def test_a_detached_agent_draws_once_and_looks_five_times_a_second(monkeyp
 @pytest.mark.asyncio
 async def test_a_detached_agent_still_draws_when_something_asks_for_it(monkeypatch):
     chat = app(detached=True)
-    loop = chat._create_render_loop()
+    loop = main_loop(chat)
 
     await turns(
         monkeypatch, loop, 50, lambda turn: turn == 20 and loop.request_render()
@@ -68,7 +83,7 @@ async def test_a_detached_agent_still_draws_when_something_asks_for_it(monkeypat
 @pytest.mark.asyncio
 async def test_a_request_that_comes_while_it_draws_is_not_lost(monkeypatch):
     chat = app(detached=True)
-    loop = chat._create_render_loop()
+    loop = main_loop(chat)
 
     async def draw(*_args, **_kwargs) -> None:
         if chat.renderer.render_active_area.await_count == 2:
@@ -87,7 +102,7 @@ async def test_a_request_that_comes_while_it_draws_is_not_lost(monkeypatch):
 async def test_an_agent_on_a_screen_keeps_drawing_on_a_timer(monkeypatch):
     chat = app(detached=False)
 
-    slept = await turns(monkeypatch, chat._create_render_loop(), 100)
+    slept = await turns(monkeypatch, main_loop(chat), 100)
 
     assert sum(slept) == pytest.approx(1)
     assert chat.renderer.render_active_area.await_count > 15
