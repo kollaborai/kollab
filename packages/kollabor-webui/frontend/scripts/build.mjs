@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { build } from "vite";
+import { buildBundledPluginAssets } from "./build-bundled-plugins.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const flag = process.argv.indexOf("--outDir");
@@ -14,6 +15,12 @@ const out = path.resolve(root, flag > 0 ? process.argv[flag + 1] : "dist");
 process.chdir(root);
 
 await build({ root, configLoader: "native", build: { outDir: out, emptyOutDir: true } });
+await buildBundledPluginAssets({
+  pluginRoot: path.resolve(root, "../../../bundles/plugins"),
+  outDir: out,
+  toolchainNodeModules: path.join(root, "node_modules"),
+  build,
+});
 
 const phone = path.join(out, "phonelink");
 const scratch = path.join(phone, ".build");
