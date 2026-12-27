@@ -468,6 +468,12 @@ def configure(home, endpoint):
     (directory / "config.json").write_text(json.dumps(config))
 
 
+def test_source_checkout_config_fixture_uses_the_dev_runtime_root(tmp_path):
+    configure(tmp_path, "http://127.0.0.1:1/v1")
+    config = tmp_path / ".kollab-dev" / ".kollab" / "config.json"
+    assert config.is_file()
+
+
 def configure_acp(home, workspace, scenario="normal"):
     directory = home / ".kollab"
     directory.mkdir(parents=True)
