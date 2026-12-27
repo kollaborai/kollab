@@ -2,7 +2,7 @@
 //   node tests/phonelink-store-offline-unpair-2156-browser-proof.mjs <screenshot-directory>
 // CHROME_PATH optionally selects a Chromium executable.
 // Starts the generated store app through its real mobile entry with a paired computer that
-// never answers, then unpairs from the offline screen (#2156) without the app mounting (#2147).
+// never answers, then checks offline unpair and reconnect behavior (#2156, #3684) without the app mounting (#2147).
 import assert from "node:assert/strict";
 import { access, mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -66,6 +66,24 @@ const server = createServer(async (request, response) => {
   }
 });
 let browser;
+let relayConnectionCount = 0;
+const relayConnectionWaiters = new Set();
+
+function waitForRelayConnectionAfter(previousCount) {
+  return new Promise((resolve, reject) => {
+    const waiter = (count) => {
+      if (count <= previousCount) return;
+      clearTimeout(timeout);
+      relayConnectionWaiters.delete(waiter);
+      resolve(count);
+    };
+    const timeout = setTimeout(() => {
+      relayConnectionWaiters.delete(waiter);
+      reject(new Error("The phone did not retry its relay connection"));
+    }, 15000);
+    relayConnectionWaiters.add(waiter);
+  });
+}
 
 try {
   await mkdir(screenshotDir, { recursive: true });
@@ -88,7 +106,7 @@ try {
     localStorage.setItem(identityKey, JSON.stringify({
       id: "1".repeat(32),
       room: "2".repeat(64),
-      host: "3".repeat(64),
+      host: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
       seed: "4".repeat(64),
       expires: 4102444800,
       approved: true,
@@ -98,6 +116,11 @@ try {
   const page = await context.newPage();
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.routeWebSocket(/.*/, (socket) => {
+    socket.close();
+    relayConnectionCount += 1;
+    for (const waiter of relayConnectionWaiters) waiter(relayConnectionCount);
+  });
   await page.goto(`http://127.0.0.1:${address.port}/index.html`, { waitUntil: "load" });
 
   const shell = page.locator("#kollab-phone-shell");
@@ -106,6 +129,7 @@ try {
     null,
     { timeout: 30000 },
   );
+  assert.ok(relayConnectionCount > 0, "the paired phone never opened its relay connection");
   const unpair = shell.getByRole("button", { name: "Unpair This Phone" });
   await unpair.waitFor({ state: "visible" });
   await page.screenshot({ path: path.join(screenshotDir, "2156-offline-screen-390.png"), animations: "disabled" });
@@ -117,6 +141,20 @@ try {
   await shell.getByRole("button", { name: "Cancel" }).click();
   await shell.getByText("Your computer is offline.", { exact: false }).first().waitFor();
   assert.ok(await page.evaluate((key) => localStorage.getItem(key), IDENTITY), "Cancel erased the link");
+
+  // Keep the question open while the real store loader makes another relay connection.
+  await shell.getByRole("button", { name: "Unpair This Phone" }).click();
+  const question = shell.getByRole("heading", { name: "Unpair This Phone?" });
+  await question.waitFor({ state: "visible" });
+  await waitForRelayConnectionAfter(relayConnectionCount);
+  assert.equal(await question.count(), 1, "a relay reconnect closed the offline unpair question");
+  await page.screenshot({
+    path: path.join(screenshotDir, "3684-offline-unpair-question-after-retry-390.png"),
+    animations: "disabled",
+  });
+  await shell.getByRole("button", { name: "Cancel" }).click();
+  await shell.getByText("Your computer is offline.", { exact: false }).first().waitFor();
+  assert.ok(await page.evaluate((key) => localStorage.getItem(key), IDENTITY), "Cancel erased the link after retry");
 
   await shell.getByRole("button", { name: "Unpair This Phone" }).click();
   await shell.getByText(OFFLINE_COPY, { exact: true }).waitFor();
