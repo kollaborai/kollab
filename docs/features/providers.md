@@ -49,6 +49,10 @@ Select **Add Provider** to open the three steps:
    available, then select **Add Provider**. For an API key connection, you can
    read the key from a named environment variable instead of pasting it.
 
+When adding the first harness Provider, Kollab uses the models found by the
+successful connection check while the saved Provider's model catalog refreshes.
+The first Profile is created from that catalog and assigned to Default.
+
 Provider cards display a leading mark. Local ACP Command uses a terminal glyph,
 and Custom Endpoint uses a server glyph.
 

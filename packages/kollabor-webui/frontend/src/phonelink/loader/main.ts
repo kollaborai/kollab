@@ -1,10 +1,8 @@
 // The browser loader fetches and verifies the signed app from the computer.
 // Store builds replace that path at compile time with the app bundled in Tauri.
 import { AppRefused, verifyFile, verifyManifest, type AppManifest } from "../app-verify";
-import { copyText } from "../copy-link";
 import { hostFingerprint, phoneIdentity, PhoneTransport } from "../phone-transport";
 import {
-  HOST_UPDATE_COMMAND,
   appTooOldMessage,
   detectStorePlatform,
   hostTooOldMessage,
@@ -37,7 +35,6 @@ function screen(
     fingerprint?: string;
     retry?: boolean;
     alert?: boolean;
-    command?: string;
     actionUrl?: string;
     unpair?: boolean;
   } = {},
@@ -55,25 +52,6 @@ function screen(
     box.append(text("small", "Your Computer's Fingerprint", "color:#aab0b8"));
     box.append(text("strong", extra.fingerprint, "font:600 15px ui-monospace,monospace;letter-spacing:.05em"));
     box.append(text("small", "Both screens should show the same code and fingerprint.", "color:#aab0b8;max-width:300px"));
-  }
-  if (extra.command) {
-    const command = text(
-      "code",
-      extra.command,
-      "font:14px ui-monospace,monospace;user-select:all;-webkit-user-select:all",
-    );
-    box.append(command);
-    const copy = text(
-      "button",
-      "Copy Command",
-      "min-height:44px;padding:10px 18px;border-radius:8px;border:1px solid #8a9099;background:none;color:inherit;font-size:14px",
-    );
-    copy.onclick = async () => {
-      copy.textContent = (await copyText(navigator.clipboard, extra.command!))
-        ? "Copied"
-        : "Select the command to copy";
-    };
-    box.append(copy);
   }
   if (extra.actionUrl) {
     const action = document.createElement("a");
@@ -557,7 +535,7 @@ async function storeMain() {
         if (root) root.hidden = true;
         if (gate.outcome === "host-too-old") {
           screen(hostTooOldMessage(gate.kollabVersion), {
-            command: HOST_UPDATE_COMMAND,
+            retry: true,
             alert: true,
           });
         } else {
