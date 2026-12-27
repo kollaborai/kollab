@@ -355,6 +355,11 @@ Kokoro. Both engines return waveform samples to the same serialized speaker
 queue. Cancellation and ownership changes still suppress late synthesis. The
 VibeVoice worker never plays audio itself or changes the Codex speech hook.
 
+VibeVoice speaks in the voice of a recording: before each sentence it gets the sound and the words of that recording.
+A sentence that begins like the recording can pull it over, and then it reads out the recording instead. The worker
+sees at which word the model looks and stops it in less than a second. Then it says "Sorry," and the sentence again: with
+a word in front it no longer begins like the recording (#3702).
+
 Dependencies, voice presets and default weights download on first use and are
 cached. Heavy libraries stay out of the main Kollab process. Custom model
 directories and custom voice prompts are user-owned files and are preserved.
