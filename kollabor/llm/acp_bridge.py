@@ -35,6 +35,7 @@ from acp.schema import (
 from kollabor.version import __version__
 
 from .acp_state import ACPBinding
+from .acp_v2 import V2Connection
 from .adapter_cli import installed_cli_env
 from .node_runtime import find_node
 
@@ -87,10 +88,12 @@ class ACPProfile:
     BUILTIN_PROFILES: ClassVar[dict[str, dict[str, Any]]] = {
         "claude-code": {
             "command": ["claude-agent-acp"],
-            "managed_dir": "claude-0.89.0",
+            "managed_dir": "claude-0.119.2",
+            # Existing device-local installs may still only have this adapter.
+            "previous_managed_dirs": ("claude-0.89.0",),
             "install": (
-                "npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.89.0 --no-save "
-                "@agentclientprotocol/claude-agent-acp@0.89.0"
+                "npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.119.2 --no-save "
+                "@agentclientprotocol/claude-agent-acp@0.119.2"
             ),
         },
         "codex-cli": {
@@ -103,6 +106,17 @@ class ACPProfile:
                 "@agentclientprotocol/codex-acp@2.5.0"
             ),
         },
+    }
+    # Releases that may take over a session saved by a previous managed pin.
+    _RESUMABLE_ADAPTERS: ClassVar[dict[str, tuple[tuple[str, str], ...]]] = {
+        "claude-code": (
+            ("@agentclientprotocol/claude-agent-acp", "0.89.0"),
+            ("@agentclientprotocol/claude-agent-acp", "0.119.2"),
+        ),
+        "codex-cli": (
+            ("@agentclientprotocol/codex-acp", "2.1.1"),
+            ("@agentclientprotocol/codex-acp", "2.5.0"),
+        ),
     }
     _PROVIDER_KEYS: ClassVar[frozenset[str]] = frozenset({
         "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY",
@@ -217,8 +231,8 @@ class ACPProfile:
     def _retargets_previous_binding(
         self, binding: ACPBinding, cwd: str, command: tuple[str, ...]
     ) -> bool:
-        """Identify an old managed Codex binding whose executable changed."""
-        if (self._builtin_name() != "codex-cli" or binding.profile != self.name
+        """Identify an old managed binding whose executable changed."""
+        if (binding.profile != self.name
                 or binding.workspace != os.path.realpath(cwd)
                 or not binding.command or not command):
             return False
@@ -235,26 +249,52 @@ class ACPProfile:
     def _matches_managed_upgrade(
         self, binding: ACPBinding, cwd: str, command: tuple[str, ...]
     ) -> bool:
-        """Allow only identified Codex adapters to try the old session."""
+        """Allow only identified adapters to try the old session."""
         return (self._retargets_previous_binding(binding, cwd, command)
                 and binding.command[1:] == command[1:]
-                and _adapter_package_identity(command[0]) in {
-                    ("@agentclientprotocol/codex-acp", "2.1.1"),
-                    ("@agentclientprotocol/codex-acp", "2.5.0"),
-                })
+                and _adapter_package_identity(command[0]) in
+                self._RESUMABLE_ADAPTERS.get(self._builtin_name(), ()))
 
-    def resolve(
-        self, *, persist_cache: bool = True
-    ) -> tuple[tuple[str, ...], dict[str, str], str]:
-        """Resolve the executable and environment, optionally without writing local state."""
-        cache_path = self._cache_path(create_parent=persist_cache)
-        cache: dict[str, Any] = {}
+    def can_launch(self) -> bool:
+        """Whether ``resolve`` finds the program, its Node and the folder. It runs no harness.
+
+        Every list of providers asks this, and the login shell can take seconds. With Node here any program will do,
+        so the usual places are enough. Without it, the one that ``resolve`` takes has to be known.
+        """
+        folder = self.cwd or self.workspace
+        if folder and not Path(folder).expanduser().is_dir():
+            return False
+        node, usual = find_node(), (shutil.which(self.command[0]) or "", self._managed_adapter_path())
+        if node and any(map(self._is_executable_file, usual)):
+            return True
+        program = self._find_program(self._read_cache())
+        return bool(program) and (not self._needs_node(program) or bool(node or self._find_node()))
+
+    @staticmethod
+    def _needs_node(executable: str) -> bool:
+        """Whether the program is a script that Node runs."""
         try:
-            cache = json.loads(cache_path.read_text())
+            with Path(executable).open("rb") as executable_file:
+                first_line = executable_file.readline(4096).decode(errors="ignore")
+        except OSError:
+            return False
+        return first_line.startswith("#!") and "env node" in first_line
+
+    def _find_node(self) -> str:
+        """The login shell's Node, else one that Kollab finds: with nvm the shell can name a function."""
+        node = self._login_shell_node()
+        return node if self._is_executable_file(node) else find_node()
+
+    def _read_cache(self) -> dict[str, Any]:
+        """The programs that earlier starts found, by profile name."""
+        try:
+            cache = json.loads(self._cache_path(create_parent=False).read_text())
         except (OSError, ValueError):
-            pass
-        if not isinstance(cache, dict):
-            cache = {}
+            return {}
+        return cache if isinstance(cache, dict) else {}
+
+    def _find_program(self, cache: dict[str, Any]) -> str:
+        """The program that a start runs, or "" when it is in none of the places."""
         cached = cache.get(self.name)
         executable = str(cached.get("path", "")) if isinstance(cached, dict) else ""
         cached_command = cached.get("command") if isinstance(cached, dict) else None
@@ -304,6 +344,15 @@ class ACPProfile:
                     ),
                     "",
                 )
+        return executable
+
+    def resolve(
+        self, *, persist_cache: bool = True
+    ) -> tuple[tuple[str, ...], dict[str, str], str]:
+        """Resolve the executable and environment, optionally without writing local state."""
+        cache_path = self._cache_path(create_parent=persist_cache)
+        cache = self._read_cache()
+        executable = self._find_program(cache)
         if not executable:
             raise ACPError(f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}")
         executable = os.path.abspath(executable)
@@ -312,19 +361,12 @@ class ACPProfile:
             raise ACPError(f"ACP working directory does not exist: {cwd}")
         resolved_dir = os.path.dirname(executable)
         node_path = ""
-        try:
-            with Path(executable).open("rb") as executable_file:
-                first_line = executable_file.readline(4096).decode(errors="ignore")
-            if first_line.startswith("#!") and "env node" in first_line:
-                node_path = self._login_shell_node() or find_node()
-                node_file = Path(node_path)
-                if not node_path or not node_file.is_file() or not os.access(node_file, os.X_OK):
-                    raise ACPError(
-                        f"Node executable for ACP adapter is unavailable: {node_path or 'node'}. "
-                        f"{self.install_guidance}"
-                    )
-        except (OSError, IndexError):
-            pass
+        if self._needs_node(executable):
+            node_path = self._find_node()
+            if not node_path:
+                raise ACPError(
+                    f"Node executable for ACP adapter is unavailable: node. {self.install_guidance}"
+                )
         cache[self.name] = {
             "command": self.command[0],
             "path": executable,
@@ -640,6 +682,7 @@ def _known_prompt_usage(executable: str) -> bool:
     return _adapter_package_identity(executable) in {
         ("@agentclientprotocol/codex-acp", "2.5.0"),
         ("@agentclientprotocol/claude-agent-acp", "0.89.0"),
+        ("@agentclientprotocol/claude-agent-acp", "0.119.2"),
     }
 
 
@@ -800,6 +843,7 @@ class ACPRunner:
         self.session_modes: dict[str, Any] = {}
         self.session_mode: str | None = None
         self.session_mode_callback: Callable[["ACPRunner"], Awaitable[None]] | None = None
+        self.session_mode_lock = asyncio.Lock()
         self._connection: Any = None
         self._process: Any = None
         self._group_anchor: socket.socket | None = None
@@ -823,6 +867,7 @@ class ACPRunner:
         self.state = "stopped"
         self.capabilities: dict[str, Any] = {}
         self.initialize_metadata: dict[str, Any] = {}
+        self.protocol_version: int | None = None
         # ACP session configuration options advertised by the harness. Keep
         # the wire-shaped dictionaries so callers can render and validate
         # options without coupling UI code to the ACP schema classes.
@@ -904,38 +949,10 @@ class ACPRunner:
         self.config_options = self._wire_config_options(result)
         return self.advertised_config_options()
 
-    async def _start_process(self) -> str:
-        identity = self._worker_identity
-
-        def check_identity() -> None:
-            if identity is not self._worker_identity:
-                raise asyncio.CancelledError
-
-        self._recover_session_processes()
-        if self._live_owned_processes() or self._owned_process_group_exists():
-            raise ACPError("previous ACP process group still requires cleanup")
-        self._owned_processes.clear()
-        self._checked_process_owner_markers.clear()
-        self.state = "starting"
-        if self.lifecycle_callback is not None:
-            await self.lifecycle_callback("starting", self)
-        check_identity()
-        command, env, cwd = self.profile.resolve(
-            persist_cache=getattr(self, "persist_profile_resolution", True)
-        )
-        self.resolved_command = tuple(command)
-        self._prompt_usage_supported = _known_prompt_usage(command[0])
-        self.workspace = cwd
-        binding = self._resume_binding
-        managed_upgrade = bool(binding and self.profile._matches_managed_upgrade(binding, cwd, tuple(command)))
-        if (binding is not None and not managed_upgrade
-                and self.profile._retargets_previous_binding(binding, cwd, tuple(command))):
-            # Do not execute an unidentified replacement merely to discover
-            # whether an existing managed session could be resumed.
-            raise ACPError(
-                "The selected Codex adapter could not be identified for this saved session. "
-                "The existing binding was kept; select the previous adapter or start a new session."
-            )
+    async def _launch_adapter(
+        self, command: list[str], env: dict[str, str], cwd: str, check_identity: Callable[[], None]
+    ) -> None:
+        """Start one adapter process under this runner's ownership."""
         self._process_username = psutil.Process(os.getpid()).username()
         owner_token = secrets.token_urlsafe(32)
         self._process_owner_token = owner_token
@@ -1026,22 +1043,112 @@ class ACPRunner:
         self._refresh_process_tree()
         self._process_tracker = asyncio.create_task(self._track_process_tree())
         self._stderr_task = asyncio.create_task(self._drain_stderr())
+
+    def _startup_wait(self) -> float:
+        return (
+            getattr(self, "startup_timeout", None)
+            or getattr(self, "operation_timeout", None)
+            or 30
+        )
+
+    async def _negotiate(
+        self, command: list[str], env: dict[str, str], cwd: str, check_identity: Callable[[], None]
+    ) -> None:
+        """Offer ACP v2; restart on v1 only when the adapter answers with 1.
+
+        Runs before any session or prompt. A timeout, refusal or malformed
+        answer is an error, never a reason to downgrade.
+        """
+        await self._launch_adapter(command, env, cwd, check_identity)
+        answers: list[Any] = []
+
+        def observe(event: Any) -> None:
+            if "method" not in event.message:
+                answers.append(event.message.get("result"))
+
+        connection = V2Connection(self, self._process.stdin, self._process.stdout, observers=[observe])
+        self._connection = connection
+        try:
+            handshake = await asyncio.wait_for(
+                connection.initialize("kollab", __version__), timeout=self._startup_wait()
+            )
+        except (asyncio.TimeoutError, acp.RequestError):
+            raise
+        except Exception as exc:
+            answer = answers[0] if answers else None
+            version = answer.get("protocolVersion") if isinstance(answer, dict) else None
+            if type(version) is not int or version != 1:
+                raise ACPError(
+                    f"{self.profile.name}: ACP protocol negotiation failed ({type(exc).__name__})"
+                ) from exc
+        else:
+            check_identity()
+            self.protocol_version = 2
+            self.capabilities = handshake["capabilities"]
+            self.initialize_metadata = handshake["meta"]
+            return
+        check_identity()
+        # Close and reap the v2 attempt before a fresh process speaks v1.
+        await self._terminate_process()
+        check_identity()
+        await self._launch_adapter(command, env, cwd, check_identity)
         self._connection = acp.connect_to_agent(self._client, self._process.stdin, self._process.stdout)
         initialized = await asyncio.wait_for(
             self._connection.initialize(
                 protocol_version=1, client_info=Implementation(name="kollab", version=__version__)
-            ), timeout=(
-                getattr(self, "startup_timeout", None)
-                or getattr(self, "operation_timeout", None)
-                or 30
-            ),
+            ), timeout=self._startup_wait(),
         )
         check_identity()
         wire = initialized.model_dump(by_alias=True) if hasattr(initialized, "model_dump") else {}
         if int(wire.get("protocolVersion", 1)) != 1:
-            raise ACPError("adapter did not negotiate ACP protocol version 1")
+            raise ACPError(f"{self.profile.name}: ACP protocol negotiation failed")
+        self.protocol_version = 1
         self.capabilities = dict(wire.get("agentCapabilities") or {})
         self.initialize_metadata = dict(wire.get("_meta") or {})
+
+    @property
+    def protocol_status(self) -> str:
+        """The version this process negotiated, never a guess."""
+        return {2: "ACP protocol: v2", 1: "ACP protocol: v1 (transition)"}.get(
+            self.protocol_version, "ACP protocol: unknown"
+        )
+
+    async def _start_process(self) -> str:
+        identity = self._worker_identity
+
+        def check_identity() -> None:
+            if identity is not self._worker_identity:
+                raise asyncio.CancelledError
+
+        self._recover_session_processes()
+        if self._live_owned_processes() or self._owned_process_group_exists():
+            raise ACPError("previous ACP process group still requires cleanup")
+        self._owned_processes.clear()
+        self._checked_process_owner_markers.clear()
+        self.state = "starting"
+        if self.lifecycle_callback is not None:
+            await self.lifecycle_callback("starting", self)
+        check_identity()
+        command, env, cwd = self.profile.resolve(
+            persist_cache=getattr(self, "persist_profile_resolution", True)
+        )
+        self.resolved_command = tuple(command)
+        self._prompt_usage_supported = _known_prompt_usage(command[0])
+        self.workspace = cwd
+        binding = self._resume_binding
+        managed_upgrade = bool(binding and self.profile._matches_managed_upgrade(binding, cwd, tuple(command)))
+        if (binding is not None and not managed_upgrade
+                and self.profile._retargets_previous_binding(binding, cwd, tuple(command))):
+            # Do not execute an unidentified replacement merely to discover
+            # whether an existing managed session could be resumed.
+            raise ACPError(
+                "The selected adapter could not be identified for this saved session. "
+                "The existing binding was kept; select the previous adapter or start a new session."
+            )
+        self.protocol_version = None
+        self.capabilities = {}
+        self.initialize_metadata = {}
+        await self._negotiate(command, env, cwd, check_identity)
         self.state = "opening"
         self.config_options = []
         self.available_commands = []
@@ -1078,7 +1185,7 @@ class ACPRunner:
                     result = loaded
                     self.resume_mode = "loaded"
                 elif managed_upgrade:
-                    raise ACPError("the updated Codex adapter does not offer session resume or load")
+                    raise ACPError("the updated adapter does not offer session resume or load")
             except BaseException as exc:
                 if identity is not self._worker_identity:
                     raise asyncio.CancelledError from exc
@@ -1089,7 +1196,7 @@ class ACPRunner:
                     if not isinstance(exc, Exception):
                         raise
                     raise ACPError(
-                        "The updated Codex adapter could not resume the saved session. "
+                        "The updated adapter could not resume the saved session. "
                         "The existing binding was kept; select the previous adapter or start a new session."
                     ) from exc
                 if not isinstance(exc, Exception):
@@ -1918,7 +2025,7 @@ class ACPRunner:
             await asyncio.sleep(0)
             if identity is not self._worker_identity:
                 raise asyncio.CancelledError
-            stop_reason = str(response.stopReason) if response else None
+            stop_reason = str(response.stopReason) if response and response.stopReason else None
             turn_usage = (_turn_usage_payload(getattr(response, "usage", None))
                           if self._prompt_usage_supported else None)
             answer = self._select_answer(self._updates)
@@ -1996,6 +2103,7 @@ class ACPRunner:
 
     @property
     def supports_steering(self) -> bool:
+        # The active connection's own initialize answer decides, on v1 and v2 alike.
         return bool((self.initialize_metadata.get("steering") or {}).get("supported"))
 
     @property
@@ -2129,6 +2237,10 @@ class ACPRunner:
             self.available_commands = [
                 dict(command) for command in payload.get("availableCommands") or [] if isinstance(command, dict)
             ]
+        if (kind == "current_mode_update" and self.session_id == session_id
+                and not self._replaying and payload.get("currentModeId")):
+            # The adapter switched by itself (between turns too); narrow from here.
+            self.session_mode = str(payload["currentModeId"])
         if self._replaying or session_id != self.session_id or self._active_generation != self.generation:
             return
         if (kind in {"agent_message_chunk", "agent_thought_chunk"}
@@ -2136,6 +2248,13 @@ class ACPRunner:
             # Prose flushed after the cancel was accepted was never shown
             # and is not part of the reply that stays. Tool and plan
             # updates still land: they are the state the turn stopped in.
+            return
+        if kind == "agent_message_replace":
+            message_id = str(payload.get("messageId"))
+            self._updates = [item for item in self._updates
+                             if item.get("kind") != "text" or item.get("message_id") != message_id]
+            self._updates.append({"kind": "text", "text": str(payload.get("text", "")),
+                                  "message_id": message_id})
             return
         if kind == "config_option_update":
             self.config_options = self._wire_config_options(payload)
@@ -2639,6 +2758,11 @@ class ACPRunner:
             if worker is not None:
                 try:
                     await asyncio.wait_for(asyncio.shield(worker), timeout=2)
+                except asyncio.CancelledError:
+                    # A turn that settled after close began ends its worker
+                    # by cancelling it; only our own cancellation propagates.
+                    if not worker.cancelled():
+                        raise
                 except asyncio.TimeoutError:
                     await self._terminate_process()
                     worker.cancel()

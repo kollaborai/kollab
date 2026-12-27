@@ -183,12 +183,12 @@ def test_states_on_a_fresh_machine(env):
 
     assert rows["mcp:demo"]["state"] == "available"
     assert rows["mcp:broken"]["state"] == "unavailable"
-    assert rows["mcp:broken"]["note"] == "Needs missingbin on PATH"
+    assert rows["mcp:broken"]["note"] == "missingbin is not installed on this computer."
     assert rows["mcp:broken"]["actions"] == []
     assert rows["cli:tool"]["state"] == "available"
     assert rows["cli:tool"]["preview"] == "brew install tool-formula"
     assert rows["cli:gone"]["state"] == "unavailable"
-    assert rows["cli:gone"]["note"] == "Needs uv on PATH"
+    assert rows["cli:gone"]["note"] == "Kollab installs it with uv, which is not installed on this computer."
     assert rows["skill:demo-skill"]["state"] == "available"
     assert rows["skill:builtin-skill"]["state"] == "added"
     assert rows["skill:builtin-skill"]["badges"] == ["Skill", "Built-in"]
@@ -308,7 +308,12 @@ def test_missing_folder_without_default_is_refused_and_nothing_is_written(env):
 def test_unavailable_mcp_cannot_be_added(env):
     result = asyncio.run(_service(env).add("mcp:broken"))
 
-    assert result == {"ok": False, "message": "Needs missingbin on PATH", "mcp_changed": False, "skills_changed": False}
+    assert result == {
+        "ok": False,
+        "message": "missingbin is not installed on this computer.",
+        "mcp_changed": False,
+        "skills_changed": False,
+    }
 
 
 def test_remove_mcp_then_refuse_a_second_remove(env):
@@ -360,7 +365,12 @@ def test_cli_failure_reports_the_output_tail(env):
 def test_cli_with_no_manager_on_path_is_unavailable(env):
     result = asyncio.run(_service(env).add("cli:gone"))
 
-    assert result == {"ok": False, "message": "Needs uv on PATH", "mcp_changed": False, "skills_changed": False}
+    assert result == {
+        "ok": False,
+        "message": "Kollab installs it with uv, which is not installed on this computer.",
+        "mcp_changed": False,
+        "skills_changed": False,
+    }
 
 
 def test_cli_is_never_removed_from_apps(env):
@@ -559,8 +569,9 @@ def test_skill_needing_a_tool_no_catalog_entry_installs_is_unavailable(env):
 
     row = _rows(svc)["skill:demo-skill"]
 
-    assert (row["state"], row["note"], row["actions"]) == ("unavailable", "Needs officecli on PATH", [])
-    assert asyncio.run(svc.add("skill:demo-skill"))["message"] == "Needs officecli on PATH"
+    note = "officecli is not installed on this computer."
+    assert (row["state"], row["note"], row["actions"]) == ("unavailable", note, [])
+    assert asyncio.run(svc.add("skill:demo-skill"))["message"] == note
 
 
 def test_skill_add_installs_its_tool_first(env):

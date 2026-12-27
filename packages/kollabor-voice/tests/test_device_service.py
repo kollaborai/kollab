@@ -288,7 +288,7 @@ def test_broken_runtime_marker_repairs_dependencies_before_launch(root, monkeypa
             raise subprocess.CalledProcessError(1, command)
 
     monkeypatch.setattr(sys, "argv", ["voice-bootstrap", "--root", str(root)])
-    monkeypatch.setattr(bootstrap.shutil, "which", lambda _: "/mock/uv")
+    monkeypatch.setattr(bootstrap, "find_tool", lambda *_: "/mock/uv")
     monkeypatch.setattr(bootstrap.subprocess, "run", run)
     monkeypatch.setattr(bootstrap.os, "execve", lambda *args: launches.append(args))
     bootstrap.main()

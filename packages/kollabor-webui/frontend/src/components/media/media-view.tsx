@@ -297,7 +297,7 @@ export function MediaViewerProvider({ children }: { children: ReactNode }) {
       {children}
       {current && items ? (
         <div
-          className="safe-top fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4"
+          className="safe-top safe-left safe-right fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Sent image"

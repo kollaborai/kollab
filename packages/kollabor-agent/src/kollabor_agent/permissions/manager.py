@@ -79,6 +79,9 @@ class PermissionManager:
         self._acp_session_grant_metadata: Dict[str, Dict[str, Any]] = {}
         self._load_project_approvals()
 
+        # Told after every approval-mode change (ACP sessions follow it).
+        self._approval_mode_listeners: list[Callable[[], None]] = []
+
         # Approval mode (can change during session)
         self._approval_mode = self._load_approval_mode()
         self._sync_file_access_mode()
@@ -163,6 +166,18 @@ class PermissionManager:
         except Exception as e:
             logger.debug(f"Failed to sync file access mode: {e}")
 
+    def add_approval_mode_listener(self, listener: Callable[[], None]) -> None:
+        """Call `listener` after each approval-mode change. Adding it twice is a no-op."""
+        if listener not in self._approval_mode_listeners:
+            self._approval_mode_listeners.append(listener)
+
+    def remove_approval_mode_listener(self, listener: Callable[[], None]) -> None:
+        """Stop calling a listener when its owner no longer needs mode changes."""
+        try:
+            self._approval_mode_listeners.remove(listener)
+        except ValueError:
+            pass
+
     def set_approval_mode(self, mode: ApprovalMode, persist: bool = True) -> None:
         """
         Set approval mode for the session.
@@ -175,6 +190,11 @@ class PermissionManager:
         logger.info(f"Approval mode changed: {old_mode} -> {mode}")
         self._approval_mode = mode
         self._sync_file_access_mode()
+        for listener in list(self._approval_mode_listeners):
+            try:
+                listener()
+            except Exception:
+                logger.warning("Approval mode listener failed", exc_info=True)
 
         # Env-notification: capability change (fire-and-forget). The
         # permission flow must never crash because the notification rail

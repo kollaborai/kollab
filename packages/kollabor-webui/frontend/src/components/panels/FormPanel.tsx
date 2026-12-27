@@ -51,6 +51,7 @@ export function FormPanel({
   draft,
   errors,
   busy,
+  busyLabel = "Saving…",
   onDraftChange,
   onAction,
   onFieldAction,
@@ -59,6 +60,8 @@ export function FormPanel({
   draft: Draft;
   errors: Record<string, string>;
   busy: boolean;
+  /** What the buttons say while the form's action runs. */
+  busyLabel?: string;
   onDraftChange: (draft: Draft) => void;
   onAction: (action: PanelAction, target: string | null) => void;
   /** A button on one row. It leaves the unsaved edits alone. */
@@ -221,7 +224,7 @@ export function FormPanel({
         {/* Where the dialog sits on a fractional pixel, the scroller's clip edge and this box's edge snap a device
             row apart and a row of scrolled settings showed above the search; the 1px shadow in the box's own
             colour covers that row. */}
-        <div className="bg-background sticky top-0 z-10 flex flex-col gap-1 pt-3 pb-3 shadow-[0_-1px_0_var(--color-background)]">
+        <div className={flat ? "hidden" : "bg-background sticky top-0 z-10 flex flex-col gap-1 pt-3 pb-3 shadow-[0_-1px_0_var(--color-background)]"}>
           {search}
         </div>
 
@@ -308,7 +311,7 @@ export function FormPanel({
                   onClick={() => fire(action, target)}
                 >
                   {busy && !rowBusy
-                    ? "Saving…"
+                    ? busyLabel
                     : armed === `${action.id}:${target ?? ""}`
                       ? `Confirm ${buttonLabel(action, target)}`
                       : buttonLabel(action, target)}

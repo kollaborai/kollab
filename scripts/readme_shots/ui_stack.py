@@ -3,7 +3,7 @@
   ui_stack.py up   --wt <worktree> --dir <outdir> [--python <py>]   build dist, start engine + web UI, print the URL
   ui_stack.py down --dir <outdir>                                   stop what `up` started
 
-Isolation: its own HOME (never ~/.kollab), its own ports (engine 7500+, web 8200+; never 7433, 8080 or the dev server
+Isolation: its own HOME (never ~/.kollab), its own random ports (never 7433, 8080 or the dev server
 ports), KOLLAB_HUB_SOLO=1, BROWSER=true, KOLLAB_WEBUI_HOSTS unset, PYTHONSAFEPATH=1 so the worktree code is what runs,
 and the dist is built from the worktree (a stale bundle lies). The URL is written to <outdir>/stack.json.
 This keeps the stack's state apart from yours. It is not a sandbox: code in the worktree runs as you and can read your
@@ -34,6 +34,7 @@ HUB_ROOT = "/private/tmp/kollabor-hub"  # /tmp is a symlink; sandbox rules match
 FORBIDDEN = {7433, 8080, 7434, 8081, 5173}
 STAMPED = "packages/kollabor-webui/frontend/package.json"
 PROC = Path("/proc")
+READY_SECONDS = 300  # a slow or busy computer needs more than a minute (#3586)
 
 
 def sandbox_cmd(root=HUB_ROOT):
@@ -70,17 +71,15 @@ def private_hub_cmd(d):
     return cmd
 
 
-def free_port(start):
-    for p in range(start, start + 200):
-        if p in FORBIDDEN:
-            continue
+def free_port():
+    """A random one, as the system picks it. A server listens on it up to minutes later on a busy host, and until then
+    it looks free to every other stack: with the first free port, two stacks that start together share it (#3651)."""
+    while True:
         with socket.socket() as s:
-            try:
-                s.bind(("127.0.0.1", p))
-                return p
-            except OSError:
-                continue
-    raise SystemExit("no free port")
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if port not in FORBIDDEN:
+            return port
 
 
 def node_folder():
@@ -201,6 +200,27 @@ def demo_session(home, ep, env):
             time.sleep(5)
 
 
+def wait_ready(procs, ep, url):
+    """Wait until the web UI answers. Returns "" then, else why it will not: a program ended, or the limit passed."""
+    end = time.monotonic() + READY_SECONDS
+    while True:
+        try:
+            socket.create_connection(("127.0.0.1", ep), timeout=2).close()  # the engine listens a few seconds later
+            # /api/config answers 200 only once the web UI can read the engine's login token
+            if urllib.request.urlopen(url + "/api/config", timeout=2).status == 200:
+                if time.monotonic() >= end:
+                    return f"still not ready after {READY_SECONDS} seconds"
+                return ""
+        except Exception:
+            pass
+        for name, process in procs.items():
+            if process.poll() is not None:
+                return f"the {name} ended with exit code {process.returncode}"
+        if time.monotonic() >= end:
+            return f"still not ready after {READY_SECONDS} seconds"
+        time.sleep(1)
+
+
 def up(a):
     wt, d = Path(a.wt).resolve(), Path(a.dir).resolve()
     d.mkdir(parents=True, exist_ok=True)
@@ -231,8 +251,8 @@ def up(a):
         print("BUILD FAILED; tail of build.log:\n" + (b.stdout + b.stderr)[-800:])
         return 2
     skip_welcome(dist)
-    ep, wp = free_port(7500), free_port(8200)
-    pids = []
+    ep, wp = free_port(), free_port()
+    procs = {}
     web_env = {"KOLLAB_WEBUI_PORT": str(wp), "KOLLAB_ENGINE_URL": f"http://127.0.0.1:{ep}",
                "KOLLAB_FRONTEND_DIST": str(dist)}
     for name, cmd, extra in (
@@ -242,22 +262,15 @@ def up(a):
         log = open(d / f"{name}.log", "w")
         p = subprocess.Popen(wrap + cmd, cwd=wt, env={**env, **extra}, stdout=log, stderr=log,
                              stdin=subprocess.DEVNULL, start_new_session=True)
-        pids.append(p.pid)
+        procs[name] = p
+        pids = [process.pid for process in procs.values()]
         (d / "stack.json").write_text(json.dumps({"pids": pids, "engine_port": ep, "web_port": wp}))
         if name == "engine":
             time.sleep(3)
     url = f"http://127.0.0.1:{wp}"
-    for _ in range(60):  # /api/config answers 200 only once the web UI can read the engine's login token
-        try:
-            socket.create_connection(("127.0.0.1", ep), timeout=2).close()  # the engine listens a few seconds later
-            if urllib.request.urlopen(url + "/api/config", timeout=2).status == 200:
-                (d / "stack.json").write_text(json.dumps({"pids": pids, "engine_port": ep, "web_port": wp, "url": url}))
-                break
-        except Exception:
-            time.sleep(1)
-    else:
-        url = ""
-    if url:
+    problem = wait_ready(procs, ep, url)
+    if not problem:
+        (d / "stack.json").write_text(json.dumps({"pids": pids, "engine_port": ep, "web_port": wp, "url": url}))
         try:
             note = demo_session(home, ep, env)
         except Exception as error:  # without a session most screens stay closed, and a review would blame the PR for it
@@ -269,7 +282,7 @@ def up(a):
         (d / "demo.log").write_text(note + "\n")
         print(url)
         return 0
-    print(f"STACK DID NOT COME UP; see {d}/engine.log and {d}/web.log")
+    print(f"STACK DID NOT COME UP: {problem}; see {d}/engine.log and {d}/web.log")
     down(a)
     return 3
 
