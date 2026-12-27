@@ -9,7 +9,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -109,27 +108,6 @@ def prepared_runtime_python(root=None, pins=None):
     return python if ready.get("requirements") == pins and python.exists() else None
 
 
-def same_device(source: Path, destination: Path) -> bool:
-    """Whether reusing source can hard-link into destination without allocating another copy."""
-    while not destination.exists():
-        destination = destination.parent
-    if source.stat().st_dev != destination.stat().st_dev:
-        return False
-    probe = None
-    try:
-        descriptor, name = tempfile.mkstemp(prefix=".kollab-link-check-", dir=destination)
-        os.close(descriptor)
-        probe = Path(name)
-        probe.unlink()
-        os.link(source.resolve(), probe)
-        return True
-    except OSError:
-        return False
-    finally:
-        if probe is not None:
-            probe.unlink(missing_ok=True)
-
-
 def start_with(root: Path, packages: dict, start, progress, detail: str):
     """start(python) with an engine's packages, after installing them when they are missing.
 
@@ -188,7 +166,17 @@ class Setup:
         for name, item in items.items():
             shared = shared_copy(bundle, item)
             if shared:
-                self.here[job][name] = item["size"] if same_device(shared, self.root) else 0
+                destination = folder / item["name"]
+                if kept(destination, item) == item["size"]:
+                    self.here[job][name] = item["size"]
+                    continue
+                try:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    os.link(shared.resolve(), destination)
+                except OSError:
+                    self.here[job][name] = 0
+                else:
+                    self.here[job][name] = item["size"]
             else:
                 self.here[job][name] = kept(folder / item["name"], item)
         self.space += sum(self.size[job].values()) - sum(self.here[job].values())
