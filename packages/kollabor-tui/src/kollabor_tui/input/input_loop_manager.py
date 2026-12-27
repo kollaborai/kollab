@@ -26,6 +26,9 @@ if IS_WINDOWS:
 else:
     import select
 
+# How long to wait before looking again at an input that has ended.
+END_OF_INPUT_DELAY = 0.2
+
 
 class InputLoopManager:
     """Manages the main input processing loop.
@@ -250,7 +253,12 @@ class InputLoopManager:
                     chunk = await self._read_input_chunk()
 
                     if not chunk:
-                        await asyncio.sleep(self.polling_delay)
+                        # /dev/null and a closed pipe stay readable and empty for good
+                        await asyncio.sleep(
+                            self.polling_delay
+                            if sys.stdin.isatty()
+                            else max(self.polling_delay, END_OF_INPUT_DELAY)
+                        )
                         continue
 
                     # Check if this is an escape sequence (arrow keys, etc.)
