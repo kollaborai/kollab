@@ -154,10 +154,10 @@ HOST_PROCESS_SCAN_TESTS = {
     ),
     "integration/test_acp_inbound_stdio.py": frozenset(
         {
-            "test_real_stdio_mixed_initialize_and_unknown_method_have_v1_shape",
+            "test_real_stdio_mixed_initialize_and_unknown_method_have_v2_shape",
             "test_real_stdio_invalid_session_and_workspace_never_spawn_daemon",
             "test_real_owned_native_prompt_permission_tools_restore_and_eof",
-            "test_real_xml_terminal_source_id_reuse_is_unique_on_wire_and_unchanged_in_history",
+            "test_real_xml_terminal_source_id_reuse_is_unique_on_wire_and_in_history",
             "test_real_native_file_edit_diff_is_retained_after_restore",
             "test_attached_queued_cancel_and_eof_preserve_the_other_client_turn",
             "test_queued_acp_cancel_preserves_native_state_rpc_owner",
