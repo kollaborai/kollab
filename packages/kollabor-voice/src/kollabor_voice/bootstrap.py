@@ -108,6 +108,13 @@ def prepared_runtime_python(root=None, pins=None):
     return python if ready.get("requirements") == pins and python.exists() else None
 
 
+def same_device(source: Path, destination: Path) -> bool:
+    """Whether reusing source can hard-link into destination without allocating another copy."""
+    while not destination.exists():
+        destination = destination.parent
+    return source.stat().st_dev == destination.stat().st_dev
+
+
 def start_with(root: Path, packages: dict, start, progress, detail: str):
     """start(python) with an engine's packages, after installing them when they are missing.
 
@@ -162,10 +169,13 @@ class Setup:
         job, folder = (part, key), self.root / "models" / key / bundle["revision"]
         items = {f"{key} / {item['name']}": item for item in bundle["files"]}  # the names ensure_models reports
         self.size[job] = {name: item["size"] for name, item in items.items()}
-        self.here[job] = {
-            name: item["size"] if shared_copy(bundle, item) else kept(folder / item["name"], item)
-            for name, item in items.items()
-        }
+        self.here[job] = {}
+        for name, item in items.items():
+            shared = shared_copy(bundle, item)
+            if shared:
+                self.here[job][name] = item["size"] if same_device(shared, self.root) else 0
+            else:
+                self.here[job][name] = kept(folder / item["name"], item)
         self.space += sum(self.size[job].values()) - sum(self.here[job].values())
         if self.here[job] != self.size[job]:
 
