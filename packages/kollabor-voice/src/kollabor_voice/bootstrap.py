@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -112,7 +113,21 @@ def same_device(source: Path, destination: Path) -> bool:
     """Whether reusing source can hard-link into destination without allocating another copy."""
     while not destination.exists():
         destination = destination.parent
-    return source.stat().st_dev == destination.stat().st_dev
+    if source.stat().st_dev != destination.stat().st_dev:
+        return False
+    probe = None
+    try:
+        descriptor, name = tempfile.mkstemp(prefix=".kollab-link-check-", dir=destination)
+        os.close(descriptor)
+        probe = Path(name)
+        probe.unlink()
+        os.link(source.resolve(), probe)
+        return True
+    except OSError:
+        return False
+    finally:
+        if probe is not None:
+            probe.unlink(missing_ok=True)
 
 
 def start_with(root: Path, packages: dict, start, progress, detail: str):
