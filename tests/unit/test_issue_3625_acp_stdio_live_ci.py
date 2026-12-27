@@ -40,12 +40,11 @@ def test_the_supporting_python_job_runs_the_live_stdio_tests_with_host_scans() -
     "path, expected",
     [
         ("tests/unit/test_network_halt.py", True),
-        # One live run of this file takes about four minutes; twenty do not fit the repeat job.
-        (LIVE_FILE, False),
+        (LIVE_FILE, True),
         # The package suites have their own conftest, which does not know the option.
         ("packages/kollabor-engine/tests/test_x.py", False),
     ],
 )
-def test_ci_repeats_pass_the_host_scan_option_to_the_unit_suite_only(monkeypatch, path, expected) -> None:
+def test_ci_repeats_pass_the_host_scan_option_to_test_files_only(monkeypatch, path, expected) -> None:
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     assert (OPTION in _command_for(path)) is expected
