@@ -56,7 +56,7 @@ const INVISIBLE_CONTROLS = /[\u00ad\u200b-\u200d\u202a-\u202e\u2060\u2066-\u2069
 const SERVICE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const EXPLICIT_SECRET_IDENTIFIER = /\bsecret[-_]token[-_][A-Za-z0-9_-]{6,}/i;
-const CONTRIBUTION_KINDS = ["menu", "views", "pages", "modals", "slash", "renderers"] as const;
+const CONTRIBUTION_KINDS = ["menu", "views", "pages", "modals", "slash", "renderers", "editorPanels"] as const;
 const PLUGIN_STATES = new Set<PluginEntry["state"]>(["ok", "error", "off", "stopping", "stop-failed", "changed-on-disk", "skipped"]);
 const SERVICE_STATES = new Set<PluginService["state"]>([
   "starting", "running", "backoff", "stopping", "stop-failed", "exited", "stopped", "crash-stopped", "error", "unknown", "failed",
@@ -193,7 +193,9 @@ type NormalizedPluginContributions = {
 
 function normalizePluginContributions(value: unknown, requireAllKinds = false): NormalizedPluginContributions {
   const raw = record(value);
-  const result: Record<string, unknown[]> = { menu: [], views: [], pages: [], modals: [], slash: [], renderers: [] };
+  const result: Record<string, unknown[]> = {
+    menu: [], views: [], pages: [], modals: [], slash: [], renderers: [],
+  };
   if (value === undefined)
     return {
       contributes: result as PluginEntry["contributes"],
@@ -223,11 +225,28 @@ function normalizePluginContributions(value: unknown, requireAllKinds = false): 
       omissions += 1;
       continue;
     }
+    // Keep the new contribution optional for older inventory responses.
+    if (kind === "editorPanels") result.editorPanels = [];
+
     const seen = new Set<string>();
     const excess = excessItems(items, PLUGIN_INVENTORY_LIMITS.contributions);
     omissions += excess;
     if (excess > 0) truncated = true;
     for (const item of items.slice(0, PLUGIN_INVENTORY_LIMITS.contributions)) {
+      if (kind === "editorPanels") {
+        const row = record(item);
+        const id = safeIdentifier(row?.id, 128);
+        const label = safeText(row?.label, 256);
+        if (!id || !isPluginDeclarationId(id) || !label || seen.has(id)) {
+          malformed = true;
+          omissions += 1;
+          continue;
+        }
+        seen.add(id);
+        result.editorPanels.push({ id, label });
+        continue;
+      }
+
       if (kind !== "menu") {
         if (kind === "renderers" && !pluginRendererDeclaration(item)) {
           malformed = true;
@@ -284,6 +303,13 @@ function keepLastGoodEmptyContributions(
     modals: current.modals.length ? current.modals : previous.modals,
     slash: current.slash.length ? current.slash : previous.slash,
     renderers: current.renderers.length ? current.renderers : previous.renderers,
+    ...(current.editorPanels !== undefined || previous.editorPanels !== undefined
+      ? {
+          editorPanels: current.editorPanels?.length
+            ? current.editorPanels
+            : (previous.editorPanels ?? current.editorPanels),
+        }
+      : {}),
   };
 }
 
