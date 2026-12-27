@@ -32,7 +32,7 @@ class StandIn:
         method, params, ident = msg.get("method"), msg.get("params", {}), msg.get("id")
         if method == "initialize":
             self.send({"jsonrpc": "2.0", "id": ident, "result": {
-                "protocolVersion": params.get("protocolVersion", 1),
+                "protocolVersion": 1,  # what the rest of this file speaks, whatever Kollab offers first
                 "agentInfo": {"name": "README Demo Harness", "version": "1.0"},
                 "agentCapabilities": {"loadSession": False, "promptCapabilities": {}},
             }})
