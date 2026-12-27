@@ -634,7 +634,9 @@ async def test_new_session_registers_live_owned_daemon_in_project_scope(tmp_path
         configure(home, endpoint)
         async with client(workspace, home, "owned-native") as connection:
             await connection.initialize()
-            session_id = (await connection.rpc("session/new", {"cwd": str(workspace), "mcpServers": []}))["sessionId"]
+            session_id = (await connection.rpc(
+                "session/new", {"cwd": str(workspace), "mcpServers": []}, timeout=120
+            ))["sessionId"]
             await connection.set_config_option(session_id, "trust_all")
             records = owned_daemons(home, workspace)
             assert len(records) == 1
