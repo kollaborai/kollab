@@ -67,8 +67,11 @@ class SlashCommandParser:
                 # A trailing relative separator before another argument must not escape its boundary.
                 # Leave explicit shell-metacharacter escapes to shlex in every path form.
                 # Unlisted punctuation escapes also select shlex for ambiguous path candidates.
+                # A double-quoted path is literal too, unless its backslashes are escaped already.
                 command_text = re.sub(
                     r"(?P<single_quoted>'[^']*')|"
+                    r'(?P<extended>(?<!\S)(?:--?[\w-]+=)?\\\\\?\\(?:[^\s"]|"[^"]*")*)|'
+                    r'(?<![^\s=])"(?:[A-Za-z]:|\\)\\(?:[^"\\]|\\(?!\\))*"(?=\s|$)(?=(?:[^"]*"[^"]*")*[^"]*$)|'
                     r"(?<!\S)(?<!\\[ \t])"
                     r"(?:--?[\w-]+=)?"
                     r"(?!(?:[^\s]|\\\s)*\\(?:[&;#{}!~\x60()$]|\[|\]))"
@@ -86,6 +89,8 @@ class SlashCommandParser:
                     lambda match: (
                         match.group("single_quoted")
                         if match.group("single_quoted") is not None
+                        else shlex.quote(match.group("extended").replace('"', ""))
+                        if match.group("extended") is not None
                         else match.group(0).replace("\\", "\\\\")
                     ),
                     command_text,

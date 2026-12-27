@@ -420,7 +420,7 @@ def test_failed_profile_persistence_does_not_leave_in_memory_profile(
     isolated_profile_manager, monkeypatch
 ):
     manager, _home = isolated_profile_manager
-    monkeypatch.setattr(manager, "save_profile_values_to_config", lambda _profile: False)
+    monkeypatch.setattr(manager, "save_profile_values_to_config", lambda _profile, **_kwargs: False)
     monkeypatch.setattr(profile_routes, "_get_profile_manager", lambda: manager)
     request = profile_routes.CreateProfileRequest(
         name="failed-save", provider="anthropic", model="claude-test"

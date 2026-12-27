@@ -125,10 +125,13 @@ function parseArguments(value: string): string[] | null {
 }
 
 export function AddProviderDialog({
-  api, profiles, open, onOpenChange, onSaved, initialStep = "provider", profile,
+  api, profiles, hasProfile = profiles.length > 0, open, onOpenChange, onSaved, initialStep = "provider", profile,
 }: {
   api: EngineApi;
+  /** The saved providers; a fresh install already lists the seeded `local` one. */
   profiles: Profile[];
+  /** Whether a Profile exists. Without one, the provider saved here gets the first Profile, set as Default (#3352). */
+  hasProfile?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void | Promise<void>;
@@ -342,6 +345,7 @@ export function AddProviderDialog({
         name: name.trim(), provider: choice.provider,
         ...(description.trim() ? { description: description.trim() } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") ? { model: model.trim() || discoveredModels[0] || "" } : {}),
+        ...(choice.kind === "harness" && discoveredModels[0] ? { model: discoveredModels[0] } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") && keptHidden.length ? { hidden_models: keptHidden } : {}),
         ...((choice.id === "anthropic" || choice.id === "azure") && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
@@ -379,30 +383,36 @@ export function AddProviderDialog({
       }
       setStatus("Provider saved");
       let models: Array<{ model: string }> = [];
-      const waitsForFirstHarnessProfile = !profile && profiles.length === 0 && choice.kind === "harness";
+      const createsFirstProfile = !profile && !hasProfile;
+      const waitsForFirstHarnessProfile = createsFirstProfile && choice.kind === "harness";
       try {
         let discoveryMore = false;
+        const catalogWaitDeadline = Date.now() + 10_000;
+        let missingCheckedModels = false;
         do {
           const choices = await api.listModelChoices("", true);
           models = choices.choices.filter((item) => item.profile === saved);
           discoveryMore = Boolean(choices.discovery?.[saved]?.more);
-          if (!models.length && discoveryMore && waitsForFirstHarnessProfile) {
+          missingCheckedModels = discoveredModels.some((discovered) =>
+            !models.some((item) => item.model === discovered),
+          );
+          if (waitsForFirstHarnessProfile && (discoveryMore || missingCheckedModels)) {
+            if (Date.now() >= catalogWaitDeadline) break;
             setStatus("Provider saved. Waiting for its model catalog...");
             await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
           }
         } while (
-          !models.length
-          && discoveryMore
-          && waitsForFirstHarnessProfile
+          waitsForFirstHarnessProfile
+          && (discoveryMore || missingCheckedModels)
         );
       } catch {
         setStatus("Provider saved. Model discovery is unavailable; using the selected model.");
       }
       setModelCount(models.length || discoveredModels.length);
-      if (!profile && profiles.length === 0) {
+      if (createsFirstProfile) {
         const firstModel = models.find((item) => item.model === String(body.model ?? ""))
           ?? models[0]
-          ?? (choice.kind === "harness" || !body.model ? undefined : { model: String(body.model) });
+          ?? (!body.model ? undefined : { model: String(body.model) });
         if (firstModel?.model) {
           const defaultProfile = firstModel.model;
           let created: { name?: string } | null = null;
@@ -475,7 +485,7 @@ export function AddProviderDialog({
   };
 
   return <Dialog open={open} onOpenChange={close}>
-    <DialogContent data-step={step} className="data-[step=connect]:h-[760px] flex h-[640px] max-h-[min(85vh,calc(100dvh-2*var(--safe-top)))] w-[min(760px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[760px]">
+    <DialogContent data-step={step} className="data-[step=connect]:h-[760px] flex h-[640px] max-h-[min(85vh,calc(100dvh-2*var(--safe-top)))] w-[min(760px,var(--dialog-room))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[760px]">
       <DialogHeader className="shrink-0 px-6 pt-6 pb-3 text-left">
         <DialogTitle>{editing ? "Edit Provider" : "Add Provider"}</DialogTitle>
         <DialogDescription className="sr-only">Choose a provider, name it when available, and connect.</DialogDescription>

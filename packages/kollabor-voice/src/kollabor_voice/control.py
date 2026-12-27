@@ -15,6 +15,9 @@ PROTOCOL = 1
 LEASE_SECONDS = 3.0
 # While a voiceprint is recorded. A busy computer can freeze a chat for longer than 3 s, and the reading would be lost.
 RECORDING_LEASE_SECONDS = 15.0
+# A room in the web UI never holds this computer's microphone, and a newer chat takes voice at once either way.
+# So a room on a busy computer may stand still for up to a minute and lose nothing (#3504).
+ROOM_LEASE_SECONDS = 60.0
 MAX_REQUEST = 128 * 1024
 
 

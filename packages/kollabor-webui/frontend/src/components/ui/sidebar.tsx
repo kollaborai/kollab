@@ -243,7 +243,9 @@ function Sidebar({
           data-slot="sidebar"
           data-mobile="true"
           className={cn(
-            "w-(--sidebar-width) max-w-[85vw] bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden",
+            "max-w-[85vw] bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden",
+            // Wider by the camera cutout on its side, so nothing inside gets narrower.
+            side === "left" ? "w-[calc(var(--sidebar-width)+var(--safe-left))]" : "w-[calc(var(--sidebar-width)+var(--safe-right))]",
             variant === "floating" && cn("inset-y-2 h-auto overflow-hidden rounded-xl shadow-lg", side === "left" ? "left-2" : "right-2")
           )}
           style={

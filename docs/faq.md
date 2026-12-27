@@ -52,10 +52,12 @@ This opens a browser for OAuth. Tokens last ~8 days and auto-refresh. Prerequisi
 
 Use env vars to create a profile:
 
-KOLLAB_OLLAMA_PROVIDER=custom
-KOLLAB_OLLAMA_BASE_URL=http://localhost:11434/v1
-KOLLAB_OLLAMA_MODEL=llama3.3
+```bash
+export KOLLAB_OLLAMA_PROVIDER=custom
+export KOLLAB_OLLAMA_BASE_URL=http://localhost:11434/v1
+export KOLLAB_OLLAMA_MODEL=llama3.3
 kollab --llm ollama
+```
 
 Common local endpoints:
   Ollama:     http://localhost:11434/v1

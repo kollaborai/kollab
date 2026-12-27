@@ -588,12 +588,14 @@ def create_config_from_profile(
         return AnthropicConfig(**base_fields)
 
     elif provider_type == ProviderType.AZURE_OPENAI:
-        if "azure_endpoint" not in profile:
+        # Add Provider and AZURE_OPENAI_ENDPOINT fill in the general address.
+        azure_endpoint = profile.get("azure_endpoint") or base_fields.get("base_url")
+        if not azure_endpoint:
             raise ValueError(
                 "Azure OpenAI requires 'azure_endpoint' in profile configuration"
             )
-        base_fields["azure_endpoint"] = profile["azure_endpoint"]
-        base_fields["api_version"] = profile.get("api_version", "2024-02-15-preview")
+        base_fields["azure_endpoint"] = azure_endpoint
+        base_fields["api_version"] = profile.get("api_version") or "2024-02-15-preview"
         base_fields["deployment_id"] = profile.get("deployment_id")
         return AzureOpenAIConfig(**base_fields)
 

@@ -216,7 +216,7 @@ def _fake_boot(monkeypatch, demo_session):
     monkeypatch.setattr(ui_stack, "private_hub_cmd", lambda _: [])
     monkeypatch.setattr(ui_stack, "sandbox_cmd", lambda: [])
     monkeypatch.setattr(ui_stack, "node_folder", lambda: "/usr/bin", raising=False)
-    monkeypatch.setattr(ui_stack, "free_port", lambda start: start)
+    monkeypatch.setattr(ui_stack, "free_port", lambda: 7500)
     monkeypatch.setattr(ui_stack.time, "sleep", lambda _: None)
     monkeypatch.setattr(
         ui_stack.socket,

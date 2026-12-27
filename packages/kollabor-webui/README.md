@@ -6,7 +6,7 @@ It serves the assistant-ui single-page app, proxies engine configuration to the
 browser, and connects to the local engine API for sessions, assistant-transport
 streaming, permission prompts, profiles, MCP, and hub controls.
 
-Visual direction and review rules: [Web UI design guide](../../design.md).
+Visual direction and review rules: [Web UI design guide](https://github.com/kollaborai/kollab/blob/main/design.md).
 
 ## Architecture
 
@@ -165,7 +165,7 @@ input; producing it does not update a running public service.
   guide at `/learn`; deep links use `/learn?topic=<id>`, and lesson completion is
   stored in this browser.
   What's New comes from the canonical changelog. See
-  [`docs/features/learn.md`](../../docs/features/learn.md).
+  [`docs/features/learn.md`](https://github.com/kollaborai/kollab/blob/main/docs/features/learn.md).
 - **Gem Studio** (sidebar footer): every agent is born with a random look (eyes
   and hat) that sticks; dress any gem over it (eyes, hat, color) and set the
   season for all, previewed live. Random Look rolls a new outfit, Reset goes
@@ -251,7 +251,7 @@ back, and keep a bounded IndexedDB cache so reopening requests only new messages
 Large historical tool results are fetched only after Show more.
 
 
-See [`docs/features/phone-access.md`](../../docs/features/phone-access.md) for
+See [`docs/features/phone-access.md`](https://github.com/kollaborai/kollab/blob/main/docs/features/phone-access.md) for
 the contract and its deployment/physical-phone verification gates.
 
 ## Frontend development

@@ -284,8 +284,21 @@ def _openrouter_max_output_override(entry: dict) -> int | None:
     return None
 
 
-def _merge_openrouter_variants(registry_key: str, entries: list[dict]) -> dict:
-    """Coalesce tagged IDs deterministically under their shared registry key."""
+LIMIT_FIELDS = ("context_window", "max_output")
+
+
+def _merge_openrouter_variants(
+    registry_key: str, entries: list[dict], known: dict
+) -> dict[str, dict]:
+    """Map the OpenRouter IDs that share a registry key to registry entries.
+
+    Each ID has the context window and output cap that its own row states. A
+    tagged ID (``id:tag``) gets its own entry under its full ID when the
+    registry lookup would give it another one, or when one is unknown: only an
+    exact entry can say that. One that has an entry in ``known`` (the registry)
+    keeps it current. A key with no untagged row takes
+    the lowest positive value any variant reports.
+    """
     ordered_entries = sorted(
         entries,
         key=lambda entry: (
@@ -296,25 +309,56 @@ def _merge_openrouter_variants(registry_key: str, entries: list[dict]) -> dict:
     )
     mapped_entries = [map_openrouter_model(entry) for entry in ordered_entries]
     merged = dict(mapped_entries[0])
+    has_untagged = ordered_entries[0]["id"] == registry_key
 
-    # Use the lowest positive limit reported by any variant sharing this key.
-    for field in ("context_window", "max_output"):
-        limits = [
-            mapped[field]
-            for mapped in mapped_entries
-            if _is_positive_int(mapped.get(field))
-        ]
-        if limits:
-            merged[field] = min(limits)
-        else:
-            merged.pop(field, None)
+    def saved(name: str) -> dict:
+        entry = known.get(name)
+        return entry if isinstance(entry, dict) else {}
 
     # Prefer the untagged row; stable variants fill omitted or unknown fields.
     for mapped in mapped_entries[1:]:
         for field, value in mapped.items():
             if field not in merged or (merged[field] is None and value is not None):
                 merged[field] = value
-    return merged
+
+    # The untagged ID has its own limits: what its row states, or else what the
+    # registry holds. The lowest one of the variants counts where there is no
+    # untagged row, and for a window that nobody knows, which an entry needs. A
+    # cap that nobody knows stays unknown.
+    for field in LIMIT_FIELDS:
+        limits = sorted(filter(_is_positive_int, (row.get(field) for row in mapped_entries)))
+        if has_untagged:
+            own = [mapped_entries[0].get(field), saved(registry_key).get(field)]
+            limits = own + (limits if field == "context_window" else [])
+        limit = next(filter(_is_positive_int, limits), None)
+        if limit is None:
+            merged.pop(field, None)
+        else:
+            merged[field] = limit
+
+    variants = {registry_key: merged}
+    # The model's entries as this refresh leaves them.
+    after = {key: saved(key) for key in known if key.startswith(registry_key)}
+    after[registry_key] = {**saved(registry_key), **merged}
+
+    def looked_up(name: str, field: str):
+        """What an ID without an entry gets: the value of the longest entry with one that it starts with."""
+        found = [key for key, entry in after.items() if name.startswith(key) and entry.get(field) is not None]
+        return after[max(found, key=len)][field] if found else None
+
+    for entry, mapped in zip(ordered_entries, mapped_entries):  # a tag comes before a longer one that starts like it
+        name = entry["id"]
+        if name == registry_key:
+            continue
+        # What the tagged row does not state stays as its own entry has it. A
+        # new entry starts from the untagged one. The lookup takes every field
+        # from an exact entry, also a missing one.
+        variant = {**(after[name] if name in known else after[registry_key]), **mapped}
+        if name in known or any(
+            variant.get(field) is None or variant[field] != looked_up(name, field) for field in LIMIT_FIELDS
+        ):
+            variants[name] = after[name] = variant
+    return variants
 
 
 def merge_sources(data: dict, models_dev: dict, openrouter: dict):
@@ -355,7 +399,7 @@ def merge_sources(data: dict, models_dev: dict, openrouter: dict):
         openrouter_by_key.setdefault(key, []).append(entry)
 
     for key, entries in openrouter_by_key.items():
-        mapped_by_key[key] = _merge_openrouter_variants(key, entries)
+        mapped_by_key.update(_merge_openrouter_variants(key, entries, models))
 
     for key, mapped in sorted(mapped_by_key.items()):
         existing = models.get(key)
@@ -364,8 +408,10 @@ def merge_sources(data: dict, models_dev: dict, openrouter: dict):
                 # New registry entries require a valid context window.
                 continue
             entry = dict(mapped)
-            for field in CAPABILITY_FIELDS:
-                entry.setdefault(field, False)
+            # A tagged entry is a copy of the untagged one, unknown capabilities too.
+            if openrouter_catalog_id(key) not in models:
+                for field in CAPABILITY_FIELDS:
+                    entry.setdefault(field, False)
             additions[key] = entry
         elif not isinstance(existing, dict):
             continue
@@ -397,8 +443,9 @@ def apply_merge(data: dict, models_dev: dict, openrouter: dict, today: str):
     for key, mapped in additions.items():
         entry = dict(mapped)
         source = "OpenRouter" if entry.get("provider") == "openrouter" else "models.dev"
-        entry["notes"] = (
-            f"Auto-generated from {source} on {today}; review capability and pricing before relying on them."
+        entry.setdefault(
+            "notes",
+            f"Auto-generated from {source} on {today}; review capability and pricing before relying on them.",
         )
         models[key] = entry
         report.append(f"added {key} ({entry.get('provider')})")

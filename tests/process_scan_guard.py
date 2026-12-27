@@ -40,6 +40,9 @@ HOST_PROCESS_SCAN_TESTS = {
             "test_teardown_stops_fast_detached_descendant",
         }
     ),
+    "unit/code_service/test_issue_2089_macos_session.py": frozenset(
+        {"test_real_session_scans_sparsely_and_reaps_detached_pty_holder"}
+    ),
     "unit/test_acp_bridge.py": frozenset(
         {
             "test_group_anchor_keeps_group_identity_after_adapter_exits",

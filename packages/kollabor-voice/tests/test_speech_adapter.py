@@ -110,7 +110,11 @@ class FakeSegmenter:
         self.count += 1
         self.active = self.count % 3 != 0
         if self.count % 3 == 0:
-            return [SimpleNamespace(audio=audio, final=True)]
+            return [
+                SimpleNamespace(
+                    audio=audio, started_at=started, ended_at=started + 0.1, final=True
+                )
+            ]
         return []
 
     def flush(self):

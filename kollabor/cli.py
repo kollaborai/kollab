@@ -1457,6 +1457,8 @@ async def async_main() -> None:
     if args.attach:
         from kollabor.attach_remote import RemoteAttachError, open_attach_target
 
+        # Set by a plain `kollab` for its own window only; the next line takes it out.
+        default_launch = bool(os.environ.get("KOLLAB_ATTACH_SOCKET"))
         try:
             attach_identity, attach_socket = open_attach_target(args.attach)
         except RemoteAttachError as e:
@@ -1581,6 +1583,7 @@ async def async_main() -> None:
             plugin_registry=plugin_registry,
             attach_to=_attach_to,
             attach_socket=_attach_socket,
+            default_launch=locals().get("default_launch", False),
             context_name=getattr(args, "context", None),
         )
         logger.info("Starting application...")
@@ -3365,6 +3368,13 @@ def _webui_engine_port(webui_port: int) -> Optional[int]:
     return None
 
 
+def _open_local(request, timeout: float):
+    """``urlopen`` for Kollab's own servers on this computer, which a proxy cannot reach (#3575)."""
+    import urllib.request
+
+    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout)
+
+
 def _request_webui_handover(webui_port: int) -> bool:
     """Best-effort flush before restart; persistence does not depend on it."""
     import urllib.error
@@ -3383,7 +3393,7 @@ def _request_webui_handover(webui_port: int) -> bool:
             method="POST",
             headers={"Authorization": f"Bearer {token}"},
         )
-        with urllib.request.urlopen(request, timeout=2) as response:
+        with _open_local(request, timeout=2) as response:
             return response.status == 200
     except (urllib.error.URLError, OSError, RuntimeError, ValueError):
         return False
@@ -3581,7 +3591,6 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
     import threading
     import time
     import urllib.error
-    import urllib.request
 
     webui_port = int(os.environ.get("KOLLAB_WEBUI_PORT", "8080"))
     desktop_channel = os.environ.get("KOLLAB_DESKTOP_CHANNEL", "stable")
@@ -3590,13 +3599,13 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
     def engine_version(port: int) -> Optional[str]:
         base = f"http://127.0.0.1:{port}"
         try:
-            with urllib.request.urlopen(f"{base}/health", timeout=1) as resp:
+            with _open_local(f"{base}/health", timeout=1) as resp:
                 if resp.status != 200:
                     return None
         except (urllib.error.URLError, OSError):
             return None
         try:
-            with urllib.request.urlopen(f"{base}/version", timeout=1) as resp:
+            with _open_local(f"{base}/version", timeout=1) as resp:
                 return str(json.loads(resp.read()).get("version") or "unknown")
         except (urllib.error.URLError, OSError, ValueError):
             return "unknown"
@@ -3604,7 +3613,7 @@ async def _handle_cli_web_ui(restart: bool = False, hosts: Optional[str] = None)
     def webui_running(port: int) -> bool:
         """True when the WebUI on `port` belongs to this desktop channel."""
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/openapi.json", timeout=1) as resp:
+            with _open_local(f"http://127.0.0.1:{port}/openapi.json", timeout=1) as resp:
                 info = json.loads(resp.read()).get("info", {})
                 return (
                     info.get("title") == "Kollab WebUI"

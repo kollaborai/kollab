@@ -136,3 +136,9 @@ task's cron time-to-live clock.
 Use a checkpoint to report progress, `task_snooze` to defer reminders, and
 `task_complete` to request completion/QA. Snoozing is not a substitute for
 finishing or closing the task.
+
+Task completion reports and review decisions use Hub message routing, including
+remote agent handles. A task tool reports when its notification could not be
+sent. Task ledgers are local to a computer, so a remote reviewer should message
+the worker to request rework instead of using `task_reject` on a card it cannot
+access.

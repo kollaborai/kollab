@@ -18,6 +18,32 @@ from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
+DISPLAY_SUBSCRIBER_QUEUE_SIZE = 500
+_DISPLAY_SUBSCRIBER_OVERFLOW = object()
+
+
+class DisplaySubscriberQueue(queue.Queue):
+    """Thread-safe display queue with an explicit detach-on-overflow mode."""
+
+    def __init__(self, maxsize: int, *, detach_on_overflow: bool) -> None:
+        super().__init__(maxsize=maxsize)
+        self.detach_on_overflow = detach_on_overflow
+        self.overflowed = False
+
+    def mark_overflow(self) -> None:
+        """Wake the consumer with an overflow marker and discard the stale tail."""
+        self.overflowed = True
+        while True:
+            try:
+                self.get_nowait()
+            except queue.Empty:
+                break
+        try:
+            self.put_nowait(_DISPLAY_SUBSCRIBER_OVERFLOW)
+        except queue.Full:
+            # The consumer raced us and will see ``overflowed`` on its next get.
+            pass
+
 
 def resolve_tap(source: Any) -> Optional["DisplayTap"]:
     """Find the DisplayTap reachable from an event bus, a renderer, or a tap.
@@ -227,11 +253,17 @@ class DisplayTap:
                 try:
                     q.put_nowait(event)
                 except queue.Full:
-                    try:
-                        q.get_nowait()
-                        q.put_nowait(event)
-                    except (queue.Empty, queue.Full):
-                        pass
+                    if isinstance(q, DisplaySubscriberQueue) and q.detach_on_overflow:
+                        # Attach streams must reconnect and receive a snapshot
+                        # rather than silently skipping chat output.
+                        q.mark_overflow()
+                        dead.append(client_id)
+                    else:
+                        try:
+                            q.get_nowait()
+                            q.put_nowait(event)
+                        except (queue.Empty, queue.Full):
+                            pass
                 except Exception:
                     dead.append(client_id)
 
@@ -263,9 +295,19 @@ class DisplayTap:
             # ==, not is: each read of a bound method makes a new object (#548).
             self._listeners = tuple(c for c in self._listeners if c != callback)
 
-    def subscribe(self, client_id: str) -> queue.Queue:
-        """Add a subscriber. Returns thread-safe queue to consume from."""
-        q: queue.Queue = queue.Queue(maxsize=500)
+    def subscribe(
+        self, client_id: str, *, detach_on_overflow: bool = False
+    ) -> queue.Queue:
+        """Add a subscriber with a bounded queue.
+
+        Attach sockets choose ``detach_on_overflow`` so reconnecting can replay
+        a snapshot instead of continuing after a silently evicted chat event.
+        Other in-process subscribers retain their existing drop-oldest policy.
+        """
+        q: queue.Queue = DisplaySubscriberQueue(
+            maxsize=DISPLAY_SUBSCRIBER_QUEUE_SIZE,
+            detach_on_overflow=detach_on_overflow,
+        )
         with self._lock:
             self._subscribers[client_id] = q
         logger.info(

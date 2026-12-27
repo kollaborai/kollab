@@ -145,22 +145,8 @@ export const STUCK_ROUTINES: readonly Routine[] = [
       hand(f, s * 0.42 + push, s * 0.18, 1.6);
     },
     fx: (f, c) => {
-      const { ctx } = f;
       const s = f.box.s;
-      const [wx] = at(f, 0.93, 0);
       const e = enter(c.u, 0.8);
-      // The wall: a faint pane with a glint.
-      ctx.strokeStyle = `rgba(200,220,255,${(0.35 * e).toFixed(3)})`;
-      ctx.lineWidth = Math.max(1, s * 0.012);
-      ctx.beginPath();
-      ctx.moveTo(wx, f.box.y + 0.02 * s);
-      ctx.lineTo(wx, f.box.y + GROUND * s);
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(230,240,255,${(0.5 * e).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.moveTo(wx + s * 0.03, f.box.y + 0.2 * s);
-      ctx.lineTo(wx + s * 0.03, f.box.y + 0.32 * s);
-      ctx.stroke();
       if (s < 40) return;
       const p = loop(c, 1.9) / 1.9;
       const [dx, dy] = at(f, 0.2, 0.18 + 0.2 * p);
