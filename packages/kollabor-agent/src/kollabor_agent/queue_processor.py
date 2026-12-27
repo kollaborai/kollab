@@ -667,6 +667,10 @@ def _xml_tool_result_entry(result: Any, content: str) -> Dict[str, Any]:
     return entry
 
 
+class _SpendLimitReached(Exception):
+    """A provider retry was blocked because the conversation reached its spend limit."""
+
+
 class QueueProcessor:
     """Handles queue processing and LLM turn execution.
 
@@ -2951,6 +2955,8 @@ class QueueProcessor:
             )
             if self.pipe_turn_limit is not None:
                 self.pipe_turn_count += 1
+            if self.spend_paused:
+                raise _SpendLimitReached from exc
             try:
                 response = await self._goal_scoped_call_llm(**kwargs)
             except Exception as retry_exc:
@@ -3030,6 +3036,9 @@ class QueueProcessor:
                     parent_uuid = await self._execute_llm_turn_inner(
                         user_message_provided, current_parent_uuid
                     )
+            except _SpendLimitReached:
+                await self._end_turn_at_limit()
+                parent_uuid = current_parent_uuid
             except BaseException as exc:
                 # The one place every driver's turn passes through: a turn that
                 # raises (a denied pre-request hook, a crash before the provider
