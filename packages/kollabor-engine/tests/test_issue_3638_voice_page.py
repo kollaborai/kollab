@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from collections import namedtuple
 from types import SimpleNamespace
@@ -276,6 +277,24 @@ async def test_a_new_engine_goes_on_with_a_model(web, page, computer):
     computer.end()
     await until(web, "kokoro", "ready")
     assert load_speech_preferences(computer.root)["tts_engine"] == "kokoro"
+
+
+async def test_a_download_that_just_starts_ends_with_the_engine_too(web, page, computer, monkeypatch):
+    told, bring = threading.Event(), computer.bring
+
+    def slow_start(client, model):
+        process = bring(client, model)
+        assert told.wait(5)
+        return process
+
+    monkeypatch.setattr(voice_setup.VoiceClient, "bring", slow_start)
+    await web.post("/voice/models/kokoro", json={})
+    await computer.started("kokoro")
+    ending = asyncio.create_task(page.close())
+    await asyncio.sleep(0)  # the download is told to stop before the engine holds its process
+    told.set()
+    await ending
+    assert await asyncio.to_thread(computer.process.wait, 5) != 0
 
 
 @pytest.mark.parametrize(
