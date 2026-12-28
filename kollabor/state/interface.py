@@ -64,11 +64,12 @@ class AdapterNotFoundError(ValueError):
         self.restored = restored
         self.adapter = adapter
         self.profile = profile
-        super().__init__(
+        self.guidance = (
             f"{profile} needs one download before an agent can use it. Open Settings > Providers, "
             f"choose {profile}, and press Check Connection, then Install."
             + ("" if restored else " The previous harness could not be restarted and none is running.")
         )
+        super().__init__(self.guidance)
 
 
 def offer_failure(result: Any = None) -> dict[str, str]:

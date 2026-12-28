@@ -1648,7 +1648,7 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
         raise
     except AdapterNotFoundError as exc:
         return JSONResponse(status_code=400, content={
-            "detail": str(exc), "code": exc.ERROR_CODE, "adapter": exc.adapter,
+            "detail": exc.guidance, "code": exc.ERROR_CODE, "adapter": exc.adapter,
         })
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
