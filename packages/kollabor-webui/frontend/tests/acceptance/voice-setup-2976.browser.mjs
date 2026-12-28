@@ -144,7 +144,7 @@ try {
 
       // Closed: the card shows where it went, and the microphone has the ring too. It never closes under the pointer.
       // The page's clock stands still meanwhile: on a busy computer the pointer can take longer than the card's time.
-      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1));
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
       await button("Close").last().click();
       await card.getByText("Setting Up Voice").waitFor();
       await inside(card, "the card");
