@@ -20,8 +20,8 @@ def archive_server(tmp_path, monkeypatch):
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as archive:
-        for name, content in (("bin/node", b"#!/bin/sh\necho v26.15.1\n"), ("bin/npm", b"#!/bin/sh\n")):
-            info = tarfile.TarInfo("node-v26.15.1-linux-x64/" + name)
+        for name, content in (("bin/node", b"#!/bin/sh\necho v24.24.0\n"), ("bin/npm", b"#!/bin/sh\n")):
+            info = tarfile.TarInfo("node-v24.24.0-linux-x64/" + name)
             info.mode = 0o755
             info.size = len(content)
             archive.addfile(info, io.BytesIO(content))
@@ -43,7 +43,7 @@ def archive_server(tmp_path, monkeypatch):
     thread.start()
     monkeypatch.setattr(runtime, "_NODE_BASE_URL", f"http://127.0.0.1:{server.server_port}", raising=False)
     monkeypatch.setattr(
-        runtime, "_NODE_CHECKSUMS", {"node-v26.15.1-linux-x64.tar.gz": hashlib.sha256(body).hexdigest()}, raising=False
+        runtime, "_NODE_CHECKSUMS", {"node-v24.24.0-linux-x64.tar.gz": hashlib.sha256(body).hexdigest()}, raising=False
     )
     yield tmp_path, requests, server
     server.shutdown()
@@ -54,7 +54,7 @@ def archive_server(tmp_path, monkeypatch):
 def test_install_find_and_repeat(archive_server):
     home, requests, _ = archive_server
     node = runtime.install_node()
-    assert node == str(home / ".local/share/kollab/node/v26.15.1/bin/node")
+    assert node == str(home / ".local/share/kollab/node/v24.24.0/bin/node")
     assert runtime.find_node(search_path="", home=home, fixed_dirs=()) == node
     assert runtime.find_npm(node, search_path="") == str(Path(node).parent / "npm")
     assert runtime.install_node() == node
@@ -75,12 +75,29 @@ def test_system_node_wins(archive_server, tmp_path):
 
 def test_checksum_failure_leaves_no_target(archive_server, monkeypatch):
     home, _, _ = archive_server
-    monkeypatch.setitem(runtime._NODE_CHECKSUMS, "node-v26.15.1-linux-x64.tar.gz", "0" * 64)
+    monkeypatch.setitem(runtime._NODE_CHECKSUMS, "node-v24.24.0-linux-x64.tar.gz", "0" * 64)
     with pytest.raises(runtime.NodeInstallError) as exc:
         runtime.install_node()
     assert exc.value.reason == "checksum"
-    assert not (home / ".local/share/kollab/node/v26.15.1").exists()
+    assert not (home / ".local/share/kollab/node/v24.24.0").exists()
     assert not list((home / ".local/share/kollab/node").glob(".tmp-*"))
+
+
+@pytest.mark.parametrize("script", ["#!/bin/sh\nexit 127\n", "#!/bin/sh\necho v16.0.0\n"])
+def test_node_that_cannot_be_used_is_not_installed(archive_server, monkeypatch, script):
+    home, _, _ = archive_server
+    unpack = tarfile.TarFile.extractall
+
+    def broken(self, path=".", **kwargs):
+        unpack(self, path, **kwargs)
+        node = next(Path(path).glob("*/bin/node"))
+        node.write_text(script)
+
+    monkeypatch.setattr(tarfile.TarFile, "extractall", broken)
+    with pytest.raises(runtime.NodeInstallError) as exc:
+        runtime.install_node()
+    assert exc.value.reason == "unsupported"
+    assert [entry.name for entry in (home / ".local/share/kollab/node").iterdir()] == [".install.lock"]
 
 
 def test_offline(archive_server):
@@ -90,7 +107,7 @@ def test_offline(archive_server):
     with pytest.raises(runtime.NodeInstallError) as exc:
         runtime.install_node()
     assert exc.value.reason == "offline"
-    assert not (home / ".local/share/kollab/node/v26.15.1").exists()
+    assert not (home / ".local/share/kollab/node/v24.24.0").exists()
 
 
 def test_unsupported(archive_server, monkeypatch):
