@@ -3,6 +3,7 @@ import { SwitchRow } from "@/components/panels/SwitchRow";
 import {
   biometricLabel,
   readBiometricSettings,
+  requireUnlock,
   saveBiometricSettings,
   type BiometricLabel,
   type BiometricSettings,
@@ -11,6 +12,7 @@ import {
 export function BiometricSettingsPanel() {
   const [settings, setSettings] = useState(() => readBiometricSettings(true));
   const [label, setLabel] = useState<BiometricLabel>("Face ID");
+  const [refused, setRefused] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -20,7 +22,17 @@ export function BiometricSettingsPanel() {
     return () => { active = false; };
   }, []);
 
-  const update = (key: keyof BiometricSettings, checked: boolean) => {
+  const update = async (key: keyof BiometricSettings, checked: boolean) => {
+    setRefused(false);
+    if (!checked) {
+      // Otherwise whoever holds the open phone could take its protection away for good (#3667).
+      try {
+        await requireUnlock("Turn off this protection");
+      } catch {
+        setRefused(true);
+        return;
+      }
+    }
     const next = { ...settings, [key]: checked };
     setSettings(next);
     saveBiometricSettings(next);
@@ -36,14 +48,15 @@ export function BiometricSettingsPanel() {
           label={`Require ${label}`}
           help="Ask when Kollab returns after five minutes in the background."
           checked={settings.requireAppUnlock}
-          onCheckedChange={(checked) => update("requireAppUnlock", checked)}
+          onCheckedChange={(checked) => void update("requireAppUnlock", checked)}
         />
         <SwitchRow
           label={`Require ${label} to Approve Commands`}
           help="Ask before every command approval."
           checked={settings.requireCommandApproval}
-          onCheckedChange={(checked) => update("requireCommandApproval", checked)}
+          onCheckedChange={(checked) => void update("requireCommandApproval", checked)}
         />
+        {refused ? <p role="status" className="text-muted-foreground px-1 text-xs">{label} is needed to turn this off.</p> : null}
       </div>
     </section>
   );

@@ -538,6 +538,10 @@ class _ACPQueueHandoffBatch:
     active_admission: ACPAdmission | None
     active_task: asyncio.Task[ACPResult] | None
     reserved_slots: int
+    prioritize: bool = True
+    steering_active: bool = False
+    accepted_request_ids: list[str] = field(default_factory=list)
+    pending_steering_request_id: str | None = None
     inserted: list[ACPAdmission] = field(default_factory=list)
     in_doubt: bool = False
     closed: bool = False
@@ -1562,8 +1566,9 @@ class ACPRunner:
                 or batch.in_doubt
                 or batch.session_id != self.session_id
                 or batch.generation != self.generation
-                or len(batch.inserted) >= len(batch.request_ids)
-                or request_id != batch.request_ids[len(batch.inserted)]
+                or batch.pending_steering_request_id is not None
+                or len(batch.accepted_request_ids) >= len(batch.request_ids)
+                or request_id != batch.request_ids[len(batch.accepted_request_ids)]
                 or batch.reserved_slots <= 0
             ):
                 raise ACPError("invalid forced queue batch", error_class="queue_batch")
@@ -1590,22 +1595,31 @@ class ACPRunner:
             ) from exc
         self._queue_changed.set()
         if batch is not None and queue_handoff_batch is batch:
-            # Put the whole accepted prefix ahead of every older queued ACP
-            # admission while the runner's dequeue gate is still held.
-            tail = self._queue._queue.pop()
-            self._queue._queue.insert(len(batch.inserted), tail)
+            if batch.prioritize:
+                # Put the whole accepted prefix ahead of every older queued ACP
+                # admission while the runner's dequeue gate is still held.
+                tail = self._queue._queue.pop()
+                self._queue._queue.insert(len(batch.inserted), tail)
             batch.inserted.append(admission)
+            batch.accepted_request_ids.append(request_id)
             batch.reserved_slots -= 1
         self._next_turn_id = turn_id
         return admission
 
     async def begin_queue_handoff_batch(
-        self, request_ids: tuple[str, ...]
+        self,
+        request_ids: tuple[str, ...],
+        *,
+        prioritize: bool = True,
+        allow_steering: bool = True,
     ) -> object | None:
-        """Reserve capacity, stop the active owner and hold dequeue.
+        """Reserve capacity and hold dequeue for one claimed queue prefix.
 
-        Per-input Send Now uses this same gate with a one-item request tuple.
+        Send Now uses a priority prefix. Ordinary WebUI inputs keep their FIFO
+        placement and may steer the active owner when the adapter supports it.
         """
+        if not isinstance(prioritize, bool) or not isinstance(allow_steering, bool):
+            return None
         async with self._queue_gate_lock:
             if (
                 not isinstance(request_ids, tuple)
@@ -1634,6 +1648,9 @@ class ACPRunner:
             if active_task is not None and active_task.done():
                 active_task = None
             active_admission = self._active_context if active_task is not None else None
+            steering_active = bool(
+                active_task is not None and allow_steering and self.supports_steering
+            )
             token = _ACPQueueHandoffBatch(
                 owner=self,
                 request_ids=request_ids,
@@ -1642,100 +1659,217 @@ class ACPRunner:
                 active_admission=active_admission,
                 active_task=active_task,
                 reserved_slots=len(request_ids),
+                prioritize=prioritize,
+                steering_active=steering_active,
             )
             self._queue_handoff_batch = token
             self._queue_release.clear()
             self._dequeue_waiting_for_input.clear()
-        cancellation_attempted = False
-        try:
-            if active_task is not None and not active_task.done():
-                if not self.prepare_cancel(
-                    expected_session_id=token.session_id,
-                    expected_generation=token.generation,
-                ):
-                    # The active task may have completed between the snapshot
-                    # and this call. It is safe to proceed only if that exact
-                    # owner has settled and no successor could have dequeued.
+
+        if active_task is not None:
+            if steering_active:
+                if active_task.done() or self._active_rpc_task is not active_task:
                     await self._active_done.wait()
                     if self._active_context is not None:
                         self._abort_queue_handoff_batch(token)
                         return None
-                else:
-                    cancellation_attempted = True
-                    await self.cancel(
-                        expected_session_id=token.session_id,
-                        expected_generation=token.generation,
-                    )
-                    await self._active_done.wait()
-                if (
-                    not active_task.done()
-                    or not self._active_done.is_set()
-                    or self._active_context is not None
-                    or active_task is not token.active_task
-                ):
-                    token.in_doubt = cancellation_attempted
-                    if token.in_doubt:
-                        raise ACPError(
-                            "ACP queue handoff cancellation did not settle its owner",
-                            error_class="queue_batch_in_doubt",
-                        )
-                    self._abort_queue_handoff_batch(token)
-                    return None
+                    token.active_admission = None
+                    token.active_task = None
+                    token.steering_active = False
+                    token.generation = self.generation
+            else:
                 try:
-                    active_task.result()
-                except BaseException as exc:
-                    if cancellation_attempted:
-                        token.in_doubt = True
-                        raise ACPError(
-                            "ACP queue handoff cancellation outcome is uncertain",
-                            error_class="queue_batch_in_doubt",
-                            cause=type(exc).__name__,
-                        ) from exc
+                    stopped = await self.stop_queue_handoff_active(token)
+                except asyncio.CancelledError:
+                    self.mark_queue_handoff_in_doubt(token)
+                    raise
+                except ACPError:
+                    raise
+                except Exception as exc:
+                    token.in_doubt = True
+                    raise ACPError(
+                        "ACP queue handoff cancellation outcome is uncertain",
+                        error_class="queue_batch_in_doubt",
+                        cause=type(exc).__name__,
+                    ) from exc
+                if not stopped:
                     self._abort_queue_handoff_batch(token)
                     return None
-                if (
-                    self.session_id != token.session_id
-                    or self._active_rpc_task is not None
-                    or self._active_context is not None
-                    or self._restarting
-                    or self._restart_before_next
-                    or self._closing
-                ):
-                    token.in_doubt = cancellation_attempted
-                    if token.in_doubt:
-                        raise ACPError(
-                            "ACP queue handoff owner changed before admission",
-                            error_class="queue_batch_in_doubt",
-                        )
-                    self._abort_queue_handoff_batch(token)
-                    return None
-                token.generation = self.generation
 
+        if (
+            self._queue_handoff_batch is not token
+            or token.closed
+            or self.session_id != token.session_id
+            or (not token.steering_active and self._active_rpc_task is not None)
+        ):
+            self._abort_queue_handoff_batch(token)
+            return None
+        return token
+
+    def prepare_queue_handoff_steering(
+        self, token: object, request_id: str
+    ) -> ACPAdmission | None:
+        """Reserve the next batch slot against the exact active ACP owner."""
+        batch = self._queue_handoff_batch
+        if batch is not None and token is batch:
+            self._refresh_queue_handoff_owner(batch)
+        if (
+            batch is None
+            or token is not batch
+            or batch.owner is not self
+            or batch.closed
+            or batch.in_doubt
+            or not batch.steering_active
+            or batch.pending_steering_request_id is not None
+            or batch.inserted
+            or batch.session_id != self.session_id
+            or batch.generation != self.generation
+            or batch.active_admission is None
+            or batch.active_task is None
+            or batch.active_task.done()
+            or self._active_rpc_task is not batch.active_task
+            or self._active_context is not batch.active_admission
+            or batch.reserved_slots <= 0
+            or len(batch.accepted_request_ids) >= len(batch.request_ids)
+            or request_id != batch.request_ids[len(batch.accepted_request_ids)]
+        ):
+            return None
+        batch.pending_steering_request_id = request_id
+        return batch.active_admission
+
+    def settle_queue_handoff_steering(
+        self, token: object, request_id: str, *, accepted: bool
+    ) -> bool:
+        """Settle a confirmed steer or release its reservation for fallback."""
+        batch = self._queue_handoff_batch
+        if (
+            batch is None
+            or token is not batch
+            or batch.owner is not self
+            or batch.closed
+            or batch.in_doubt
+            or batch.pending_steering_request_id != request_id
+            or not isinstance(accepted, bool)
+        ):
+            return False
+        if accepted:
             if (
-                self._queue_handoff_batch is not token
-                or token.closed
-                or self.session_id != token.session_id
+                not batch.steering_active
+                or batch.active_admission is None
+                or batch.active_task is None
+                or batch.active_task.done()
+                or self._active_rpc_task is not batch.active_task
+                or self._active_context is not batch.active_admission
+                or batch.generation != self.generation
+            ):
+                return False
+            batch.accepted_request_ids.append(request_id)
+            batch.reserved_slots -= 1
+        batch.pending_steering_request_id = None
+        return True
+
+    async def stop_queue_handoff_active(self, token: object) -> bool:
+        """Stop only the owner captured by this held batch, as the Stop button does."""
+        batch = self._queue_handoff_batch
+        if (
+            batch is None
+            or token is not batch
+            or batch.owner is not self
+            or batch.closed
+            or batch.in_doubt
+            or batch.pending_steering_request_id is not None
+            or batch.session_id != self.session_id
+        ):
+            return False
+        active_task = batch.active_task
+        if active_task is None:
+            batch.steering_active = False
+            return self._active_rpc_task is None and self._active_context is None
+        if active_task.done():
+            await self._active_done.wait()
+            if self._active_context is not None or self._active_rpc_task is not None:
+                return False
+            batch.active_admission = None
+            batch.active_task = None
+            batch.steering_active = False
+            batch.generation = self.generation
+            return True
+        if (
+            self._active_rpc_task is not active_task
+            or self._active_context is not batch.active_admission
+        ):
+            return False
+
+        cancellation_attempted = False
+        try:
+            if not self.prepare_cancel(
+                expected_session_id=batch.session_id,
+                expected_generation=batch.generation,
+            ):
+                await self._active_done.wait()
+            else:
+                cancellation_attempted = True
+                await self.cancel(
+                    expected_session_id=batch.session_id,
+                    expected_generation=batch.generation,
+                )
+                await self._active_done.wait()
+            if (
+                not active_task.done()
+                or not self._active_done.is_set()
+                or self._active_context is not None
                 or self._active_rpc_task is not None
             ):
-                self._abort_queue_handoff_batch(token)
-                return None
-            return token
+                if cancellation_attempted:
+                    batch.in_doubt = True
+                    raise ACPError(
+                        "ACP queue handoff cancellation did not settle its owner",
+                        error_class="queue_batch_in_doubt",
+                    )
+                return False
+            try:
+                active_task.result()
+            except BaseException as exc:
+                if cancellation_attempted:
+                    batch.in_doubt = True
+                    raise ACPError(
+                        "ACP queue handoff cancellation outcome is uncertain",
+                        error_class="queue_batch_in_doubt",
+                        cause=type(exc).__name__,
+                    ) from exc
+                return False
+            if (
+                self.session_id != batch.session_id
+                or self._restarting
+                or self._closing
+            ):
+                if cancellation_attempted:
+                    batch.in_doubt = True
+                    raise ACPError(
+                        "ACP queue handoff owner changed before admission",
+                        error_class="queue_batch_in_doubt",
+                    )
+                return False
+            batch.generation = self.generation
+            batch.active_admission = None
+            batch.active_task = None
+            batch.steering_active = False
+            return True
         except asyncio.CancelledError:
             if cancellation_attempted:
-                token.in_doubt = True
-            else:
-                self._abort_queue_handoff_batch(token)
+                batch.in_doubt = True
+            raise
+        except ACPError:
             raise
         except Exception as exc:
             if cancellation_attempted:
-                token.in_doubt = True
+                batch.in_doubt = True
                 raise ACPError(
                     "ACP queue handoff cancellation outcome is uncertain",
                     error_class="queue_batch_in_doubt",
                     cause=type(exc).__name__,
                 ) from exc
-            self._abort_queue_handoff_batch(token)
-            return None
+            return False
 
     def finish_queue_handoff_batch(
         self,
@@ -1752,16 +1886,31 @@ class ACPRunner:
             or batch.owner is not self
             or batch.closed
             or batch.session_id != self.session_id
-            or batch.generation != self.generation
             or type(accepted_count) is not int
             or accepted_count < 0
             or not isinstance(uncertain, bool)
         ):
             return False
+        if uncertain and not batch.prioritize:
+            # A plain send never stopped the active turn, so only its own item
+            # is in doubt. Later turns must not wait for it.
+            batch.reserved_slots = 0
+            batch.closed = True
+            self._queue_handoff_batch = None
+            self._queue_release.set()
+            self._queue_changed.set()
+            return True
+        self._refresh_queue_handoff_owner(batch)
+        if batch.generation != self.generation:
+            return False
         if uncertain:
             batch.in_doubt = True
             return False
-        if batch.in_doubt or accepted_count != len(batch.inserted):
+        if (
+            batch.in_doubt
+            or batch.pending_steering_request_id is not None
+            or accepted_count != len(batch.accepted_request_ids)
+        ):
             return False
         batch.reserved_slots = 0
         batch.closed = True
@@ -1775,6 +1924,8 @@ class ACPRunner:
     ) -> bool:
         """Prove this runner still owns the next slot of the exact batch."""
         batch = self._queue_handoff_batch
+        if batch is not None and token is batch:
+            self._refresh_queue_handoff_owner(batch)
         return bool(
             batch is not None
             and token is batch
@@ -1784,12 +1935,28 @@ class ACPRunner:
             and batch.session_id == self.session_id
             and batch.generation == self.generation
             and batch.reserved_slots > 0
-            and len(batch.inserted) < len(batch.request_ids)
+            and batch.pending_steering_request_id is None
+            and len(batch.accepted_request_ids) < len(batch.request_ids)
             and (
                 request_id is None
-                or request_id == batch.request_ids[len(batch.inserted)]
+                or request_id == batch.request_ids[len(batch.accepted_request_ids)]
             )
         )
+
+    def _refresh_queue_handoff_owner(self, batch: _ACPQueueHandoffBatch) -> None:
+        """Move a naturally completed active owner to its next queue boundary."""
+        if (
+            batch.steering_active
+            and batch.pending_steering_request_id is None
+            and batch.active_task is not None
+            and batch.active_task.done()
+            and self._active_context is None
+            and self._active_rpc_task is None
+        ):
+            batch.active_admission = None
+            batch.active_task = None
+            batch.steering_active = False
+            batch.generation = self.generation
 
     def mark_queue_handoff_in_doubt(self, token: object) -> bool:
         batch = self._queue_handoff_batch
@@ -1813,12 +1980,15 @@ class ACPRunner:
             or not batch.inserted
             or batch.inserted[-1] is not admission
             or self._active_context is admission
+            or not batch.accepted_request_ids
+            or batch.accepted_request_ids[-1] != admission.request_id
         ):
             return False
         if not self.cancel_queued(admission.request_id, admission):
             batch.in_doubt = True
             return False
         batch.inserted.pop()
+        batch.accepted_request_ids.pop()
         batch.reserved_slots += 1
         self._queue_changed.set()
         return True
@@ -1827,6 +1997,8 @@ class ACPRunner:
         self, token: object, admission: ACPAdmission
     ) -> bool:
         batch = self._queue_handoff_batch
+        if batch is not None and token is batch:
+            self._refresh_queue_handoff_owner(batch)
         return bool(
             batch is not None
             and token is batch
@@ -1839,7 +2011,12 @@ class ACPRunner:
         )
 
     def _abort_queue_handoff_batch(self, token: _ACPQueueHandoffBatch) -> bool:
-        if self._queue_handoff_batch is not token or token.inserted:
+        if (
+            self._queue_handoff_batch is not token
+            or token.inserted
+            or token.accepted_request_ids
+            or token.pending_steering_request_id is not None
+        ):
             return False
         token.reserved_slots = 0
         token.closed = True
