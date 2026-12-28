@@ -616,12 +616,15 @@ def _remote(remote: Any) -> dict[str, Any]:
     return {"command": "npx", "args": args, "inputs": inputs}
 
 
-def to_app(server: dict[str, Any], on_path: Callable[[str], bool]) -> dict[str, Any]:
+def to_app(
+    server: dict[str, Any], on_path: Callable[[str], bool], can_install: Callable[[str], bool] = lambda exe: False
+) -> dict[str, Any]:
     """An Apps MCP entry for a registry server. ``unsupported`` says why Apps can't add it.
 
     A hosted server comes first: only mcp-remote runs locally then. A package
     runs the publisher's code on this machine. The first way whose runner is on
-    PATH wins; if none is, the row says what to install.
+    PATH wins, then the first whose runner Kollab can install; if there is none,
+    the row says what to install.
     """
     name = server["name"]
     ways: list[dict[str, Any]] = []
@@ -633,7 +636,9 @@ def to_app(server: dict[str, Any], on_path: Callable[[str], bool]) -> dict[str, 
             ways.append(build(spec))
         except _Unsupported as exc:
             reasons.append(str(exc))
-    way = next((way for way in ways if on_path(way["command"])), ways[0] if ways else None)
+    way = next(
+        (way for ready in (on_path, can_install) for way in ways if ready(way["command"])), ways[0] if ways else None
+    )
     repository = server.get("repository")
     homepage = _https(repository.get("url") if isinstance(repository, dict) else None) or _https(
         server.get("websiteUrl")
@@ -655,10 +660,11 @@ def to_app(server: dict[str, Any], on_path: Callable[[str], bool]) -> dict[str, 
 
 
 def fingerprint(app: dict[str, Any]) -> str:
-    """A code for exactly what Add would save. The confirm step shows the command and carries the code;
-    Add refuses when the server it loads again has a different one."""
+    """A code for exactly what Add would save, and install before it. The confirm step shows the commands and
+    carries the code; Add refuses when the server it loads again has a different one."""
     mcp = app["mcp"]
-    blob = json.dumps([app["registry"], mcp["command"], mcp["args"], mcp["inputs"]], sort_keys=True)
+    saved = [app["registry"], mcp["command"], mcp["args"], mcp["inputs"], app.get("first", "")]
+    blob = json.dumps(saved, sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 

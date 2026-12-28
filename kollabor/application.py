@@ -1257,13 +1257,7 @@ class TerminalLLMChat:
             self.event_bus.register_service("startup_ready", self._startup_ready)
 
             # Create event-driven render loop EARLY (before heavy init)
-            self.render_loop = EventDrivenRenderLoop(
-                render_callback=self._render_callback,
-                input_callback=self._input_callback,
-                target_fps=20.0,  # Periodic renders for animations
-                input_poll_rate=100.0,  # 100Hz input polling
-                name="MainRenderLoop",
-            )
+            self.render_loop = self._create_render_loop()
             logger.info("Event-driven render loop created")
 
             # Wire render loop to renderer for script widget refresh triggers
@@ -1380,9 +1374,9 @@ class TerminalLLMChat:
             return str(allow_once[0].get("optionId"))
 
 
-        # Native automatic modes may approve only a single opaque one-shot
-        # option. Never synthesize a vendor option or choose an ``always``
-        # option, and let ambiguous/always-only cards reach the human owner.
+        # Native automatic modes approve the first one-shot option offered.
+        # Never synthesize a vendor option or choose an ``always`` option (that
+        # grant would outlive the mode); always-only cards reach the person.
         approval_mode = getattr(manager, "approval_mode", None)
         mode_name = getattr(
             approval_mode, "name", str(approval_mode).rsplit(".", 1)[-1]
@@ -1392,7 +1386,7 @@ class TerminalLLMChat:
             and valid_operation
             and request.operation.get("kind") == "edit"
         )
-        if auto_once and len(allow_once) == 1:
+        if auto_once and allow_once:
             return str(allow_once[0].get("optionId"))
 
         def schedule_cancel() -> None:
@@ -4061,6 +4055,22 @@ class TerminalLLMChat:
             import traceback
 
             logger.error(f"AltView commands traceback: {traceback.format_exc()}")
+
+    def _create_render_loop(self) -> EventDrivenRenderLoop:
+        """Create the main render loop.
+
+        A detached process has no screen: it draws when something changes, not on a
+        timer, and it only looks five times a second whether it should stop (#3364).
+        """
+        detached = bool(getattr(self.args, "detached", False))
+        return EventDrivenRenderLoop(
+            render_callback=self._render_callback,
+            input_callback=self._input_callback,
+            target_fps=20.0,  # Periodic renders for animations
+            input_poll_rate=5.0 if detached else 100.0,
+            render_on_timer=not detached,
+            name="MainRenderLoop",
+        )
 
     async def _render_callback(self, delta_time: float, trigger) -> bool:
         """Render callback for event-driven loop.

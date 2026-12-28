@@ -13,6 +13,9 @@ from typing import Any
 
 Gh = Callable[[Sequence[str]], str | dict[str, Any] | list[Any]]
 
+QUEUE_LABEL = "status/ready-for-agent"  # without it no builder takes the issue
+LABELS = ["testing", "priority/p3", QUEUE_LABEL]
+
 
 def _run_gh(args: Sequence[str]) -> str:
     result = subprocess.run(
@@ -45,7 +48,7 @@ def _api(
     path: str,
     *,
     method: str = "GET",
-    fields: dict[str, str] | None = None,
+    fields: dict[str, str | list[str]] | None = None,
     paginate: bool = False,
 ) -> Any:
     args = ["api", path]
@@ -54,7 +57,8 @@ def _api(
     if method != "GET":
         args.extend(["--method", method])
     for key, value in (fields or {}).items():
-        args.extend(["-f", f"{key}={value}"])
+        for item in value if isinstance(value, list) else [value]:
+            args.extend(["-f", f"{key}{'[]' if isinstance(value, list) else ''}={item}"])
     return _decode_payload(gh(args))
 
 
@@ -178,6 +182,7 @@ def _record_observation(gh: Gh, repo: str, issue: dict[str, Any], body: str) -> 
             fields={"body": observation},
         )
     if issue.get("state") == "closed":
+        _api(gh, f"repos/{repo}/issues/{issue['number']}/labels", method="POST", fields={"labels": [QUEUE_LABEL]})
         reopened = _api(gh, f"repos/{repo}/issues/{issue['number']}", method="PATCH", fields={"state": "open"})
         if isinstance(reopened, dict):
             return reopened
@@ -275,7 +280,7 @@ def open_or_update_flaky_tests(
                     gh,
                     f"repos/{repo}/issues",
                     method="POST",
-                    fields={"title": title, "body": next_body},
+                    fields={"title": title, "body": next_body, "labels": LABELS},
                 )
                 if isinstance(issue, dict):
                     issue = _fold_duplicate(gh, repo, title, issue, body)

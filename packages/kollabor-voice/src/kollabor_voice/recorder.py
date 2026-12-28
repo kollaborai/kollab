@@ -90,9 +90,7 @@ class Recorder:
         """Open the stream, spawn watchdog. Raises RuntimeError with an
         actionable message on missing dep / no input device."""
         if _sd is None:
-            raise RuntimeError(
-                "sounddevice is not installed. Run: pip install 'kollab[voice]'"
-            )
+            raise RuntimeError("Voice support is incomplete. Turn voice off and on again to repair it.")
         if self._stream is not None:
             return  # already running
 

@@ -4,6 +4,7 @@ import type { AgentDefinition, AgentType, AgentTypeEntry, AgentSettingsApi } fro
 import { Button } from "@/components/ui/button";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { useTimedToast } from "@/hooks/use-timed-toast";
 import { AgentTypeFields, type AgentTypeDraft } from "./AgentTypes";
@@ -372,10 +373,19 @@ export function AgentTypeAssignment({ api, agent, agentName = agent, workspace, 
               <p className="text-muted-foreground text-xs">This role is read-only here. Its prompt can be copied into a shared type from Session.</p>
             </div> : null}
           </div> : null}
-          {types.map((item) => <button key={item.slug} type="button" data-testid="agent-type-choice" aria-pressed={viewedSlug === item.slug} disabled={saving} onClick={() => void chooseType(item.slug)} className={cn("rounded-lg px-2.5 py-2 text-left", viewedSlug === item.slug ? "bg-foreground/[0.1]" : "hover:bg-foreground/[0.04]")}>
+          {/* Below lg the editor stands under the types, so they take one line there (#3142). */}
+          {types.length > 0 ? <div className="pl-2.5 lg:hidden">
+            <Select value={viewedSlug ?? ""} onValueChange={(slug) => void chooseType(slug)} disabled={saving}>
+              <SelectTrigger aria-label="Agent Type" className="w-full pointer-coarse:min-h-11"><SelectValue placeholder="Choose a Type" /></SelectTrigger>
+              <SelectContent>
+                {types.map((item) => <SelectItem key={item.slug} value={item.slug}>{item.name}{assignedType?.slug === item.slug ? ` · Assigned To ${agentName}` : ""}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div> : null}
+          <div className="flex flex-col gap-px max-lg:hidden">{types.map((item) => <button key={item.slug} type="button" data-testid="agent-type-choice" aria-pressed={viewedSlug === item.slug} disabled={saving} onClick={() => void chooseType(item.slug)} className={cn("rounded-lg px-2.5 py-2 text-left", viewedSlug === item.slug ? "bg-foreground/[0.1]" : "hover:bg-foreground/[0.04]")}>
             <span className="block text-sm font-medium">{item.name}</span><span className="text-muted-foreground mt-0.5 block text-xs">{item.agents} {item.agents === 1 ? "Agent" : "Agents"}{assignedType?.slug === item.slug ? ` · Assigned To ${agentName}` : ""}</span>
-          </button>)}
-          <Button type="button" variant="secondary" size="sm" className="mt-2 w-fit px-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={saving || readOnly} onClick={startCreateDraft}>New Agent Type</Button>
+          </button>)}</div>
+          <Button type="button" variant="secondary" size="sm" className="mt-2 w-fit px-2.5 max-lg:ml-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={saving || readOnly} onClick={startCreateDraft}>New Agent Type</Button>
         </section>
         {draft && (viewedType || creating) ? <section className="flex min-w-0 flex-col gap-3">
           <div><h2 className="text-sm font-semibold">{creating ? "New Agent Type" : "Edit Agent Type"}</h2><p className="text-muted-foreground mt-1 text-sm">Edit the role and shared settings for this agent type.</p>{!creating ? <p className="text-muted-foreground mt-1 text-xs">Used By {count} {count === 1 ? "Agent" : "Agents"}</p> : null}</div>

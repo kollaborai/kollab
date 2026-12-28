@@ -32,7 +32,8 @@ def _directories(entry):
     assert ("directory" in entry) != ("directories" in entry), entry[
         "package-ecosystem"
     ]
-    return [entry["directory"]] if "directory" in entry else entry["directories"]
+    listed = [entry["directory"]] if "directory" in entry else entry["directories"]
+    return ["/" + directory.strip("/") for directory in listed]
 
 
 def _pairs():
@@ -61,16 +62,16 @@ def test_pip_stays_off_the_uv_workspace():
         "workspace"
     ]
     members = {
-        "/" + str(p.relative_to(ROOT))
+        "/" + p.relative_to(ROOT).as_posix()
         for g in workspace["members"]
         for p in ROOT.glob(g)
     }
-    pip_dirs = {d.rstrip("/") or "/" for e, d in _pairs() if e == "pip"}
+    pip_dirs = {d for e, d in _pairs() if e == "pip"}
     assert not pip_dirs & (members | {"/"})
     assert ("uv", "/") in _pairs()
     # Every package's pyproject.toml is a workspace member, so the uv entry covers it.
     packages = {
-        "/" + str(p.parent.relative_to(ROOT))
+        "/" + p.parent.relative_to(ROOT).as_posix()
         for p in ROOT.glob("packages/*/pyproject.toml")
     }
     assert packages <= members
