@@ -234,14 +234,14 @@ function CodeEditorFolder({
   const pendingOpen = useEditorStore((s) => s.pendingOpen);
   const [openFailure, setOpenFailure] = useState("");
   useEffect(() => {
-    const { pendingOpen: open, setPendingOpen, setPendingReveal } = useEditorStore.getState();
+    const { pendingOpen: open, activePaneId: paneId, setPendingOpen, setPendingReveal } = useEditorStore.getState();
     if (!open || open.sessionId !== sessionId || open.root !== workspace) return;
     setPendingOpen(null);
     setOpenFailure("");
     sidebar.hide();
-    void openWorkspaceFile(workspace, open.path, { pin: true }).then((opened) => {
+    void openWorkspaceFile(workspace, open.path, { paneId, pin: true }).then((opened) => {
       if (!opened) setOpenFailure(fileNameOf(open.path));
-      else if (open.line) setPendingReveal({ path: open.path, line: open.line, column: 1 });
+      else if (open.line) setPendingReveal({ paneId, path: open.path, line: open.line, column: 1 });
     });
     // `sidebar` is a new object on every render; its `hide` only sets state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
