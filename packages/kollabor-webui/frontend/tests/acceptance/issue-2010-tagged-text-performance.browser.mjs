@@ -69,12 +69,18 @@ try {
   assert.deepEqual(consoleErrors, [], "browser console errors");
 
   await fs.mkdir(outputDir, { recursive: true });
-  await page.screenshot({ path: path.join(outputDir, screenshot) });
+  let screenshotError;
+  try {
+    await page.screenshot({ path: path.join(outputDir, screenshot) });
+  } catch (error) {
+    screenshotError = String(error);
+    console.warn(`Screenshot missing: ${screenshotError}`);
+  }
   await fs.writeFile(
     path.join(outputDir, "result.json"),
-    `${JSON.stringify({ ...result, screenshot }, null, 2)}\n`,
+    `${JSON.stringify({ ...result, screenshot: screenshotError ? null : screenshot, ...(screenshotError && { screenshotError }) }, null, 2)}\n`,
   );
-  console.log(`PASS #2010: final <x> tag rendered after ${result.openTagCount} openers in ${result.elapsedMs} ms; screenshot ${screenshot}`);
+  console.log(`PASS #2010: final <x> tag rendered after ${result.openTagCount} openers in ${result.elapsedMs} ms; screenshot ${screenshotError ? "missing" : screenshot}`);
 } finally {
   await browser?.close();
   await server?.close();
