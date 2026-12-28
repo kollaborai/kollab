@@ -154,3 +154,47 @@ def test_concurrent_installs_download_once(archive_server):
         nodes = list(pool.map(lambda _: runtime.install_node(), range(2)))
     assert nodes[0] == nodes[1]
     assert len(requests) == 1
+
+
+def test_windows_archive_root_layout(monkeypatch, tmp_path):
+    import zipfile
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(platform, "machine", lambda: "AMD64")
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("node.exe", "#!/bin/sh\necho v24.24.0\n")
+        archive.writestr("npm.cmd", "@echo off\n")
+    body = data.getvalue()
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(runtime, "_NODE_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setitem(
+        runtime._NODE_CHECKSUMS,
+        "node-v24.24.0-win-x64.zip",
+        hashlib.sha256(body).hexdigest(),
+    )
+    try:
+        node = runtime.install_node()
+        assert node == str(tmp_path / ".local/share/kollab/node/v24.24.0/node.exe")
+        assert runtime.find_node(search_path="", home=tmp_path, fixed_dirs=()) == node
+        assert runtime.find_npm(node, search_path="") == str(Path(node).parent / "npm.cmd")
+        assert len(requests) == 1
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
