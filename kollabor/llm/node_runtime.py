@@ -180,11 +180,8 @@ def install_node() -> str:
                 else:
                     with tarfile.open(download, "r:gz") as archive:
                         archive.extractall(unpacked, filter="data")
-                extracted = (
-                    unpacked
-                    if suffix == "zip"
-                    else unpacked / archive_name.removesuffix(".tar.gz")
-                )
+                # Every official archive holds one folder with its own name, the Windows zip as well.
+                extracted = unpacked / archive_name.removesuffix(".tar.gz").removesuffix(".zip")
                 if not _usable(extracted / relative_node):
                     raise NodeInstallError("failed")
                 # A small Linux system can lack a library that this build needs; find_node() would skip it in silence.
