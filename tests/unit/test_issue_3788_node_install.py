@@ -79,6 +79,18 @@ def test_a_damaged_copy_is_replaced(archive_server, script):
     assert left == [".install.lock", "v24.24.0"]
 
 
+def test_cached_node_with_nonzero_version_exit_is_replaced(archive_server):
+    home, requests, _ = archive_server
+    node = home / ".local/share/kollab/node/v24.24.0/bin/node"
+    node.parent.mkdir(parents=True)
+    node.write_text("#!/bin/sh\necho v24.24.0\nexit 127\n")
+    node.chmod(0o755)
+
+    assert runtime.install_node() == str(node)
+    assert len(requests) == 1
+    assert runtime.find_node(search_path="", home=home, fixed_dirs=()) == str(node)
+
+
 def test_system_node_wins(archive_server, tmp_path):
     home, _, _ = archive_server
     runtime.install_node()
