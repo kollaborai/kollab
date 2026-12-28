@@ -4,6 +4,7 @@ import asyncio
 import io
 import itertools
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -227,13 +228,12 @@ def started(root, monkeypatch):
             request = json.loads(line)
             seen.config = request["config"]
             answer = {"ok": True, "device": "mps", "rate": 24000, "id": request["id"]}
-            process.stdout.answer = json.dumps(answer).encode() + b"\n"
+            os.write(replies, json.dumps(answer).encode() + b"\n")
             return len(line)
 
-    process = types.SimpleNamespace(
-        pid=1, poll=lambda: 0, stdin=Input(), stdout=types.SimpleNamespace(answer=b"", close=lambda: None)
-    )
-    process.stdout.readline = lambda *_: process.stdout.answer
+    answers, replies = os.pipe()  # a real pipe: the engine selects and reads the worker's file descriptor
+    stdout = types.SimpleNamespace(fileno=lambda: answers, close=lambda: None)
+    process = types.SimpleNamespace(pid=1, poll=lambda: 0, stdin=Input(), stdout=stdout)
 
     def popen(command, env, **_):
         seen.env = env
@@ -246,8 +246,9 @@ def started(root, monkeypatch):
     monkeypatch.setattr("kollabor_voice.bootstrap.ensure_runtime", lambda *_, **__: Path("/runtime/python"))
     monkeypatch.setattr("kollabor_voice.assets.ensure_models", ensure_models)
     monkeypatch.setattr(speech.subprocess, "Popen", popen)
-    monkeypatch.setattr(speech.select, "select", lambda *_: ([process.stdout], [], []))
-    return seen
+    yield seen
+    os.close(answers)
+    os.close(replies)
 
 
 def test_vibevoice_gets_verified_files_and_never_goes_online(root, started):

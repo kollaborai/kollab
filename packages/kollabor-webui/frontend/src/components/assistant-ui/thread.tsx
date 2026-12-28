@@ -77,6 +77,7 @@ import { PermissionResponseContext, permissionSummary, type PermissionArgs } fro
 import { imageAttachmentAdapter, toInputAttachments } from "@/image-attachment";
 import { useChatStore, WEB_INPUT_PREFIX, type ConnectionState } from "@/chat-store";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { touchFirst } from "@/utils/touch-first";
 import { isGoalText, newGoalReplyId } from "@/utils/goal-cancel";
 import { threadBanner, useOlderBanner } from "@/history-banner";
 import { newInputId, type ChatRow, type InputRequest } from "@/chat-stream";
@@ -1897,7 +1898,7 @@ export function ComposerDock({
               rows={1}
               // The box sizes itself to its placeholder too: an empty one stays one line, the placeholder clipped.
               maxRows={composerText ? undefined : 1}
-              autoFocus
+              autoFocus={!touchFirst()}
               enterKeyHint="send"
               aria-label={label}
               addAttachmentOnPaste={attachmentsEnabled}
