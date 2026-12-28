@@ -77,7 +77,7 @@ class Speaker:
 
 
 class Models:
-    def warmup(self):
+    def prepare(self, name, progress=None):
         pass
 
     def transcribe(self, audio, names=()):
@@ -185,7 +185,6 @@ async def service(root):
     Recorder.active = Recorder.peak = Recorder.starts = 0
     server = VoiceService(
         root,
-        load_assets=lambda *args: {},
         load_models=lambda _: Models(),
         recorder_factory=Recorder,
         segmenter_factory=lambda: SpeechSegmenter(lambda _: True),
@@ -289,6 +288,7 @@ def test_broken_runtime_marker_repairs_dependencies_before_launch(root, monkeypa
 
     monkeypatch.setattr(sys, "argv", ["voice-bootstrap", "--root", str(root)])
     monkeypatch.setattr(bootstrap, "find_tool", lambda *_: "/mock/uv")
+    monkeypatch.setattr(bootstrap, "setup_parts", lambda _: {"support": (manifest(), {})})  # no engine downloads
     monkeypatch.setattr(bootstrap.subprocess, "run", run)
     monkeypatch.setattr(bootstrap.os, "execve", lambda *args: launches.append(args))
     bootstrap.main()
@@ -423,14 +423,13 @@ async def test_finishing_setup_after_release_never_opens_mic(root):
     gate = threading.Event()
     Recorder.starts = 0
 
-    def assets(*args):
+    def models(_):
         gate.wait(2)
-        return {}
+        return Models()
 
     service = VoiceService(
         root,
-        load_assets=assets,
-        load_models=lambda _: Models(),
+        load_models=models,
         recorder_factory=Recorder,
         player=Speaker(),
     )
@@ -488,14 +487,14 @@ def test_admission_crash_and_duplicate_never_blindly_replay(root):
 async def test_retry_clears_failed_setup_before_reporting_progress(root):
     attempts = 0
 
-    def assets(*args):
+    def models(_):
         nonlocal attempts
         attempts += 1
         if attempts == 1:
             raise OSError("offline")
-        return {}
+        return Models()
 
-    server = VoiceService(root, load_assets=assets, load_models=lambda _: Models())
+    server = VoiceService(root, load_models=models)
     await server.start()
     try:
         await until(lambda: server.setup["state"] == "error")
@@ -948,46 +947,18 @@ def test_low_confidence_repetitions_are_not_published_as_speech():
     assert models.transcribe(np.zeros(16000, np.float32)) == ("Check the tests.", "en")
 
 
-def test_audio_warmup_consumes_lazy_decode_without_playing_or_recording():
-    from types import SimpleNamespace
-
-    from kollabor_voice.audio import LocalModels
-
-    calls = []
-
-    def transcribe(audio, **kwargs):
-        assert audio.dtype == np.float32 and len(audio) == 16000
-        assert not kwargs["vad_filter"]
-
-        def segments():
-            calls.append("decoded")
-            yield SimpleNamespace(text="Voice is ready.")
-
-        return segments(), None
-
-    models = object.__new__(LocalModels)
-    models.whisper = SimpleNamespace(transcribe=transcribe)
-    models.synthesize = lambda text: (
-        calls.append(text) or np.zeros(24000, np.float32),
-        24000,
-    )
-    models.warmup()
-    assert calls == ["Voice is ready.", "decoded"]
-
-
 @pytest.mark.asyncio
 async def test_microphone_waits_for_silent_audio_warmup(root):
     entered, release = threading.Event(), threading.Event()
 
     class WarmingModels(Models):
-        def warmup(self):
+        def prepare(self, name, progress=None):
             entered.set()
             assert release.wait(3)
 
     Recorder.active = Recorder.starts = 0
     server = VoiceService(
         root,
-        load_assets=lambda *args: {},
         load_models=lambda _: WarmingModels(),
         recorder_factory=Recorder,
         segmenter_factory=lambda: SpeechSegmenter(lambda _: True),
@@ -1111,7 +1082,6 @@ async def test_voice_never_starts_or_calls_a_classifier_worker(service, root):
 def stuck_server(root, recorder_factory):
     return VoiceService(
         root,
-        load_assets=lambda *args: {},
         load_models=lambda _: Models(),
         recorder_factory=recorder_factory,
         segmenter_factory=lambda: SpeechSegmenter(lambda _: True),
@@ -1179,7 +1149,6 @@ async def test_claim_succeeds_after_teardown_exceeds_client_budget(root):
 
     server = VoiceService(
         root,
-        load_assets=lambda *args: {},
         load_models=lambda _: Models(),
         recorder_factory=SlowStopRecorder,
         segmenter_factory=lambda: SpeechSegmenter(lambda _: True),
@@ -1252,7 +1221,6 @@ async def test_client_timeout_carries_a_real_reason(root):
 
     server = VoiceService(
         root,
-        load_assets=lambda *args: {},
         load_models=lambda _: Models(),
         recorder_factory=Recorder,
         segmenter_factory=lambda: SpeechSegmenter(lambda _: True),

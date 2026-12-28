@@ -111,33 +111,38 @@ class SpeechSegmenter:
 
 
 class LocalModels:
-    def __init__(self, paths):
-        from faster_whisper import WhisperModel
-        from kokoro_onnx import Kokoro
+    """Whisper Base and Kokoro. Each is downloaded, loaded and warmed when something first needs it (#3004)."""
 
-        self.whisper = WhisperModel(
-            str(paths["whisper-base"]),
-            device="cpu",
-            compute_type="int8",
-            local_files_only=True,
-        )
-        self.kokoro = Kokoro(
-            str(paths["kokoro"] / "kokoro-v1.0.int8.onnx"),
-            str(paths["kokoro"] / "voices-v1.0.bin"),
-        )
+    def __init__(self, root):
+        self.root = root
+        self.lock = threading.Lock()  # two threads that need one engine get one download and one load
+        self.whisper = self.kokoro = None
         # Validate the bundled VAD before claiming input readiness.
         StreamingVad()(np.zeros(BLOCK, dtype=np.float32))
 
-    def warmup(self):
-        """Exercise both inference engines silently before opening any device."""
-        samples, rate = self.synthesize("Voice is ready.")
-        audio = np.interp(
-            np.arange(int(len(samples) * RATE / rate)) * rate / RATE,
-            np.arange(len(samples)),
-            samples,
-        ).astype(np.float32)
-        segments, _ = self.whisper.transcribe(
-            audio,
+    def prepare(self, name, progress=lambda **_: None):
+        """Make "whisper-base" or "kokoro" ready to use, silently."""
+        with self.lock:
+            if (self.whisper if name == "whisper-base" else self.kokoro) is not None:
+                return
+            from .assets import ensure_models
+            from .control import manifest
+
+            folder = ensure_models(self.root, progress, {name: manifest()["bundles"][name]})[name]
+            if name == "whisper-base":
+                progress(state="warming", detail="Loading Whisper Base")
+                self.whisper = self._load_whisper(folder)
+            else:
+                progress(state="warming", detail="Loading Kokoro")
+                self.kokoro = self._load_kokoro(folder)
+
+    @staticmethod
+    def _load_whisper(folder):
+        from faster_whisper import WhisperModel
+
+        whisper = WhisperModel(str(folder), device="cpu", compute_type="int8", local_files_only=True)
+        segments, _ = whisper.transcribe(
+            np.zeros(RATE, dtype=np.float32),
             language="en",
             beam_size=1,
             vad_filter=False,
@@ -147,8 +152,19 @@ class LocalModels:
         # Decoding is lazy: consuming the generator is part of the warm-up.
         for _ in segments:
             pass
+        return whisper
+
+    @staticmethod
+    def _load_kokoro(folder):
+        from kokoro_onnx import Kokoro
+
+        kokoro = Kokoro(str(folder / "kokoro-v1.0.int8.onnx"), str(folder / "voices-v1.0.bin"))
+        kokoro.create("Voice is ready.", voice="af_heart", speed=1.0, lang="en-us")
+        return kokoro
 
     def transcribe(self, audio, names=()):
+        if self.whisper is None:
+            self.prepare("whisper-base")
         # Whisper spells names it was primed with: "Aquamarine", not "Awkwamari".
         others = [n for n in names if n.lower() != "kollab"]
         segments, info = self.whisper.transcribe(
@@ -177,6 +193,8 @@ class LocalModels:
         return " ".join(accepted).strip(), info.language
 
     def synthesize(self, text, voice="af_heart", speed=1.0):
+        if self.kokoro is None:
+            self.prepare("kokoro")
         return self.kokoro.create(
             text,
             voice=voice,
