@@ -18,6 +18,8 @@ Move both ACP endpoints to v2; preserve existing session, permission, cancellati
 
 For each active ACP session expose `ACP protocol: v2` or `ACP protocol: v1 (transition)` in its existing session details/status, using the actual initialize response for that connection. Before initialization or after a failed handshake show `ACP protocol: unknown`, never a guessed version. Discovery probes have their own version and must not overwrite the active session. On an unsupported or malformed peer show `ACP protocol negotiation failed`; on a v2 contract violation show `ACP adapter protocol error` and stop that session. Exact placement must use the existing TUI and web session surfaces and their shared engine state; no new settings or false ready indicator.
 
+Step 3 places that status in the terminal session-ready message and the web Session Panel, backed by the engine's live session status. A session without a known handshake displays `ACP protocol: unknown`. The steering extension is Kollab's own and predates v2: it is available only when the active connection's own initialize response advertises it, on v1 as on v2. An advertisement from another handshake (the refused v2 offer, an earlier process, a discovery probe) never enables it; each start clears it before negotiating.
+
 ## Contract
 
 Evidence key: `B` = `kollabor/llm/acp_bridge.py`; `S` = `kollabor/acp_server.py`; `V2` = unpacked Python SDK 1.1.0 `acp/experimental/v2`; `N` = `acp/experimental/negotiation.py`. SDK references below are to the unpacked `agent-client-protocol==1.1.0` wheel. Wire comparisons also checked against the installed Codex SDK `schema/v1/schema.json` and `schema/v2/schema.json`; Python SDK v2 identifies schema `schema-v2.0.0-alpha.7` (`V2/meta.py:1`). References describe the checked base, not future line numbers.
@@ -142,6 +144,6 @@ Update canonical ACP user/developer docs and session status descriptions alongsi
 
 ## Open questions
 
-1. Do the exact pinned Codex and Claude adapters actually implement the v2 handshake, state updates, permission, mode and resume contracts? Recommended answer: require recorded live evidence for each; keep step 5 blocked until both pass. Their bundled schemas alone do not answer this.
+1. Do the exact pinned Codex and Claude adapters actually implement the v2 handshake, state updates, permission, mode and resume contracts? Recommended answer: require recorded live evidence for each; keep step 5 blocked until both pass. Their bundled schemas alone do not answer this. Handshake only, 2026-12-25 (#3430): `claude-agent-acp` 0.119.2, the current Claude pin, answers a v2 `initialize` with protocol 2 and a v1 `initialize` with protocol 1. State updates, permission, mode and resume are still unrecorded.
 2. Which existing TUI and web session details surfaces can expose the per-session version without introducing a new UX? Recommended answer: use the shared existing session status/details model and verify both surfaces in the step 3 PR; source review here does not establish a single shared display location.
 3. Does each real v2 adapter expose the existing steering extension under the SDK's v2 extension naming rules? Recommended answer: test explicitly and disable it when unsupported; do not retry an uncertain send.

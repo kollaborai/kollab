@@ -25,6 +25,8 @@ export type Session = {
   halted?: string;
   harness?: string;
   provider?: string;
+  /** The negotiated ACP protocol for this live session, or unknown before initialization. */
+  protocol?: string | null;
   acp_waiting?: boolean;
   acp_usage?: { used?: number; size?: number; cost?: { amount?: string | number; currency?: string } };
   acp_plan?: { entries?: Array<{ content: string; priority?: string; status?: string }> };
@@ -304,6 +306,8 @@ export type Profile = {
   is_builtin?: boolean;
   /** True when the engine has credentials configured; never contains the key. */
   api_key_set?: boolean;
+  /** False when this provider cannot start: no key, a sign-in that is gone, a missing address. Not about its model. */
+  ready?: boolean;
   api_key_env?: string;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
@@ -1051,6 +1055,8 @@ export type AppRow = PanelRow & {
   tags?: string[] | null;
   note?: string | null;
   preview?: string | null;
+  /** The button for a missing program that has an installer of its own ("Get Docker"). */
+  get?: { label: string; url: string } | null;
 };
 
 export type AppsSection = { id: string; title: string; ids: string[] };
@@ -2172,10 +2178,16 @@ export class EngineApi {
 
   /** What New Session may start in one folder (empty: the engine's own).
    * `available` / `active` are that folder's only: a gem running in another folder is free here. */
-  listLaunchPool(workspace = "", signal?: AbortSignal) {
-    const query = new URLSearchParams({ refresh: "true" });
+  listLaunchPool(workspace = "", signal?: AbortSignal, refresh = true) {
+    const query = new URLSearchParams(refresh ? { refresh: "true" } : {});
     if (workspace) query.set("workspace", workspace);
     return this.json<AgentPoolResponse>(`/agents?${query}`, signal ? { signal } : undefined);
+  }
+
+  /** Both lists for the background poll, as the engine has them: it reads the computer's agents again every few seconds.
+   * What a person does asks for new lists instead: with `refresh`, or with the two calls above. */
+  pollAgents(workspace = "", signal?: AbortSignal, refresh = false) {
+    return Promise.all([this.listAgentPool(refresh, signal), this.listLaunchPool(workspace, signal, refresh)]);
   }
 
   /** Every roster the folder can draw from (its own project rosters included), and files that failed to load. */
@@ -2386,7 +2398,7 @@ export class EngineApi {
   }
 
   connectMcp(sessionId: string, serverName: string) {
-    return this.json<{ ok: boolean; status?: string }>(
+    return this.json<{ ok: boolean; status?: string; error?: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/connect`,
       { method: "POST" },
     );

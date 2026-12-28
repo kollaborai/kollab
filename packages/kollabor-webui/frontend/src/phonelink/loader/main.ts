@@ -1,10 +1,8 @@
 // The browser loader fetches and verifies the signed app from the computer.
 // Store builds replace that path at compile time with the app bundled in Tauri.
 import { AppRefused, verifyFile, verifyManifest, type AppManifest } from "../app-verify";
-import { copyText } from "../copy-link";
 import { hostFingerprint, phoneIdentity, PhoneTransport } from "../phone-transport";
 import {
-  HOST_UPDATE_COMMAND,
   appTooOldMessage,
   detectStorePlatform,
   hostTooOldMessage,
@@ -37,11 +35,12 @@ function screen(
     fingerprint?: string;
     retry?: boolean;
     alert?: boolean;
-    command?: string;
     actionUrl?: string;
     unpair?: boolean;
   } = {},
 ) {
+  // The phone tries to connect every few seconds. Only an error or a pairing code closes the question whether to unpair (#3684).
+  if (shell.querySelector("[data-question]") && !extra.alert && !extra.code) return;
   const box = text("main", "", "min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center");
   box.append(text("h1", "Kollab", "font-size:18px;margin:0"));
   const p = text("p", message, "max-width:320px;margin:0;font-size:14px;color:#aab0b8");
@@ -55,25 +54,6 @@ function screen(
     box.append(text("small", "Your Computer's Fingerprint", "color:#aab0b8"));
     box.append(text("strong", extra.fingerprint, "font:600 15px ui-monospace,monospace;letter-spacing:.05em"));
     box.append(text("small", "Both screens should show the same code and fingerprint.", "color:#aab0b8;max-width:300px"));
-  }
-  if (extra.command) {
-    const command = text(
-      "code",
-      extra.command,
-      "font:14px ui-monospace,monospace;user-select:all;-webkit-user-select:all",
-    );
-    box.append(command);
-    const copy = text(
-      "button",
-      "Copy Command",
-      "min-height:44px;padding:10px 18px;border-radius:8px;border:1px solid #8a9099;background:none;color:inherit;font-size:14px",
-    );
-    copy.onclick = async () => {
-      copy.textContent = (await copyText(navigator.clipboard, extra.command!))
-        ? "Copied"
-        : "Select the command to copy";
-    };
-    box.append(copy);
   }
   if (extra.actionUrl) {
     const action = document.createElement("a");
@@ -111,6 +91,7 @@ function screen(
 // Offline at launch the app stays unmounted (#2147), so unpair (#2156) lives on this screen.
 function confirmOfflineUnpair(back: () => void) {
   const box = text("main", "", "min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center");
+  box.dataset.question = "unpair";
   box.append(text("h1", "Unpair This Phone?", "font-size:18px;margin:0"));
   const note = text("p", OFFLINE_UNPAIR_MESSAGE, "max-width:320px;margin:0;font-size:14px;color:#aab0b8");
   note.setAttribute("role", "alert");
@@ -124,7 +105,10 @@ function confirmOfflineUnpair(back: () => void) {
       screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true, unpair: true });
     }
   };
-  cancel.onclick = back;
+  cancel.onclick = () => {
+    box.remove();
+    back();
+  };
   box.append(note, erase, cancel);
   shell.replaceChildren(box);
 }
@@ -557,7 +541,7 @@ async function storeMain() {
         if (root) root.hidden = true;
         if (gate.outcome === "host-too-old") {
           screen(hostTooOldMessage(gate.kollabVersion), {
-            command: HOST_UPDATE_COMMAND,
+            retry: true,
             alert: true,
           });
         } else {

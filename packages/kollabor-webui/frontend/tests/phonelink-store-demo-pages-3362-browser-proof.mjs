@@ -78,7 +78,6 @@ try {
     for (const [tab, text] of [["Terminal", "3 passed in 0.28s"], ["Gallery", "No artifacts yet."], ["Git", "reload.py"]]) {
       await button("Session Controls").click();
       await button(tab).click();
-      if (tab === "Git" && phone) await button("Files sidebar").click();
       await check(tab.toLowerCase(), main, text);
     }
     assert.deepEqual(errors, [], `page errors at ${size}`);

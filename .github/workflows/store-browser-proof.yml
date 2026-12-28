@@ -47,7 +47,7 @@ jobs:
           cache-dependency-path: packages/kollabor-webui/frontend/package-lock.json
 
       - name: Install workspace for the scratch PhoneLink host
-        run: uv sync --all-packages --extra dev
+        run: uv sync --locked --all-packages --extra dev
 
       - name: Install frontend dependencies
         working-directory: packages/kollabor-webui/frontend

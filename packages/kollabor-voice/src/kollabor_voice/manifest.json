@@ -1,5 +1,48 @@
 {
   "version": 1,
+  "tools": {
+    "livekit-server": {
+      "version": "1.14.1",
+      "builds": {
+        "darwin-arm64": {
+          "url": "https://ghcr.io/v2/homebrew/core/livekit/blobs/sha256:52b4edad3b8c1aef3a4b7be343de5e86b91ff6ae57e2d18fd7a7bab852f8fab3",
+          "token": "https://ghcr.io/token?scope=repository:homebrew/core/livekit:pull",
+          "size": 19050299,
+          "sha256": "52b4edad3b8c1aef3a4b7be343de5e86b91ff6ae57e2d18fd7a7bab852f8fab3"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_arm64.tar.gz",
+          "size": 19010512,
+          "sha256": "b1c0e69aee187f43b31bf819abd269458a1d592cea10a6b2e7b839739740d21b"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_amd64.tar.gz",
+          "size": 21037501,
+          "sha256": "29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54"
+        }
+      }
+    },
+    "uv": {
+      "version": "0.14.0",
+      "builds": {
+        "darwin-arm64": {
+          "url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-apple-darwin.tar.gz",
+          "size": 14761448,
+          "sha256": "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-unknown-linux-gnu.tar.gz",
+          "size": 16372297,
+          "sha256": "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz",
+          "size": 17300110,
+          "sha256": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+        }
+      }
+    }
+  },
   "runtime": [
     "faster-whisper==1.2.1",
     "kokoro-onnx==0.6.1",

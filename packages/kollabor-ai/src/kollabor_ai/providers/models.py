@@ -12,6 +12,7 @@ Provides validated data models for:
 import re
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional, Union
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
@@ -35,6 +36,27 @@ class ProviderType(str, Enum):
     OPENROUTER = "openrouter"
     OPENAI_RESPONSES = "openai_responses"
     GEMINI = "gemini"
+
+
+# What an address cannot hold, not even written in code.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _can_be_sent(headers: Dict[str, str]) -> bool:
+    """Whether the HTTP client sends messages with these headers. The client itself is asked, without a connection."""
+    import h11
+    import httpx
+
+    try:
+        for body in (b"", b"{}"):  # a length of its own in the headers fits one of them at most
+            request = httpx.Request("POST", "http://localhost", headers=headers, content=body)
+            connection = h11.Connection(h11.CLIENT)
+            connection.send(h11.Request(method="POST", target="/", headers=request.headers.raw))
+            connection.send(h11.Data(data=body))
+            connection.send(h11.EndOfMessage())
+    except (h11.LocalProtocolError, UnicodeEncodeError):
+        return False
+    return True
 
 
 class ProviderConfig(BaseModel):
@@ -72,6 +94,23 @@ class ProviderConfig(BaseModel):
     effort: Optional[str] = None
     timeout: Optional[float] = Field(default=120.0, ge=0)
     extra_headers: Optional[Dict[str, str]] = None
+
+    def _headers(self) -> Dict[str, str]:
+        """The HTTP headers that this provider makes of its settings."""
+        return {"Authorization": f"Bearer {self.api_key}"}
+
+    @field_validator("model")
+    @classmethod
+    def validate_model(cls, v: str) -> str:
+        v.encode()  # half a character, as a broken JSON escape leaves it, cannot be sent (#3353)
+        return v
+
+    @model_validator(mode="after")
+    def validate_headers(self) -> "ProviderConfig":
+        """The client would refuse it at every message, and call that a network error (#3353)."""
+        if not _can_be_sent(self._headers()):
+            raise ValueError("The API key or another setting makes a header that cannot be sent")
+        return self
 
     @field_validator("base_url")
     @classmethod
@@ -125,6 +164,9 @@ class OpenAIConfig(ProviderConfig):
     organization: Optional[str] = None
     api_key_format: Literal["sk-", "sk-proj-"] = "sk-"
 
+    def _headers(self) -> Dict[str, str]:
+        return {**super()._headers(), "OpenAI-Organization": self.organization or ""}
+
     @model_validator(mode="after")
     def validate_openai_api_key(self) -> "OpenAIConfig":
         """Validate OpenAI API key is not empty."""
@@ -167,6 +209,9 @@ class AnthropicConfig(ProviderConfig):
     # actual retry loop so all providers share one bounded policy.
     max_retries: int = Field(default=2, ge=0, le=5)
 
+    def _headers(self) -> Dict[str, str]:
+        return {"x-api-key": self.api_key}
+
     @field_validator("api_key")
     @classmethod
     def validate_anthropic_api_key(cls, v: str) -> str:
@@ -190,9 +235,8 @@ class AnthropicConfig(ProviderConfig):
         Raises:
             ValueError: If version format is invalid
         """
-        # Basic format check (YYYY-MM-DD)
-        pattern = r"^\d{4}-\d{2}-\d{2}$"
-        if not re.match(pattern, v):
+        # YYYY-MM-DD, and nothing after it: it goes into a header.
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", v):
             raise ValueError(
                 f"Anthropic API version must be in YYYY-MM-DD format, got: {v}"
             )
@@ -209,6 +253,16 @@ class CustomConfig(ProviderConfig):
     provider: Literal[ProviderType.CUSTOM] = ProviderType.CUSTOM
     base_url: Optional[str] = None  # Custom endpoint URL
     api_key: str = Field(default="", min_length=0)  # Override to allow empty key
+    timeout: Optional[float] = Field(default=120.0, ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_headers(self) -> "CustomConfig":
+        """This provider's client sends any text, but no control character, and one sign-in at a time (#3353)."""
+        if re.search(r"[\x00-\x08\x0a-\x1f\x7f]", self.api_key):
+            raise ValueError("The API key has a character that cannot be sent")
+        if self.api_key and "@" in urlsplit(self.base_url or "").netloc:
+            raise ValueError("An address with a user name cannot have an API key as well")
+        return self
 
 
 class OpenRouterConfig(ProviderConfig):
@@ -235,6 +289,9 @@ class OpenRouterConfig(ProviderConfig):
     provider: Literal[ProviderType.OPENROUTER] = ProviderType.OPENROUTER
     http_referer: Optional[str] = None  # Site URL for OpenRouter rankings
     x_title: Optional[str] = None  # Site name for OpenRouter rankings
+
+    def _headers(self) -> Dict[str, str]:
+        return {**super()._headers(), "HTTP-Referer": self.http_referer or "", "X-Title": self.x_title or ""}
 
     @field_validator("base_url")
     @classmethod
@@ -270,6 +327,9 @@ class AzureOpenAIConfig(ProviderConfig):
     api_version: str = Field(default="2024-02-15-preview")
     deployment_id: Optional[str] = None
 
+    def _headers(self) -> Dict[str, str]:
+        return {"api-key": self.api_key}
+
     @field_validator("azure_endpoint")
     @classmethod
     def validate_azure_endpoint(cls, v: str) -> str:
@@ -291,6 +351,15 @@ class AzureOpenAIConfig(ProviderConfig):
                 "Format: https://<resource>.openai.azure.com"
             )
         return v
+
+    @model_validator(mode="after")
+    def validate_address(self) -> "AzureOpenAIConfig":
+        """The deployment, else the model, is part of the address, and so is the version (#3353)."""
+        name = self.deployment_id or self.model
+        (name + self.api_version).encode()
+        if _CONTROL.search(name):
+            raise ValueError("The deployment or the model has a character that an address cannot hold")
+        return self
 
     @field_validator("api_key")
     @classmethod
@@ -343,6 +412,9 @@ class OpenAIResponsesConfig(ProviderConfig):
             raise ValueError("OpenAI Responses API key cannot be empty")
         return self
 
+    def _headers(self) -> Dict[str, str]:
+        return {**super()._headers(), **(self.extra_headers or {})}
+
 
 class GeminiConfig(ProviderConfig):
     """
@@ -363,6 +435,17 @@ class GeminiConfig(ProviderConfig):
     model: str = Field(default="gemini-3.6-flash")
     project_id: Optional[str] = None
     location: Optional[str] = None
+
+    def _headers(self) -> Dict[str, str]:
+        return {"x-goog-api-key": self.api_key}
+
+    @field_validator("api_key", "model")
+    @classmethod
+    def validate_address(cls, v: str) -> str:
+        """Both are part of the address here, which takes no control character (#3353)."""
+        if _CONTROL.search(v):
+            raise ValueError("The API key or the model has a character that cannot be sent")
+        return v
 
 
 class TextDelta(BaseModel):

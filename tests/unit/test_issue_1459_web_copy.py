@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
-from kollabor_engine import server, voice_livekit
+from kollabor_engine import server
 
 from plugins.hub import plugin as hub_plugin
 
@@ -21,14 +21,6 @@ def test_engine_halt_waiter_copy_does_not_show_the_cli_repair_command():
         "The page will keep it closed until the record is repaired."
     )
     assert "kollab --" not in message
-
-
-def test_missing_voice_server_copy_describes_the_page_state():
-    assert voice_livekit.LIVEKIT_MISSING == (
-        "Voice is unavailable because this engine is missing its voice server. "
-        "The page cannot start a voice room."
-    )
-    assert "brew install" not in voice_livekit.LIVEKIT_MISSING
 
 
 def test_hub_copy_uses_request_source_instead_of_daemon_environment(monkeypatch):

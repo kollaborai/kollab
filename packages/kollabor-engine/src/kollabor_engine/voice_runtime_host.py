@@ -215,7 +215,8 @@ class EngineRuntimeHost:
             target.thread_id,
             target.voice_provider_profile_id,
         )
-        active_states = {"starting", "ready", "stopping", "error"}
+        # Not "stopping": that talk is over, and would end under the page that just started it (#3642).
+        active_states = {"starting", "ready", "error"}
         while True:
             async with self._lock:
                 self._raise_if_shutting_down()

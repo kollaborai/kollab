@@ -170,18 +170,21 @@ describe("PhoneLink mute keeps the engine call alive", () => {
       await audio.setMuted(true);
       expect(tracks).toHaveLength(1);
 
-      await new Promise((resolveWait) => setTimeout(resolveWait, 5200));
-      expect(sent.length).toBeGreaterThanOrEqual(25);
+      await vi.waitFor(() => {
+        // The first frame went out before the mute, then one silent frame each 200 ms: more than five muted seconds.
+        expect(sent.slice(1).length).toBeGreaterThanOrEqual(26);
+        expect(playback.filter(({ type }) => type === "play").length).toBeGreaterThan(1);
+        expect(tracks[0].stopped).toBe(true);
+      });
       expect(sent.slice(1).every(({ mic }) => atob(mic).split("").every((c) => c === "\0"))).toBe(true);
-      expect(playback.filter(({ type }) => type === "play").length).toBeGreaterThan(1);
-      expect(tracks[0].stopped).toBe(true);
 
       await audio.setMuted(false);
+      const muted = sent.length;
       expect(tracks[1].stopped).toBe(false);
       listener?.({
         data: { type: "mic", pcm: new Float32Array(6401).fill(0.75).buffer },
       } as MessageEvent);
-      await vi.waitFor(() => expect(sent.length >= 28 || errors.length > 0).toBe(true), { timeout: 5000 });
+      await vi.waitFor(() => expect(sent.length > muted || errors.length > 0).toBe(true));
       expect(errors).toEqual([]);
       expect(sent.map(({ n }) => n)).toEqual(Array.from({ length: sent.length }, (_, n) => n));
       expect(sent.slice(1).some(({ mic }) => atob(mic).charCodeAt(0) !== 0)).toBe(true);
@@ -189,5 +192,5 @@ describe("PhoneLink mute keeps the engine call alive", () => {
       await audio.stop();
       await exited;
     }
-  }, 15000);
+  });
 });

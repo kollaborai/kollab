@@ -79,7 +79,7 @@ async def test_selected_mode_is_shown_in_chat():
 
 @pytest.mark.asyncio
 async def test_claude_normal_mode_preserves_user_default():
-    orchestrator, runner, _ = setup_runner(ApprovalMode.TRUST_ALL, profile="claude-code", current="default")
+    orchestrator, runner, _ = setup_runner(ApprovalMode.DEFAULT, profile="claude-code", current="default")
     await orchestrator._apply_session_mode(runner)
     runner._connection.set_session_mode.assert_not_awaited()
     assert runner.session_mode == "default"

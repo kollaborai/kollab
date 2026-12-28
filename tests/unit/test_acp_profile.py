@@ -42,7 +42,7 @@ def test_default_acp_profiles_are_selectable_without_native_fallback():
     from kollabor_ai.profile_manager import ProfileManager
 
     for name, command, package in (
-        ("claude-code", "claude-agent-acp", "claude-agent-acp@0.89.0"),
+        ("claude-code", "claude-agent-acp", "claude-agent-acp@0.119.2"),
         ("codex-cli", "codex-acp", "codex-acp@2.5.0"),
     ):
         data = ProfileManager.DEFAULT_PROFILES[name]

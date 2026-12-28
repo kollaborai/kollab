@@ -40,6 +40,8 @@ SEARCH_MAX_RESULTS = 200
 SEARCH_MAX_FILE_BYTES = 1024 * 1024
 SEARCH_MAX_QUERY = 200
 SEARCH_LINE_CHARS = 500
+RESOLVE_MAX_NAMES = 200
+RESOLVE_NAME_CHARS = 1024
 OUTSIDE = "That path is outside the workspace."
 # Never listed, read or searched, whatever the settings say.
 ALWAYS_HIDDEN = ".git"
@@ -927,6 +929,72 @@ def search_files(workspace: str, params: dict[str, Any], settings: CodeSettings 
     return _ok({"results": results, "truncated": state["truncated"]})
 
 
+def _openable(base: str, bases: tuple[str, ...], name: str, cfg: CodeSettings) -> str | None:
+    """The full path of the file ``name`` points at when the editor can open it, else None."""
+    try:
+        joined = os.path.join(base, os.path.expanduser(name))
+        full = os.path.realpath(joined)
+        lexical = os.path.normpath(joined)
+    except OSError, ValueError:
+        return None
+    if not os.path.normcase(full).startswith(bases) and not (
+        cfg.follow_symlinks and os.path.normcase(lexical).startswith(bases)
+    ):
+        return None
+    ext = _extension(os.path.basename(full)).lower()
+    if ALWAYS_HIDDEN in full.split(os.sep) or (ext in BINARY_EXTENSIONS and ext not in ALLOWED_EXTENSIONS):
+        return None
+    try:
+        if not os.path.isfile(full) or os.path.getsize(full) > cfg.max_file_kb * 1024:
+            return None
+    except OSError:
+        return None
+    return lexical if cfg.follow_symlinks else full
+
+
+def resolve_names(workspace: str, params: dict[str, Any], settings: CodeSettings | None = None) -> Reply:
+    """Which of ``names``, file names as an agent wrote them in chat, the editor can open: ``{name: full path}``.
+
+    A name is a path from the workspace, a full path or a ``~`` path. One that matches no file that way is looked up
+    as the end of a path (``main.ts`` for ``src/app/main.ts``) and counts only when exactly one file ends with it.
+    Everything else is left out, so the chat shows it as plain text.
+    """
+    cfg = _config(settings)
+    folder = _checked_workspace(workspace)
+    if isinstance(folder, Reply):
+        return folder
+    names = params.get("names")
+    if (
+        not isinstance(names, list)
+        or len(names) > RESOLVE_MAX_NAMES
+        or not all(isinstance(name, str) and 0 < len(name) <= RESOLVE_NAME_CHARS for name in names)
+    ):
+        return _fail(400, "invalid_names", f"names must be a list of at most {RESOLVE_MAX_NAMES} file names.")
+    root = os.path.realpath(folder)
+    base = os.path.join(root, "")
+    bases = _bases(folder, cfg)
+    found = {name: path for name in names if (path := _openable(base, bases, name, cfg))}
+    tails: dict[str, set[tuple[str, str]]] = {}
+    for name in names:
+        if name not in found:
+            tail = os.path.normpath(name)
+            tails.setdefault(os.path.basename(tail), set()).add((name, os.sep + tail))
+    # The home folder is never searched: nobody asked for it, and macOS would ask for access to Documents and more.
+    home = os.path.join(os.path.realpath(os.path.expanduser("~")), "")
+    if tails and not home.startswith(base):
+        state: dict[str, Any] = {"truncated": False}
+        ends: dict[str, list[str]] = {}
+        for path in _search_files(root, cfg, state):
+            for name, tail in tails.get(os.path.basename(path), ()):
+                if path.endswith(tail):
+                    ends.setdefault(name, []).append(path)
+        if not state["truncated"]:  # a search cut short cannot say that a file is the only one
+            for name, paths in ends.items():
+                if len(paths) == 1 and (path := _openable(base, bases, paths[0], cfg)):
+                    found[name] = path
+    return _ok({"root": root, "files": found})
+
+
 def git_status(workspace: str, params: dict[str, Any], settings: CodeSettings | None = None) -> Reply:
     """The git status of the workspace as {path: code}, mentiko's /api/fs/git-status."""
     folder = _checked_workspace(workspace)
@@ -967,6 +1035,7 @@ OPS: dict[str, Any] = {
     "rename": rename_path,
     "delete": delete_path,
     "search": search_files,
+    "resolve": resolve_names,
     "git-status": git_status,
 }
 
