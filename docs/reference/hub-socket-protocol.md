@@ -10,23 +10,27 @@ handshake before the actions — see "transport & authentication".
 
 ## socket locations
 
-sockets live in `/tmp/kollabor-hub/<project-hash>/<identity>.sock`
+sockets live in `/tmp/kollabor-hub-<uid>/<project-hash>/<identity>.sock`
 
-the project hash is a short hash of the project id. for kollab dev:
+The UID is the numeric local user ID; the dev runtime uses `kollabor-hub-dev-<uid>`.
+The project hash is a short hash of the project id. Examples below use UID 1000:
 
-    /tmp/kollabor-hub/50cceb4741b2/koordinator.sock
-    /tmp/kollabor-hub/50cceb4741b2/lapis.sock
-    /tmp/kollabor-hub/50cceb4741b2/sapphire.sock
-    /tmp/kollabor-hub/50cceb4741b2/aquamarine.sock
+    /tmp/kollabor-hub-1000/50cceb4741b2/koordinator.sock
+    /tmp/kollabor-hub-1000/50cceb4741b2/lapis.sock
+    /tmp/kollabor-hub-1000/50cceb4741b2/sapphire.sock
+    /tmp/kollabor-hub-1000/50cceb4741b2/aquamarine.sock
 
-to find the right hash at runtime, glob: `/tmp/kollabor-hub/**/<identity>.sock`
+to find the right hash at runtime, glob: `/tmp/kollabor-hub-<uid>/**/<identity>.sock`
 
 On POSIX, an agent's presence record (`<agent_id>.json`) is stored beside its
 socket in the same project-hash directory. This shared location is independent
 of `$HOME`, so agents in one workspace remain discoverable when launched with
 different HOME values. Windows keeps presence in its existing per-user hub
 state directory. POSIX readers also check the current HOME's legacy presence
-paths as a migration fallback.
+paths as a migration fallback. Agents already running in the old shared root
+are not automatically discovered: restart them after updating. To keep them
+reachable until restart, set `KOLLAB_HUB_SOCKET_ROOT` to their old root for
+all same-user processes; only use a root owned by that user.
 
 
 ## wire format
@@ -41,7 +45,7 @@ open connection -> write request -> read response -> close.
 
 two transports, one handler (`AgentSocketServer._handle_connection`):
 
-- **unix domain socket** (always on) — `/tmp/kollabor-hub/<hash>/<identity>.sock`,
+- **unix domain socket** (always on) — `/tmp/kollabor-hub-<uid>/<hash>/<identity>.sock`,
   gated by a peer-UID check. no handshake by default.
 - **off-box TCP/TLS endpoint** (optional, `plugins.hub.endpoint_enabled`) —
   binds `endpoint_host:endpoint_port` (default `0.0.0.0:8765`), wrapped in TLS
@@ -197,7 +201,8 @@ find the socket for an agent:
 
     python3 -c "
     import glob
-    socks = glob.glob('/tmp/kollabor-hub/**/<identity>.sock', recursive=True)
+    from kollabor_config.hub_paths import hub_socket_root
+    socks = glob.glob(str(hub_socket_root() / '**/<identity>.sock'), recursive=True)
     print(socks[0] if socks else 'not found')
     "
 
@@ -206,7 +211,7 @@ ping:
     python3 -c "
     import asyncio, json
     async def go():
-        r, w = await asyncio.open_unix_connection('/tmp/kollabor-hub/50cceb4741b2/koordinator.sock')
+        r, w = await asyncio.open_unix_connection('/tmp/kollabor-hub-1000/50cceb4741b2/koordinator.sock')
         w.write(b'{\"action\": \"ping\"}\n')
         await w.drain()
         print(json.loads(await asyncio.wait_for(r.readline(), 3)))
@@ -218,7 +223,7 @@ send a message (triggers LLM):
 
     python3 -c "
     import asyncio, json, time, uuid
-    SOCK = '/tmp/kollabor-hub/50cceb4741b2/koordinator.sock'
+    SOCK = '/tmp/kollabor-hub-1000/50cceb4741b2/koordinator.sock'
     msg = {
         'action': 'message',
         'id': uuid.uuid4().hex,
@@ -241,7 +246,7 @@ get status:
     python3 -c "
     import asyncio, json
     async def go():
-        r, w = await asyncio.open_unix_connection('/tmp/kollabor-hub/50cceb4741b2/koordinator.sock')
+        r, w = await asyncio.open_unix_connection('/tmp/kollabor-hub-1000/50cceb4741b2/koordinator.sock')
         w.write(b'{\"action\": \"get_status\"}\n')
         await w.drain()
         print(json.dumps(json.loads(await asyncio.wait_for(r.readline(), 3)), indent=2))

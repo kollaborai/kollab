@@ -38,7 +38,9 @@ READY_SECONDS = 300  # a slow or busy computer needs more than a minute (#3586)
 
 
 def sandbox_cmd(root=HUB_ROOT):
-    rules = "".join(f'(deny file-read-data (literal "{path}"))' for path in (root, f"{root}-dev"))
+    uid = getattr(os, "getuid", lambda: 1000)()
+    roots = (root, f"{root}-dev", f"{root}-{uid}", f"{root}-dev-{uid}")
+    rules = "".join(f'(deny file-read-data (literal "{path}"))' for path in roots)
     return ["/usr/bin/sandbox-exec", "-p", f"(version 1)(allow default){rules}"]
 
 
@@ -63,7 +65,8 @@ def private_hub_cmd(d):
             "(on Ubuntu 24.04: kernel.apparmor_restrict_unprivileged_userns)."
         )
     cmd = ["bwrap", "--dev-bind", "/", "/"]
-    for name in ("kollabor-hub", "kollabor-hub-dev"):
+    for name in ("kollabor-hub", "kollabor-hub-dev",
+                 f"kollabor-hub-{os.getuid()}", f"kollabor-hub-dev-{os.getuid()}"):
         real, own = Path("/tmp") / name, hub_dir(d) / name
         real.mkdir(mode=0o700, exist_ok=True)
         own.mkdir(mode=0o700, parents=True, exist_ok=True)

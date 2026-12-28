@@ -16,7 +16,8 @@ def hub_socket_root() -> Path:
     if os.name == "nt":
         return get_config_directory() / "hub-sockets"
     # Keep Unix socket paths short enough for macOS.
-    return Path("/tmp/kollabor-hub-dev" if is_dev_runtime() else "/tmp/kollabor-hub")
+    channel = "-dev" if is_dev_runtime() else ""
+    return Path(f"/tmp/kollabor-hub{channel}-{os.getuid()}")
 
 
 def hub_project_socket_key(project_path: str | Path) -> str:
