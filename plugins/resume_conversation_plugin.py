@@ -1175,7 +1175,7 @@ class ResumeConversationPlugin:
         raw_messages = self.conversation_manager.messages
         self.logger.info(f"[SESSION] raw_messages count: {len(raw_messages)}")
 
-        from kollabor_events.data_models import ConversationMessage
+        from kollabor_ai.conversation_manager import saved_row_to_live_message
 
         loaded_messages = []
         display_messages: List[tuple] = [("system", header, {})]
@@ -1183,16 +1183,9 @@ class ResumeConversationPlugin:
         from kollabor_ai.response_channels import turn_display_texts
 
         for msg, shown in zip(raw_messages, turn_display_texts(raw_messages)):
-            role = msg.get("role", "user")
-            content = msg.get("content", "")
-            reasoning = (msg.get("metadata") or {}).get("provider_reasoning")
-            loaded_messages.append(
-                ConversationMessage(
-                    role=role,
-                    content=content,
-                    metadata={"provider_reasoning": reasoning} if reasoning else {},
-                )
-            )
+            message = saved_row_to_live_message(msg)
+            loaded_messages.append(message)
+            role, content = message.role, message.content
 
             if role in ("user", "assistant") and shown != "":
                 visible = content if shown is None else shown
@@ -1201,6 +1194,10 @@ class ResumeConversationPlugin:
         # In-place replace preserves list identity; see
         # _replace_conversation_history docstring for the bug history.
         self._replace_conversation_history(loaded_messages)
+        if loaded_messages and loaded_messages[0].metadata.get("system_initialization"):
+            rebuild = getattr(self.llm_service, "rebuild_system_prompt", None)
+            if callable(rebuild):
+                rebuild()
 
         if hasattr(self.llm_service, "session_stats"):
             self.llm_service.session_stats["messages"] = len(loaded_messages)
@@ -1232,7 +1229,7 @@ class ResumeConversationPlugin:
         raw_messages = self.conversation_manager.messages
         self.logger.info(f"[SESSION] raw_messages count: {len(raw_messages)}")
 
-        from kollabor_events.data_models import ConversationMessage
+        from kollabor_ai.conversation_manager import saved_row_to_live_message
 
         loaded_messages = []
         messages_for_display = [{"role": "system", "content": header}]
@@ -1240,16 +1237,9 @@ class ResumeConversationPlugin:
         from kollabor_ai.response_channels import turn_display_texts
 
         for msg, shown in zip(raw_messages, turn_display_texts(raw_messages)):
-            role = msg.get("role", "user")
-            content = msg.get("content", "")
-            reasoning = (msg.get("metadata") or {}).get("provider_reasoning")
-            loaded_messages.append(
-                ConversationMessage(
-                    role=role,
-                    content=content,
-                    metadata={"provider_reasoning": reasoning} if reasoning else {},
-                )
-            )
+            message = saved_row_to_live_message(msg)
+            loaded_messages.append(message)
+            role, content = message.role, message.content
 
             if role in ("user", "assistant") and shown != "":
                 visible = content if shown is None else shown
@@ -1258,6 +1248,10 @@ class ResumeConversationPlugin:
         # In-place replace preserves list identity; see
         # _replace_conversation_history docstring for the bug history.
         self._replace_conversation_history(loaded_messages)
+        if loaded_messages and loaded_messages[0].metadata.get("system_initialization"):
+            rebuild = getattr(self.llm_service, "rebuild_system_prompt", None)
+            if callable(rebuild):
+                rebuild()
 
         if hasattr(self.llm_service, "session_stats"):
             self.llm_service.session_stats["messages"] = len(loaded_messages)
