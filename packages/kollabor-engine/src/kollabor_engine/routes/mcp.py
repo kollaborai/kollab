@@ -93,7 +93,7 @@ class UpdateServerRequest(BaseModel):
     env: Dict[str, str] = {}
 
 
-def _load_mcp_config() -> Dict[str, Any]:
+def _load_mcp_config(*, preserve_invalid: bool = False) -> Dict[str, Any]:
     """Load global MCP config from file.
 
     Returns:
@@ -108,7 +108,15 @@ def _load_mcp_config() -> Dict[str, Any]:
 
     try:
         with open(GLOBAL_MCP_CONFIG, "r") as f:
-            return json.load(f)  # type: ignore[no-any-return]
+            config = json.load(f)
+        if not preserve_invalid and isinstance(config, dict):
+            servers = config.get("servers", {})
+            if isinstance(servers, dict):
+                for name, server in list(servers.items()):
+                    if not isinstance(server, dict):
+                        logger.warning("Skipping invalid MCP server %r: expected an object", name)
+                        del servers[name]
+        return config  # type: ignore[no-any-return]
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=500, detail=f"Invalid JSON in MCP config: {e}")
 
@@ -219,7 +227,7 @@ async def add_server(body: AddServerRequest) -> Dict[str, Any]:
     _validate_command(body.command)
 
     async with _mutation_lock_for_current_loop():
-        config = await asyncio.to_thread(_load_mcp_config)
+        config = await asyncio.to_thread(_load_mcp_config, preserve_invalid=True)
         servers = config.get("servers", {})
 
         if body.name in servers:
@@ -274,7 +282,7 @@ async def remove_server(server_name: str) -> Dict[str, Any]:
         HTTPException 404: If server not found.
     """
     async with _mutation_lock_for_current_loop():
-        config = await asyncio.to_thread(_load_mcp_config)
+        config = await asyncio.to_thread(_load_mcp_config, preserve_invalid=True)
         servers = config.get("servers", {})
 
         if server_name not in servers:
@@ -319,7 +327,7 @@ async def update_server(server_name: str, body: UpdateServerRequest) -> Dict[str
     _validate_command(body.command)
 
     async with _mutation_lock_for_current_loop():
-        config = await asyncio.to_thread(_load_mcp_config)
+        config = await asyncio.to_thread(_load_mcp_config, preserve_invalid=True)
         servers = config.get("servers", {})
 
         if server_name not in servers:
