@@ -17,7 +17,7 @@ The Agent/Agents header switch and green selected sidebar row sit on a black lat
 The shell remains in the existing Web UI owners: `App.tsx`, `components/shell/AppSidebar.tsx`, `components/ui/sidebar.tsx`, `styles.css`, `components/assistant-ui/thread.tsx`, `components/shell/MenuHoverCard.tsx`, the listed UI primitives, `hooks/use-mobile.ts`, and `learn/topics/*.json`. `useIsMobile` derives its initial value from `matchMedia`. The moved #1940 details use `onOffIcon` in `src/lib/utils.ts` and provider marks in Setup via `components/shell/CliBadge.tsx`.
 
 ## Scenarios
-- If the pointer rests on the microphone button on a wide screen, then the Start Voice card opens; when the pointer leaves, it closes.
+- If the pointer rests on the microphone button on a wide screen, then the card with what a press does opens; when the pointer leaves, it closes.
 - If the screen is narrower than 1024 px, then hover cards do not open.
 - If the theme is light, then chat keeps its light background.
 - If the first render is below the mobile breakpoint, then mobile layout is used immediately.
