@@ -8,6 +8,7 @@ export type SettingsTab =
   | "sidebar"
   | "network"
   | "phonelink"
+  | "notifications"
   | "security"
   | "voice"
   | "plugins"
@@ -16,7 +17,7 @@ export type SettingsTab =
   | "goals";
 export type PanelTab = Exclude<
   SettingsTab,
-  "sidebar" | "session" | "agent-types" | "providers" | "phonelink" | "security" | "plugins" | "cron" | "goals"
+  "sidebar" | "session" | "agent-types" | "providers" | "phonelink" | "notifications" | "security" | "plugins" | "cron" | "goals"
 >;
 export type SettingsIconKey =
   | "agent-types"
@@ -26,6 +27,7 @@ export type SettingsIconKey =
   | "key"
   | "global"
   | "mobile"
+  | "notification"
   | "microphone-2"
   | "component"
   | "document-text"
@@ -57,6 +59,7 @@ export const SETTINGS_TABS: readonly {
   { id: "sidebar", label: "Sidebar Settings", scope: "Display and motion on this device", icon: "sidebar" },
   { id: "network", label: "Network", scope: "This device's agent network", icon: "global" },
   { id: "phonelink", label: "PhoneLink", scope: "Open this computer’s Kollab on your phone", icon: "mobile" },
+  { id: "notifications", label: "Notifications", scope: "What reaches this phone while Kollab is closed", icon: "notification" },
   { id: "security", label: "Security", scope: "Protect the phone app and command approvals", icon: "key" },
   { id: "voice", label: "Voice", scope: "Saved for every chat on the device running Kollab", icon: "microphone-2" },
   { id: "plugins", label: "Plugins", scope: "Plugins installed on this computer", icon: "component" },
@@ -80,8 +83,11 @@ export const SETTINGS_TABS: readonly {
   },
 ];
 
+/** Tabs of the phone app only. */
+const PHONE_TABS: readonly SettingsTab[] = ["notifications", "security"];
+
 /** Session controls are part of Agent Settings; phone-only tabs are registered separately. */
-export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "session" && item.id !== "security");
+export const APP_SETTINGS_TABS = SETTINGS_TABS.filter((item) => item.id !== "session" && !PHONE_TABS.includes(item.id));
 
 /** The daemon panel behind each non-session tab (key == slash command). */
 export const PANEL_NAME: Record<PanelTab, string> = {
