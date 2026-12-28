@@ -61,3 +61,31 @@ def test_edit_existing_project_profile_still_saves(project):
     profile.model = "edited"
     assert manager.save_profile_values_to_config(profile)
     assert json.loads(path.read_text())["kollabor"]["llm"]["profiles"]["local"]["model"] == "edited"
+
+
+def test_rename_does_not_replace_project_profile_added_by_another_manager(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    folder = tmp_path / "project"
+    (folder / ".kollab").mkdir(parents=True)
+    path = folder / ".kollab" / "config.json"
+    path.write_text(json.dumps({"kollabor": {"llm": {"profiles": {
+        "seed": {"provider": "openai", "model": "seed-model"}
+    }}}}))
+    monkeypatch.chdir(folder)
+
+    stale = ProfileManager(config={}, local_folder=folder)
+    writer = ProfileManager(config={}, local_folder=folder)
+    assert writer.create_profile(
+        "local", provider="openai", model="other-window", save_to_config=True
+    )
+
+    assert not stale.update_profile(
+        "seed", new_name="local", model="first-window", save_to_config=True
+    )
+    profiles = json.loads(path.read_text())["kollabor"]["llm"]["profiles"]
+    assert profiles["local"]["model"] == "other-window"
+    assert stale.get_profile("seed").model == "seed-model"
+    assert stale.get_profile("local") is None
