@@ -292,7 +292,7 @@ def create_app(
         if sensitive:
             response.headers.update(NO_STORE_HEADERS)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Content-Security-Policy", "script-src 'self'")
+        response.headers.setdefault("Content-Security-Policy", "script-src 'self'; worker-src 'self' blob:")
         response.headers.setdefault("X-Frame-Options", "DENY")
         return response
 
@@ -585,7 +585,7 @@ def create_app(
             except OSError:
                 digest = None
         if digest:
-            headers["Content-Security-Policy"] = f"script-src 'self' 'sha256-{digest}'"
+            headers["Content-Security-Policy"] = f"script-src 'self' 'sha256-{digest}'; worker-src 'self' blob:"
         return FileResponse(index, media_type="text/html", headers=headers)
 
     @app.get("/")

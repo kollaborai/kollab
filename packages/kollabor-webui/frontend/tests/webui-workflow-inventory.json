@@ -480,10 +480,12 @@
       ],
       "status": "automated",
       "suites": [
-        "chat-file-links"
+        "chat-file-links",
+        "worker-csp-3313"
       ],
       "coverage": [
-        "tests/acceptance/chat-file-links-3304.browser.mjs opens files from a message in the real app at 1280, 820 and 390 px."
+        "tests/acceptance/chat-file-links-3304.browser.mjs opens files from a message in the real app at 1280, 820 and 390 px.",
+        "tests/acceptance/worker-csp-3313.browser.mjs checks Monaco workers under the web UI policy."
       ]
     },
     {
