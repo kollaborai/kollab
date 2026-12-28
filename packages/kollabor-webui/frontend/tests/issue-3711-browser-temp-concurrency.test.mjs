@@ -3,13 +3,14 @@ import { spawn } from "node:child_process";
 import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 
 function runCleanupTests(preload) {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--import", preload, "--test", "tests/issue-2008-browser-temp-cleanup.test.mjs"], {
+    const child = spawn(process.execPath, ["--import", pathToFileURL(preload).href, "--test", "tests/issue-2008-browser-temp-cleanup.test.mjs"], {
       stdio: ["ignore", "pipe", "pipe"],
       env,
     });
@@ -29,11 +30,12 @@ test("parallel cleanup test processes ignore other runs' worker homes", async ()
   const preload = path.join(root, "foreign-homes.mjs");
   await writeFile(preload, `
     import fs from "node:fs";
+    import path from "node:path";
     import { syncBuiltinESMExports } from "node:module";
     const original = fs.promises.writeFile;
     fs.promises.writeFile = async (file, ...args) => {
-      if (String(file).endsWith("/stub.mjs")) await fs.promises.mkdir(${JSON.stringify(foreignHomes[0])}, { recursive: true });
-      if (String(file).endsWith("/remove-artifacts.mjs")) await fs.promises.mkdir(${JSON.stringify(foreignHomes[1])}, { recursive: true });
+      if (path.basename(String(file)) === "stub.mjs") await fs.promises.mkdir(${JSON.stringify(foreignHomes[0])}, { recursive: true });
+      if (path.basename(String(file)) === "remove-artifacts.mjs") await fs.promises.mkdir(${JSON.stringify(foreignHomes[1])}, { recursive: true });
       return original(file, ...args);
     };
     syncBuiltinESMExports();
