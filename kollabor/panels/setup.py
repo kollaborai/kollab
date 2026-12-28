@@ -931,7 +931,9 @@ class SetupPanel:
                 else:
                     ctx._profile_manager.set_active_profile(name, persist=True)
                     if not not_saved:
-                        ctx._profile_manager.reload()
+                        saved = ctx._profile_manager.as_saved().get_profile(name)
+                        if saved is not None:
+                            ctx._profile_manager.hold_profile(saved)
                 # A project's own copy of the provider comes first there, and cannot always be written.
                 running = ctx._profile_manager.get_profile(name).model
                 if running != model:
