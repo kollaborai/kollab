@@ -42,6 +42,7 @@ from kollabor_tui.display_tap import publish_semantic
 from kollabor_tui.status.core_widgets import get_token_io_state
 from kollabor_tui.turn_context import current_turn
 
+from .spend_limit import SpendLimit
 from .tool_call_contract import is_text_written_call, resolve_text_tool_call
 from .tool_output_budget import (
     build_tool_output_store,
@@ -666,6 +667,10 @@ def _xml_tool_result_entry(result: Any, content: str) -> Dict[str, Any]:
     return entry
 
 
+class _SpendLimitReached(Exception):
+    """A provider retry was blocked because the conversation reached its spend limit."""
+
+
 class QueueProcessor:
     """Handles queue processing and LLM turn execution.
 
@@ -687,6 +692,12 @@ class QueueProcessor:
     _unsaid_answer: str | None = None  # the next round's reminder to say the answer
     _said_it_all: bool = False  # the last round ended on a spoken line, and no more was promised
     _spoken_turn: bool | None = None  # the running turn began with the user's voice
+
+    # This agent's spend limit (#2168), set by the app. None: nothing limits it.
+    spend_limit: SpendLimit | None = None
+    on_spend_pause: Callable[[], None] | None = None  # work waits for the limit
+    _cut_origin: dict[str, Any] | None = None  # the voice grant of the spoken turn that the limit cut
+    _goes_on: bool = False  # after a raise, until what is left of the cut turn has ended
 
     def __init__(
         self,
@@ -857,6 +868,55 @@ class QueueProcessor:
         # Bumped by mark_progress(); starts "now" so a fresh processor is not
         # instantly flagged.
         self.last_progress_at = time.monotonic()
+
+    @property
+    def spend_paused(self) -> bool:
+        """At its spend limit the agent makes no model call, and new messages wait in the queue (#2168)."""
+        return self.spend_limit is not None and self.spend_limit.paused
+
+    @property
+    def _cut_by_limit(self) -> bool:
+        """The limit ended a turn that still owed the model a call. Kept with the chat's counters."""
+        return self.spend_limit is not None and bool(self.session_stats.get("cut_by_spend_limit"))
+
+    def _wait_for_limit(self) -> None:
+        if self.on_spend_pause is not None:
+            self.on_spend_pause()
+
+    def _publish_spend(self) -> None:
+        """Windows show how much of its limit the agent used."""
+        if self.spend_limit is not None and self.spend_limit.limit_usd is not None:
+            publish_semantic(self.renderer, "spend_limit", state=self.spend_limit.state())
+
+    def take_up_after_limit(self) -> bool:
+        """True when a drain has work that waited for the limit. A cut turn is open again, so the drain finishes it."""
+        cut = self.session_stats.pop("cut_by_spend_limit", 0)
+        if cut:
+            self.turn_completed = False
+            self._goes_on = True
+            current_turn.set({})  # whoever asked for the cut turn or follows it was told that it ended
+        if cut == 2:  # it stays under the voice rules; after a restart its grant is gone, so its tools are refused
+            self.active_origin_context, self._cut_origin = self._cut_origin or _invalid_voice_context(None), None
+        return bool(cut) or not self.processing_queue.empty()
+
+    async def _end_turn_at_limit(self) -> None:
+        """End the turn instead of calling the model. The tool calls before it have their results already."""
+        if not self._cut_by_limit:
+            self.message_display_service.display_system_message(self.spend_limit.pause_text)
+            self._cut_origin = None  # a new chat may have dropped the turn it belonged to
+        if is_voice_origin(self.active_origin_context):
+            self._cut_origin = self.active_origin_context
+        spoken = self._cut_origin is not None or self.session_stats.get("cut_by_spend_limit") == 2
+        self.session_stats["cut_by_spend_limit"] = 2 if spoken else 1
+        self.turn_completed = True
+        self.active_voice = None
+        self.active_origin_context = None
+        await self._persist_native_input_outcomes(self.active_request_ids, "spend_limit")
+        self._publish_spend()
+        self._publish_turn_end(stop_reason="spend_limit")
+        self.active_request_ids = ()
+        self._stamp_turn(None)
+        self._wait_for_limit()
 
     @property
     def is_processing(self) -> bool:
@@ -1921,7 +1981,7 @@ class QueueProcessor:
     async def _end_requests(self, why: str) -> None:
         """A chain stopped short of its turn's completion still ends the requests
         it answers: their streams wait for one, and the next turn would name them."""
-        if not self.active_request_ids:
+        if not self.active_request_ids and not self._goes_on:
             return
         request_ids = self.active_request_ids
         await self._persist_native_input_outcomes(request_ids, "error")
@@ -1932,7 +1992,11 @@ class QueueProcessor:
     def _publish_ended(self, request_ids: tuple[str, ...], why: str) -> None:
         ids = list(request_ids)
         publish_semantic(self.renderer, "error", request_ids=ids, message=why)
-        publish_semantic(self.renderer, "turn_complete", stop_reason="error", request_ids=ids)
+        self._publish_turn_end(stop_reason="error", request_ids=ids)
+
+    def _publish_turn_end(self, **fields: Any) -> None:
+        self._goes_on = False
+        publish_semantic(self.renderer, "turn_complete", **fields)
 
     async def _drop_oldest_strategy(self, message: MessageContent) -> bool:
         """Drop oldest task to make room. False when a rival took the freed slot (#589)."""
@@ -2068,7 +2132,7 @@ class QueueProcessor:
                     # still in flight (this runs from a finally), the watchdog's
                     # heal, any exit nobody recorded. A user cancel is not a failure.
                     died = not self.cancel_processing and (
-                        not self.turn_completed or sys.exc_info()[0] is not None
+                        not self.turn_completed or self._cut_by_limit or sys.exc_info()[0] is not None
                     )
                     hub.network_chain_ended(failed=bool(self.last_turn_error) or died)
         except Exception as exc:
@@ -2081,6 +2145,8 @@ class QueueProcessor:
         continue_conversation_fn: Callable,
     ):
         """Drain local input without inheriting a scheduling peer's authority."""
+        if self.spend_paused:
+            return self._wait_for_limit()
         token = remote_task_id.set(None)
         try:
             return await self._drain_queue(task_manager, process_message_batch_fn, continue_conversation_fn)
@@ -2114,6 +2180,8 @@ class QueueProcessor:
 
         def clear_native_turn_context() -> None:
             nonlocal native_turn_id
+            if self._goes_on and native_turn_id is not None:  # stopped between two calls: nothing else tells its end
+                self._publish_turn_end(stop_reason=self._terminal_stop_reason())
             while native_turn_context_tokens:
                 token = native_turn_context_tokens.pop()
                 try:
@@ -2170,13 +2238,21 @@ class QueueProcessor:
             )
 
         try:
+            if self._goes_on:
+                # What is left of a cut turn is a turn of its own, or no window shows that it runs (#3744).
+                native_turn_id = f"native-{uuid.uuid4().hex}"
+                native_turn_context_tokens.append(
+                    current_turn.set({"turn_id": native_turn_id, "input_source": "native"})
+                )
+                publish_semantic(self.renderer, "turn_start")
+
             # Outer loop: re-check queue after each conversation completes.
             # Messages can arrive (user typing, hub peers) while LOOP 2
             # continues the conversation.  Without this outer loop those
             # messages sit in the queue forever.
             while not self.cancel_processing:
                 # LOOP 1 — drain queued messages
-                while not self.processing_queue.empty() and not self.cancel_processing:
+                while not self.processing_queue.empty() and not self.cancel_processing and not self.spend_paused:
                     try:
                         messages = []
                         forced_request_id = getattr(
@@ -2275,8 +2351,9 @@ class QueueProcessor:
                 while not self.turn_completed and not self.cancel_processing:
                     # User input takes priority: if a new message arrived
                     # while we're continuing, break out so LOOP 1 processes
-                    # it as a fresh turn.
-                    if not self.processing_queue.empty():
+                    # it as a fresh turn. At the spend limit it waits, and
+                    # the next call below ends the turn.
+                    if not self.processing_queue.empty() and not self.spend_paused:
                         logger.info(
                             "New message arrived during continuation, breaking to process"
                         )
@@ -2361,6 +2438,9 @@ class QueueProcessor:
                 if self.turn_completed or self.cancel_processing:
                     self._finish_active_queue_handoffs()
                 if self.processing_queue.empty() or self.cancel_processing:
+                    break
+                if self.spend_paused:
+                    self._wait_for_limit()
                     break
 
                 # Messages arrived during LOOP 2 -- reset for next batch
@@ -2919,6 +2999,8 @@ class QueueProcessor:
             )
             if self.pipe_turn_limit is not None:
                 self.pipe_turn_count += 1
+            if self.spend_paused:
+                raise _SpendLimitReached from exc
             try:
                 response = await self._goal_scoped_call_llm(**kwargs)
             except Exception as retry_exc:
@@ -2977,6 +3059,11 @@ class QueueProcessor:
                 dict.fromkeys((*self.active_request_ids, *request_ids))
             )
             self._stamp_turn(_voice_turn_id(execution_context), self.active_request_ids)
+            if self.spend_paused:
+                await self._end_turn_at_limit()
+                return current_parent_uuid
+            if self._cut_by_limit:
+                del self.session_stats["cut_by_spend_limit"]
             if not user_message_provided:
                 publish_semantic(
                     getattr(self, "renderer", None), "reply_segment_start"
@@ -2992,6 +3079,9 @@ class QueueProcessor:
                     parent_uuid = await self._execute_llm_turn_inner(
                         user_message_provided, current_parent_uuid
                     )
+            except _SpendLimitReached:
+                await self._end_turn_at_limit()
+                parent_uuid = current_parent_uuid
             except BaseException as exc:
                 # The one place every driver's turn passes through: a turn that
                 # raises (a denied pre-request hook, a crash before the provider
@@ -3017,13 +3107,11 @@ class QueueProcessor:
                     await self._persist_native_input_outcomes(
                         self.active_request_ids, stop_reason
                     )
-                    publish_semantic(
-                        self.renderer, "turn_complete",
-                        stop_reason=stop_reason,
-                    )
+                    self._publish_turn_end(stop_reason=stop_reason)
                     self.active_request_ids = ()
                     self._stamp_turn(None)
                 raise
+            self._publish_spend()
             if (
                 getattr(self, "turn_completed", False)
                 and not getattr(self, "cancel_processing", False)
@@ -3280,12 +3368,16 @@ class QueueProcessor:
                 "authoritative_cache_creation": 0,
                 "authoritative_cache_read": 0,
                 "cost_by_model": {},
+                "estimated_cost_by_model": {},
                 "estimated": False,
             }
 
-            def accumulate_authoritative_cost_usage(usage: dict) -> None:
-                if getattr(self.api_service, "last_token_usage_is_estimated", False):
-                    return
+            starting_costs = {
+                "total_cost_usd": self.session_stats.get("total_cost_usd", 0.0),
+                "total_estimated_cost_usd": self.session_stats.get("total_estimated_cost_usd", 0.0),
+            }
+
+            def last_call_identity() -> tuple[str, str]:
                 identity = getattr(self.api_service, "last_call_identity", None)
                 if not isinstance(identity, tuple) or len(identity) != 2:
                     # Lightweight service doubles and older call adapters do
@@ -3302,11 +3394,32 @@ class QueueProcessor:
                     )
                 else:
                     provider, model = identity
-                key = (str(provider or ""), str(model or "unknown"))
-                bucket = accumulated_tokens["cost_by_model"].setdefault(key, [0, 0, 0])
+                return str(provider or ""), str(model or "unknown")
+
+            def last_call_reaches_limit() -> bool:
+                # Its cost is counted further down, once it is known whether the reply goes on.
+                if self.spend_limit is None:
+                    return False
+                usage = self.api_service.get_last_token_usage() or {}
+                return self.spend_limit.paused_after(calculate_cost(
+                    *last_call_identity(), usage.get("prompt_tokens", 0),
+                    usage.get("completion_tokens", 0), usage.get("cache_read_tokens", 0),
+                ))
+
+            def accumulate_cost_usage(usage: dict, *, estimated: bool) -> None:
+                key = last_call_identity()
+                cost_key = "estimated_cost_by_model" if estimated else "cost_by_model"
+                bucket = accumulated_tokens[cost_key].setdefault(key, [0, 0, 0])
                 bucket[0] += usage.get("prompt_tokens", 0)
                 bucket[1] += usage.get("completion_tokens", 0)
                 bucket[2] += usage.get("cache_read_tokens", 0)
+                total_key = "total_estimated_cost_usd" if estimated else "total_cost_usd"
+                turn_cost = sum(
+                    calculate_cost(provider, model, prompt, completion, cached)
+                    for (provider, model), (prompt, completion, cached)
+                    in accumulated_tokens[cost_key].items()
+                )
+                self.session_stats[total_key] = starting_costs[total_key] + turn_cost
 
             usage_fields_known = {"prompt_tokens": True, "completion_tokens": True}
 
@@ -3334,6 +3447,7 @@ class QueueProcessor:
                 and continuation_count < MAX_CONTINUATIONS
                 and not self.cancel_processing
                 and not self.pipe_turn_limit_reached
+                and not last_call_reaches_limit()
             ):
                 continuation_count += 1
 
@@ -3353,6 +3467,7 @@ class QueueProcessor:
                     )
                     if trunc_estimated:
                         accumulated_tokens["estimated"] = True
+                        accumulate_cost_usage(trunc_usage, estimated=True)
                     accumulated_tokens["prompt"] += trunc_usage.get("prompt_tokens", 0)
                     accumulated_tokens["completion"] += trunc_usage.get(
                         "completion_tokens", 0
@@ -3376,7 +3491,7 @@ class QueueProcessor:
                         accumulated_tokens[
                             "authoritative_cache_read"
                         ] += trunc_usage.get("cache_read_tokens", 0)
-                        accumulate_authoritative_cost_usage(trunc_usage)
+                        accumulate_cost_usage(trunc_usage, estimated=False)
 
                 logger.warning(
                     f"Response truncated (stop_reason=length), "
@@ -3468,7 +3583,9 @@ class QueueProcessor:
                 completion_tokens += token_usage.get("completion_tokens", 0)
                 cache_creation_tokens += token_usage.get("cache_creation_tokens", 0)
                 cache_read_tokens += token_usage.get("cache_read_tokens", 0)
-                if not final_usage_estimated:
+                if final_usage_estimated:
+                    accumulate_cost_usage(token_usage, estimated=True)
+                else:
                     accumulated_tokens["authoritative_prompt"] += token_usage.get(
                         "prompt_tokens", 0
                     )
@@ -3481,7 +3598,7 @@ class QueueProcessor:
                     accumulated_tokens["authoritative_cache_read"] += token_usage.get(
                         "cache_read_tokens", 0
                     )
-                    accumulate_authoritative_cost_usage(token_usage)
+                    accumulate_cost_usage(token_usage, estimated=False)
 
                 # Finalize token I/O with actual counts
                 token_io = get_token_io_state()
@@ -3548,9 +3665,6 @@ class QueueProcessor:
                     )
                     self.session_stats["last_cost_model"] = (
                         priced_models[0] if len(priced_models) == 1 else "mixed"
-                    )
-                    self.session_stats["total_cost_usd"] = (
-                        self.session_stats.get("total_cost_usd", 0.0) + turn_cost
                     )
                 else:
                     self.session_stats["cost_usd"] = 0.0
@@ -4325,9 +4439,7 @@ class QueueProcessor:
                     "cost": {"amount": float(self.session_stats.get("total_cost_usd", 0.0) or 0.0), "currency": "USD"},
                     "_meta": {"estimated": bool(self.session_stats.get("input_tokens_estimated", False))},
                 })
-            publish_semantic(
-                self.renderer,
-                "turn_complete",
+            self._publish_turn_end(
                 input_tokens=self.session_stats.get("input_tokens", 0),
                 output_tokens=self.session_stats.get("output_tokens", 0),
                 tool_calls=self.tool_executor.take_executed_count(),
