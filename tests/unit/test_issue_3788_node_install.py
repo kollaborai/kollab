@@ -1,0 +1,110 @@
+"""Private Node runtime installation uses only a local archive server."""
+import hashlib
+import io
+import platform
+import tarfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from kollabor.llm import node_runtime as runtime
+
+
+@pytest.fixture
+def archive_server(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for name, content in (("bin/node", b"#!/bin/sh\necho v26.15.1\n"), ("bin/npm", b"#!/bin/sh\n")):
+            info = tarfile.TarInfo("node-v26.15.1-linux-x64/" + name)
+            info.mode = 0o755
+            info.size = len(content)
+            archive.addfile(info, io.BytesIO(content))
+    body = data.getvalue()
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(runtime, "_NODE_BASE_URL", f"http://127.0.0.1:{server.server_port}", raising=False)
+    monkeypatch.setattr(
+        runtime, "_NODE_CHECKSUMS", {"node-v26.15.1-linux-x64.tar.gz": hashlib.sha256(body).hexdigest()}, raising=False
+    )
+    yield tmp_path, requests, server
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
+def test_install_find_and_repeat(archive_server):
+    home, requests, _ = archive_server
+    node = runtime.install_node()
+    assert node == str(home / ".local/share/kollab/node/v26.15.1/bin/node")
+    assert runtime.find_node(search_path="", home=home, fixed_dirs=()) == node
+    assert runtime.find_npm(node, search_path="") == str(Path(node).parent / "npm")
+    assert runtime.install_node() == node
+    assert len(requests) == 1
+    assert runtime.find_node(search_path="", home=home, fixed_dirs=()) == node
+
+
+def test_system_node_wins(archive_server, tmp_path):
+    home, _, _ = archive_server
+    runtime.install_node()
+    system = tmp_path / "system"
+    system.mkdir()
+    node = system / "node"
+    node.write_text("#!/bin/sh\necho v20.0.0\n")
+    node.chmod(0o755)
+    assert runtime.find_node(search_path=str(system), home=home, fixed_dirs=()) == str(node)
+
+
+def test_checksum_failure_leaves_no_target(archive_server, monkeypatch):
+    home, _, _ = archive_server
+    monkeypatch.setitem(runtime._NODE_CHECKSUMS, "node-v26.15.1-linux-x64.tar.gz", "0" * 64)
+    with pytest.raises(runtime.NodeInstallError) as exc:
+        runtime.install_node()
+    assert exc.value.reason == "checksum"
+    assert not (home / ".local/share/kollab/node/v26.15.1").exists()
+    assert not list((home / ".local/share/kollab/node").glob(".tmp-*"))
+
+
+def test_offline(archive_server):
+    home, _, server = archive_server
+    server.shutdown()
+    server.server_close()
+    with pytest.raises(runtime.NodeInstallError) as exc:
+        runtime.install_node()
+    assert exc.value.reason == "offline"
+    assert not (home / ".local/share/kollab/node/v26.15.1").exists()
+
+
+def test_unsupported(archive_server, monkeypatch):
+    _, requests, _ = archive_server
+    monkeypatch.setattr(platform, "machine", lambda: "unknown")
+    with pytest.raises(runtime.NodeInstallError) as exc:
+        runtime.install_node()
+    assert exc.value.reason == "unsupported"
+    assert not requests
+
+
+def test_concurrent_installs_download_once(archive_server):
+    _, requests, _ = archive_server
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        nodes = list(pool.map(lambda _: runtime.install_node(), range(2)))
+    assert nodes[0] == nodes[1]
+    assert len(requests) == 1
