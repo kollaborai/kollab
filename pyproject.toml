@@ -72,7 +72,7 @@ classifiers = [
 
 dependencies = [
     "aiohttp>=3.10.11",
-    "httpx[http2]>=0.27.0",
+    "httpx[http2,socks]>=0.27.0",
     "kollabor-agent>=0.36.0",
     "kollabor-ai>=0.36.0",
     "kollabor-config>=0.36.0",
