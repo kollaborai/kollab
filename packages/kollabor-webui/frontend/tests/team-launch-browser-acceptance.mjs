@@ -268,6 +268,8 @@ async function main() {
     await page.keyboard.press("Enter");
     await assertFocusShade(page.getByRole("textbox", { name: "Folder path" }));
     await page.getByRole("button", { name: /Other demo/ }).click();
+    // The folder menu keeps the keyboard until it has faded out.
+    await page.getByRole("textbox", { name: "Folder path" }).waitFor({ state: "detached" });
     await assertFocusShade(page.locator("#team-launch-profile"));
     const launchButton = page.getByRole("button", { name: "Launch Team", exact: true });
     for (const theme of ["light", "dark"]) {
