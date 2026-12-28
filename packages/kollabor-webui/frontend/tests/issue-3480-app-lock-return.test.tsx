@@ -7,10 +7,10 @@ import { APP_HIDDEN_AT_KEY, setAuthenticatorForTests } from "@/phonelink/biometr
 
 describe("leaving the locked phone app without unlocking it (#3480)", () => {
   let root: Root;
-  let host: HTMLElement;
+  const host = document.body; // the lock lies next to the app
 
   const openApp = async () => {
-    root = createRoot(host);
+    root = createRoot(host.appendChild(document.createElement("div")));
     await act(async () => root.render(<PhoneAppSecurityBoundary>the app</PhoneAppSecurityBoundary>));
   };
   const closeApp = () => act(async () => root.unmount());
@@ -33,14 +33,13 @@ describe("leaving the locked phone app without unlocking it (#3480)", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.useFakeTimers({ toFake: ["Date"] });
     localStorage.setItem(APP_HIDDEN_AT_KEY, String(Date.now() - 10 * 60 * 1000));
-    host = document.body.appendChild(document.createElement("div"));
     await openApp();
     expect(host.textContent).toContain("Kollab is locked.");
     expect(covered()).toBe(false);
   });
   afterEach(async () => {
     await closeApp();
-    host.remove();
+    host.replaceChildren();
     localStorage.clear();
     setAuthenticatorForTests(null);
     vi.useRealTimers();
