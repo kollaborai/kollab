@@ -132,16 +132,18 @@ class MCPManager:
             raise ValueError(f"{self.config_path} must hold a JSON object")
         return config
 
-    def upsert_server(self, name: str, definition: Dict[str, Any]) -> Dict[str, Any]:
+    def upsert_server(self, name: str, definition: Dict[str, Any], *, new: bool = False) -> Dict[str, Any]:
         """Add or replace servers.<name>. The one writer Apps uses.
 
-        Validates with MCPIntegration's rules and keeps every other key.
+        Validates with MCPIntegration's rules and keeps every other key. ``new`` refuses a name that is in the
+        file already: another window may have saved a server under it since the caller looked.
 
         Returns:
             The saved entry with env values masked
 
         Raises:
-            ValueError: definition breaks the rules, or the settings file is not valid JSON
+            ValueError: definition breaks the rules, the name is taken (``new``), or the settings file is not
+                valid JSON
         """
         # ponytail: the validator is an instance method that never reads self, so borrow
         # it without building an MCPIntegration. Make it a module function next time
@@ -151,7 +153,10 @@ class MCPManager:
             raise ValueError("; ".join(errors))
         config = self._read_settings()
         entry = dict(definition)
-        config.setdefault("servers", {})[name] = entry
+        servers = config.setdefault("servers", {})
+        if new and name in servers:
+            raise ValueError(f"An MCP server named {name} is already set up.")
+        servers[name] = entry
         self._write_settings(config)
         logger.info(f"MCP server '{name}' saved")
         return _masked_entry(entry)

@@ -87,7 +87,7 @@ export default definePlugin(k => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 30000);
+  });
 
   it("typechecks the bundled Hello source against the generated declarations", () => {
     const root = mkdtempSync(join(scratch, "hello-source-types-"));
@@ -116,7 +116,7 @@ export default definePlugin(k => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 30000);
+  });
 
   it("rebuilds after source edits in watch mode", async () => {
     expect(existsSync(join(example, "package.json")), "web/package.json exists").toBe(true);
@@ -144,7 +144,7 @@ export default definePlugin(k => {
       await new Promise((done) => setTimeout(done, 500));
       rmSync(root, { recursive: true, force: true });
     }
-  }, 20000);
+  });
 
   it("builds a real external-React bundle with npm into a disposable directory", () => {
     expect(existsSync(join(example, "package.json")), "web/package.json exists").toBe(true);
@@ -165,7 +165,7 @@ export default definePlugin(k => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 30000);
+  });
 });
 
 describe("Hello template watch process cleanup", () => {

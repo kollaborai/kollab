@@ -184,6 +184,7 @@ export function AppSidebar({
   selectedEffort,
   onModelPick,
   onIdentityChange,
+  onAgentListOpen,
   onBundleChange,
   onWorkspaceChange,
   onApps,
@@ -251,6 +252,8 @@ export function AppSidebar({
   selectedEffort: string;
   onModelPick: (choice: ModelChoice) => void;
   onIdentityChange: (identity: string) => void;
+  /** A list of agents opens: New Session, its agent picker, or this whole sidebar on a phone. */
+  onAgentListOpen?: () => void;
   onBundleChange: (bundle: string) => void;
   onWorkspaceChange: (path: string) => void;
   onApps: () => void;
@@ -307,6 +310,9 @@ export function AppSidebar({
     [agents],
   );
   const [optionsOpen, setOptionsOpen] = useState(false);
+  useEffect(() => {
+    if (openMobile || optionsOpen) onAgentListOpen?.();
+  }, [openMobile, optionsOpen, onAgentListOpen]);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
@@ -651,6 +657,7 @@ export function AppSidebar({
                   choices={launchChoices}
                   value={selectedIdentity}
                   onChange={onIdentityChange}
+                  onOpen={onAgentListOpen}
                   folder={workspacePath.trim()}
                 />
                 <Label htmlFor="new-session-agent" className="text-muted-foreground text-xs font-normal">

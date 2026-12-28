@@ -2,7 +2,7 @@
 
 The web UI's session panel has three views beside Chat, Trajectory and Gallery. The first three show for a chat that has a folder; the Gallery shows for every chat. An attached remote session gets its workspace from the remote daemon. While that fact is being read, the panel explains that Code Editor, Git and Terminal are unavailable; they appear after the remote daemon reports its working directory.
 
-- **Code Editor**: file tree, Monaco editor with tabs and split panes, quick open, search. Markdown preview links to workspace `.md` and `.mdx` files open those files in the editor.
+- **Code Editor**: file tree, Monaco editor with tabs and split panes, quick open, search. Markdown preview links to workspace `.md` and `.mdx` files open those files in the editor. A file an agent names in chat, as inline code or as a Markdown link, is a link that opens it here, at the line when the message gives one (`src/app.ts:42`). Only files that exist in the agent's folder are links.
 - **Git**: status, stage, commit, branches, stash, log, diff. It sits beside the same editor panes.
 - **Terminal**: a real shell in the session's folder.
 - **Gallery**: the images sent to this agent and the tool outputs its work spilled to disk. See below.
@@ -163,3 +163,5 @@ the same daemon would refuse the request again.
 ## Worktrees
 
 The Code and Git views list the agent computer's linked Git worktrees in the folder selector, which can also browse any readable folder on that computer. A single delivered assignment that names an available linked worktree opens it initially. When no unique assignment is available, the daemon's folder opens first. Selecting a folder changes the editor and Git view; terminal shells still start in the daemon's folder.
+
+On a phone, Git opens with the list of changes. A tap on a file or a commit opens it and closes the list; the button beside the word **Git** shows the list again. The buttons that stage and unstage a file always show on a touch screen.
