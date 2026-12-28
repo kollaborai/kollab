@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.unit.test_issue_3071_contact_trust import AGENT, wire
+from tests.unit.test_issue_3071_contact_trust import wire
 from tests.unit.test_issue_3073_let_in_once import (
     _KNOCK,
     _SENDER,
