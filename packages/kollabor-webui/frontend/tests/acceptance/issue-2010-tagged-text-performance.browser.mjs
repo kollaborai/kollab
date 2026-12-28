@@ -78,9 +78,9 @@ try {
   }
   await fs.writeFile(
     path.join(outputDir, "result.json"),
-    `${JSON.stringify({ ...result, screenshot: screenshotError ? null : screenshot, ...(screenshotError && { screenshotError }) }, null, 2)}\n`,
+    `${JSON.stringify({ ...result, screenshot: screenshotError === undefined ? screenshot : null, ...(screenshotError !== undefined && { screenshotError }) }, null, 2)}\n`,
   );
-  console.log(`PASS #2010: final <x> tag rendered after ${result.openTagCount} openers in ${result.elapsedMs} ms; screenshot ${screenshotError ? "missing" : screenshot}`);
+  console.log(`PASS #2010: final <x> tag rendered after ${result.openTagCount} openers in ${result.elapsedMs} ms; screenshot ${screenshotError === undefined ? screenshot : "missing"}`);
 } finally {
   await browser?.close();
   await server?.close();
