@@ -144,13 +144,13 @@ try {
       await page.getByRole("contentinfo").getByRole("button", { name: "Close" }).click().catch(() => button("Close").last().click());
       await card.getByText("Setting Up Voice").waitFor();
       await inside(card, "the card");
+      await card.hover();
       const at = await inside(ring, "the ring");
       assert.ok(at.y < 80 && at.x > size.width / 2, `${where}: the ring is at the top right`);
       const drawn = await ring.locator(".voice-ring").boundingBox();
       for (const [side, length] of [["x", "width"], ["y", "height"]]) {
         assert.ok(Math.abs(drawn[side] + drawn[length] / 2 - at[side] - at[length] / 2) <= 0.5, `${where}: the ring is around its icon (${side})`);
       }
-      await card.hover();
       await shoot("4-card");
       await page.keyboard.press("Escape");
       await card.waitFor({ state: "detached" });
