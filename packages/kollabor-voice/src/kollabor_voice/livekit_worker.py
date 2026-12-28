@@ -14,7 +14,8 @@ over one stream, /voice/sessions/{id}/speech, that stays open for the room's lif
 Words spoken over a line cut it, and the next words tell the agent what was heard;
 its work goes on. A cough only pauses the line.
 
-Stdout carries one line, `WORKER_READY -`, once joined. SIGTERM stops it.
+Stdout carries `WORKER_WAITING` for each step of its models, then one line, `WORKER_READY -`, once joined. SIGTERM
+stops it.
 """
 
 from __future__ import annotations
@@ -62,7 +63,7 @@ STT_RATE = 16000
 STT_BATCH = 1600  # 100 ms, the KVA1 frame ceiling
 PLAY_RATE = 24000
 READINESS_POLL_S = 1.0
-READY_TIMEOUT_S = 1200
+READY_TIMEOUT_S = 1200  # without a new step; models that come closer may take hours
 PARENT_POLL_S = 1.0
 RECONNECT_S = 1.0
 AGENT_AWAY_S = 5.0  # words wait this long for the agent to be back, then the user is told
@@ -597,7 +598,8 @@ class Worker:
                 raise AdapterError("models_not_ready", ready.detail, ready.retryable)
             key = (ready.state, ready.bytes_done, ready.detail)
             if key != last:
-                last = key
+                last, deadline = key, time.monotonic() + READY_TIMEOUT_S
+                print("WORKER_WAITING", flush=True)  # the engine waits on
                 if ready.state == "downloading":
                     self.state(
                         "downloading",
