@@ -9,6 +9,15 @@ export type PhoneLinkState = {
 };
 export type PhoneLinkOffer = { id: string; name: string; expires_at: number; fingerprint: string; link: string; qr_svg: string };
 
+/** What the paired phone that asks is told, and the kinds of phone its relay can reach. */
+export type PhoneNotifications = {
+  platforms: string[];
+  on: boolean;
+  finished: boolean;
+  approval: boolean;
+  show_text: boolean;
+};
+
 const phoneLinkHeaders = (confirmationShown = false) => ({
   "X-Kollab-Client": "webui",
   ...(confirmationShown ? { "X-Kollab-Confirmation-Shown": "true" } : {}),
@@ -1490,6 +1499,25 @@ export class EngineApi {
         cache: "no-store",
       },
     );
+  }
+
+  phoneNotifications() {
+    return this.json<PhoneNotifications>("/phonelink/notifications", {
+      headers: phoneLinkHeaders(),
+      cache: "no-store",
+    });
+  }
+
+  /** Tell this phone from now on; null stops it. */
+  savePhoneNotifications(
+    entry: (Omit<PhoneNotifications, "platforms" | "on"> & { platform: string; token: string; key: string }) | null,
+  ) {
+    return this.json<{ on: boolean }>("/phonelink/notifications", {
+      method: entry ? "PUT" : "DELETE",
+      headers: phoneLinkHeaders(),
+      body: entry && JSON.stringify(entry),
+      cache: "no-store",
+    });
   }
 
   /** Hide a sidebar row for every client of this engine; resolves to the rows hidden now. */

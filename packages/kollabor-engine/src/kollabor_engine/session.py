@@ -22,13 +22,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, ClassVar, Dict, List, Optional
 
 from kollabor.state.remote import ReloadNeededError
 from kollabor.state.snapshots import ProfileSnapshot
 from kollabor_agent.voice_admission import validate_voice_admission_context
+from kollabor_ai.message_content import content_to_text
 from kollabor_ai.model_registry import supports_vision
 from kollabor_ai.session_naming import session_display_name
 from kollabor_config.config_utils import get_conversations_dir
@@ -40,6 +42,9 @@ from .history_store import anchor_digest, read_history_from_disk_async
 from .history_xml_tools import web_history
 from .hub_bridge import HubBridge
 from .session_context import SessionReadContext
+
+if TYPE_CHECKING:
+    from .phone_notify import PhoneNotifier
 
 logger = logging.getLogger(__name__)
 
@@ -155,8 +160,18 @@ def _permission_input_payload(tool_data: Dict[str, Any]) -> Dict[str, Any]:
     return {}
 
 
+def person_acted(session: "EngineSession", act: str) -> None:
+    """A person sent the message ``act``, answered the prompt ``act``, or did a "stop"."""
+    if EngineSession.phone_notifier is not None:
+        EngineSession.phone_notifier.person_acted(session.session_id, act)
+
+
 class EngineSession:
     """One conversation, backed by a headless kollab daemon."""
+
+    # Set while this engine serves paired phones (PhoneLink.start): every session tells it
+    # what happens in its chat, and it decides what a phone hears of (#3534).
+    phone_notifier: ClassVar[Optional["PhoneNotifier"]] = None
 
     def __init__(
         self,
@@ -1296,8 +1311,18 @@ class EngineSession:
             _run(), name=f"session-history-{self.session_id}"
         )
 
+    def _last_answer(self) -> str:
+        """What the agent said last, unless somebody wrote after it or the mirror is stale."""
+        if not self._history_refresh_failed:
+            for row in reversed(self.history):
+                text = content_to_text(row.get("content") or "")
+                if row.get("role") == "user" or (row.get("role") == "assistant" and text.strip()):
+                    return text if row["role"] == "assistant" else ""
+        return ""
+
     def _schedule_turn_completion_refresh(
-        self, turn_error: str, turn_error_fields: Dict[str, Any]
+        self, turn_error: str, turn_error_fields: Dict[str, Any],
+        event: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Refresh after turn completion without blocking daemon event reads."""
         if not turn_error:
@@ -1325,6 +1350,8 @@ class EngineSession:
                 if turn_error
                 else None
             )
+            if self.phone_notifier is not None:
+                self.phone_notifier.turn_ended(self, event or {}, bool(turn_error), self._last_answer())
 
         task = asyncio.create_task(
             update_turn_error(), name=f"session-turn-complete-{self.session_id}"
@@ -1390,6 +1417,10 @@ class EngineSession:
             admitted = await self.voice_admission("admit", context=origin_context)
             if admitted.get("admitted") is not True:
                 return {"accepted": False, "reason": "invalid voice admission capability"}
+        else:
+            # Before the daemon has it: a phone may lock while the answer is on its way.
+            request_id = request_id or uuid.uuid4().hex
+            person_acted(self, request_id)
         try:
             kwargs = {
                 "request_id": request_id,
@@ -1480,6 +1511,8 @@ class EngineSession:
         }
         if input_source is not None:
             batch_kwargs["input_source"] = input_source
+        for message in messages:
+            person_acted(self, message["request_id"])
         result = await submit(messages, **batch_kwargs)
         if not isinstance(result, dict):
             raise TypeError("state.send_message_batch expected a result dict")
@@ -1531,6 +1564,7 @@ class EngineSession:
         state = self.daemon.state
         if state is None:
             return
+        person_acted(self, "stop")
         if voice_turn_id is None:
             self._track_cancel_task(
                 state.cancel_current_request(), name=f"cancel-{self.session_id}"
@@ -1580,6 +1614,7 @@ class EngineSession:
         """Cancel only this admitted owner, without a current-turn fallback."""
         if self.daemon is None or self.daemon.rpc is None:
             return {"cancelled": False, "request_id": request_id}
+        person_acted(self, "stop")
         if request_id.startswith("goal-"):
             result = await self.daemon.rpc.call("state.cancel_goal_reply", {"reply_id": request_id})
             if not isinstance(result, dict) or not isinstance(result.get("cancelled"), bool):
@@ -1620,6 +1655,7 @@ class EngineSession:
         payload = {"tool_id": tool_id, "permission_id": permission_id, "control": response}
         if option_id is not None:
             payload = {"tool_id": tool_id, "permission_id": permission_id, "option_id": option_id}
+        person_acted(self, permission_id)
         try:
             result = await self.daemon.rpc.call(
                 PERMISSION_RESPONSE_RPC_METHOD,
@@ -1649,6 +1685,11 @@ class EngineSession:
             while True:
                 event = await queue.get()
                 etype = event.get("type")
+                if self.phone_notifier is not None:
+                    try:
+                        self.phone_notifier.on_event(self, event)
+                    except Exception as error:  # never at the cost of the chat, never its text
+                        logger.warning("phone notifier skipped a %s: %s", etype, type(error).__name__)
 
                 if etype == "error":
                     turn_error = str(event.get("message") or "") or "engine error"
@@ -1719,7 +1760,7 @@ class EngineSession:
                     # must clear stale permission prompts without waiting for
                     # a slow history RPC.
                     self._schedule_turn_completion_refresh(
-                        turn_error, turn_error_fields
+                        turn_error, turn_error_fields, event
                     )
                     turn_error = ""
                     turn_error_fields = {}
