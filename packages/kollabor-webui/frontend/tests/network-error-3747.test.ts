@@ -15,6 +15,7 @@ describe("unanswered requests", () => {
 
   it("keeps other errors and empty or non-ASCII messages", () => {
     expect(errorText(new Error("already running"))).toBe("Already running");
+    expect(errorText(new TypeError("Requested device not found"))).toBe("Requested device not found");
     expect(errorText("")).toBe("");
     expect(errorText(new ApiError("409: échec", 409, {}))).toBe("Échec");
   });
