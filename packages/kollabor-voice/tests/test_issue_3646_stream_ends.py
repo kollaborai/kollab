@@ -88,6 +88,6 @@ def test_room_can_read_final_frame_after_further_audio(ending):
     audio = SimpleNamespace(SpeechSegmenter=Segmenter)
     with (
         patch.dict("sys.modules", {"kollabor_voice.audio": audio}),
-        patch.object(kva, "pcm_from_bytes", side_effect=lambda payload: payload),
+        patch.object(kva, "pcm_from_bytes", side_effect=lambda payload: memoryview(payload).cast("f")),
     ):
         asyncio.run(exercise_ending(ending))
