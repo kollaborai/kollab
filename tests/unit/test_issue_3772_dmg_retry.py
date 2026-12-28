@@ -67,7 +67,8 @@ def test_dmg_creation_retries_in_shared_packaging_step(
     assert (
         calls.read_text().splitlines()
         == [
-            "create -volname Kollab Nightly -srcfolder /tmp/staging with spaces -ov -format UDZO dist/desktop/release test.dmg"
+            "create -volname Kollab Nightly -srcfolder /tmp/staging with spaces "
+            "-ov -format UDZO dist/desktop/release test.dmg"
         ]
         * expected_attempts
     )
