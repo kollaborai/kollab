@@ -2277,7 +2277,9 @@ class LocalStateService(StateService):
                     return False
                 if held_profile is not None:
                     self._profile_manager.hold_profile(held_profile)
-                restored_active = select(previous_profile_name, save=False)
+                restored_active = select(
+                    previous_profile_name, save=persist and remember
+                )
                 if restored_active is False:
                     return False
                 # The restoration now owns the selected profile too.
