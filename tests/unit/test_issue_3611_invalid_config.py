@@ -3,9 +3,9 @@
 import json
 
 import pytest
+from kollabor_engine.routes import mcp
 
 from kollabor_ai.profile_manager import ProfileManager
-from kollabor_engine.routes import mcp
 
 
 @pytest.fixture
