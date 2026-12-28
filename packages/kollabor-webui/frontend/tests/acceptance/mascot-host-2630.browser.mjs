@@ -61,6 +61,7 @@ try {
     await host.page.screenshot({ path: path.join(outputDir, "mascot-host-2630.png") });
   }
   assert.deepEqual(host.errors, []);
+  await host.page.close();
 
   assert.equal(browser.contexts().flatMap((context) => context.pages()).length, 0, "no page remains open before the skinned fixture");
   const skinned = await open("mascot-skinned-2630");
