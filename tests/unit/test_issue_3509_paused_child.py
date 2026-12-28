@@ -52,7 +52,11 @@ loop._watcher = unix_events._ThreadedChildWatcher()  # the one macOS uses
 loop.run_until_complete(asyncio.wait_for(main(), 10))
 """
 INSTALL = """
-from kollabor_config.child_wait import keep_loop_running_for_paused_children as keep
+try:
+    from kollabor_config.child_wait import keep_loop_running_for_paused_children as keep
+except ImportError:
+    # The module is absent when this regression test is run against the base.
+    keep = lambda: None
 real = sys.platform, sys.version_info
 sys.platform, sys.version_info = "darwin", (3, 14, 9)
 keep()
