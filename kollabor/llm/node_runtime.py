@@ -13,7 +13,6 @@ import re
 import shutil
 import stat
 import subprocess
-import sys
 import tarfile
 import tempfile
 import urllib.error
@@ -29,11 +28,11 @@ _VERSION = re.compile(r"v?(\d+)(?:\.(\d+))?(?:\.(\d+))?")
 
 
 def _exe_name(name: str) -> str:
-    return name + ".exe" if sys.platform == "win32" and name == "node" else name
+    return name + ".exe" if platform.system() == "Windows" and name == "node" else name
 
 
 def _usable(path: Path) -> bool:
-    return path.is_file() and os.access(path, os.X_OK)
+    return path.is_file() and (platform.system() == "Windows" or os.access(path, os.X_OK))
 
 
 def _version_key(name: str) -> tuple[int, int, int]:
@@ -88,7 +87,10 @@ def find_node(
     candidates = [Path(entry) for entry in path.split(os.pathsep) if entry]
     candidates += _managed_dirs(home)
     candidates += [Path(entry) for entry in fixed_dirs]
-    candidates.append(home / ".local/share/kollab/node" / NODE_VERSION / ("" if sys.platform == "win32" else "bin"))
+    candidates.append(
+        home / ".local/share/kollab/node" / NODE_VERSION
+        / ("" if platform.system() == "Windows" else "bin")
+    )
     seen: set[Path] = set()
     for directory in candidates:
         if directory in seen:
@@ -102,7 +104,7 @@ def find_node(
 
 def find_npm(node_path: str = "", search_path: str | None = None) -> str:
     """Return npm next to the given node, else on the PATH, else ""."""
-    names = ("npm.cmd", "npm") if sys.platform == "win32" else ("npm",)
+    names = ("npm.cmd", "npm") if platform.system() == "Windows" else ("npm",)
     if node_path:
         for name in names:
             sibling = Path(node_path).parent / name
@@ -178,7 +180,11 @@ def install_node() -> str:
                 else:
                     with tarfile.open(download, "r:gz") as archive:
                         archive.extractall(unpacked, filter="data")
-                extracted = unpacked / archive_name.removesuffix(".tar.gz").removesuffix(".zip")
+                extracted = (
+                    unpacked
+                    if suffix == "zip"
+                    else unpacked / archive_name.removesuffix(".tar.gz")
+                )
                 if not _usable(extracted / relative_node):
                     raise NodeInstallError("failed")
                 # A small Linux system can lack a library that this build needs; find_node() would skip it in silence.
