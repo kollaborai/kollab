@@ -209,6 +209,9 @@ def _cli_main():
     # Only app commands need Kollab's runtime state; the relay is a standalone
     # artifact, and importing this module must not change its host process.
     _prepare_runtime_namespace()
+    from kollabor_config.child_wait import keep_loop_running_for_paused_children
+
+    keep_loop_running_for_paused_children()
     # Kill switch (spec section 1, "Waiters"): keep argv and the full
     # environment before anything pops KOLLAB_SERVICE or the detached flag,
     # then hold, refuse or wait when this folder is halted.

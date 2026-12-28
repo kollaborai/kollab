@@ -110,3 +110,8 @@ Put extra entries in `~/.kollab/apps.json` with the same shape as the bundled
 catalog (`bundles/data/apps.json`, schema in `docs/specs/apps-marketplace.md`).
 An entry with the same kind and id replaces the bundled one. Check it with
 `python scripts/validate_apps.py`.
+
+The runtime also provides a private, checksum-verified Node.js installer for
+future integration. It stores the pinned release in Kollab's local data directory
+without changing PATH or shell configuration. Existing Node.js installations
+remain preferred. The installer is not yet connected to the Apps screen.
