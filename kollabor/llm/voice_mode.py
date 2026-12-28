@@ -41,6 +41,7 @@ ANSWER_REMINDER = (
     "If their line was not for you, answer with a single period instead."
 )
 NOT_ON = "Voice mode is off. Answer in writing."
+PAUSED_LINE = "I paused at my spend limit. Please look at the screen."
 SAID = "Said. If nothing is left to do or to write, answer with a single period."
 
 
@@ -119,6 +120,11 @@ class VoiceMode:
         self._quiet = quiet is True or str(quiet).strip().lower() == "true"  # an XML attribute is text
         self._reminded = self._owes = False
         return None
+
+    def paused(self, *, cut: bool = False) -> None:
+        """The agent waits for its spend limit (#2168). Say so when that cuts its work, and to words said then."""
+        if cut or self._owes:
+            self.say(PAUSED_LINE)
 
     def said_it_all(self, round_results: Sequence[Any]) -> bool:
         """The round ended on a line that was said, and the agent did not say that more comes."""

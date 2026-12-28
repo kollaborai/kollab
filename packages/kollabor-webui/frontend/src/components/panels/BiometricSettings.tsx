@@ -3,6 +3,7 @@ import { Switch } from "@/components/ui/switch";
 import {
   biometricLabel,
   readBiometricSettings,
+  requireUnlock,
   saveBiometricSettings,
   type BiometricLabel,
   type BiometricSettings,
@@ -11,6 +12,7 @@ import {
 export function BiometricSettingsPanel() {
   const [settings, setSettings] = useState(() => readBiometricSettings(true));
   const [label, setLabel] = useState<BiometricLabel>("Face ID");
+  const [refused, setRefused] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -20,7 +22,17 @@ export function BiometricSettingsPanel() {
     return () => { active = false; };
   }, []);
 
-  const update = (key: keyof BiometricSettings, checked: boolean) => {
+  const update = async (key: keyof BiometricSettings, checked: boolean) => {
+    setRefused(false);
+    if (!checked) {
+      // Otherwise whoever holds the open phone could take its protection away for good (#3667).
+      try {
+        await requireUnlock("Turn off this protection");
+      } catch {
+        setRefused(true);
+        return;
+      }
+    }
     const next = { ...settings, [key]: checked };
     setSettings(next);
     saveBiometricSettings(next);
@@ -43,7 +55,7 @@ export function BiometricSettingsPanel() {
             aria-label={`Require ${label}`}
             aria-describedby="biometric-app-lock-description"
             checked={settings.requireAppUnlock}
-            onCheckedChange={(checked) => update("requireAppUnlock", checked)}
+            onCheckedChange={(checked) => void update("requireAppUnlock", checked)}
           />
         </div>
         <div className="flex min-h-16 items-center justify-between gap-5 px-1 py-3">
@@ -57,9 +69,10 @@ export function BiometricSettingsPanel() {
             aria-label={`Require ${label} to Approve Commands`}
             aria-describedby="biometric-approval-description"
             checked={settings.requireCommandApproval}
-            onCheckedChange={(checked) => update("requireCommandApproval", checked)}
+            onCheckedChange={(checked) => void update("requireCommandApproval", checked)}
           />
         </div>
+        {refused ? <p role="status" className="text-muted-foreground px-1 text-xs">{label} is needed to turn this off.</p> : null}
       </div>
     </section>
   );

@@ -31,6 +31,9 @@ what you did not. A cough or a short noise only pauses it; after 2 s it carries 
 "stop" to end the work, and "bye" to end voice. When a line was not for it, such as the
 TV, it stays silent and nothing shows up in the chat.
 
+At its [spend limit](spend-limit.md) the agent says that it paused, and says it again when you
+talk to it. Raise the limit on the screen and it goes on with what you asked.
+
 The buttons at the end of the message box are the whole voice screen. The
 microphone stays in its place and shows what voice does:
 
@@ -449,6 +452,11 @@ failed VibeVoice inference is shown as an error and never silently becomes
 Kokoro. Both engines return waveform samples to the same serialized speaker
 queue. Cancellation and ownership changes still suppress late synthesis. The
 VibeVoice worker never plays audio itself or changes the Codex speech hook.
+
+VibeVoice speaks in the voice of a recording: before each sentence it gets the sound and the words of that recording.
+A sentence that begins like the recording can pull it over, and then it reads out the recording instead. The worker
+sees at which word the model looks and stops it in less than a second. Then it says "Sorry," and the sentence again: with
+a word in front it no longer begins like the recording (#3702).
 
 Dependencies, voice presets and default weights download on first use and are
 cached. Heavy libraries stay out of the main Kollab process. Custom model

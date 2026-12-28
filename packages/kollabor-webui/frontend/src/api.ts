@@ -14,7 +14,12 @@ const phoneLinkHeaders = (confirmationShown = false) => ({
   ...(confirmationShown ? { "X-Kollab-Confirmation-Shown": "true" } : {}),
 });
 
+/** An agent's spend limit (#2168): whole dollars or null for none, and what its chat used of it. */
+export type SpendLimit = { limit_usd: number | null; used_usd: number; price_known: boolean; paused: boolean };
+
 export type Session = {
+  /** Missing or null: an older agent, or one that brings its own harness. */
+  spend_limit?: SpendLimit | null;
   /** A start that asked for the agent's last pick (#2312): the pick, and `error` when it did not apply. */
   /** Set by a pick that applied but could not be saved, so a restart would lose it (#2312). */
   pick_save_warning?: string;
@@ -2029,6 +2034,13 @@ export class EngineApi {
     );
   }
 
+  setSpendLimit(sessionId: string, limitUsd: number | null) {
+    return this.json<SpendLimit>(`/sessions/${encodeURIComponent(sessionId)}/spend-limit`, {
+      method: "PUT",
+      body: JSON.stringify({ limit_usd: limitUsd }),
+    });
+  }
+
   setApprovalMode(sessionId: string, mode: string) {
     return this.json<{ ok: boolean; mode?: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/permissions/mode`,
@@ -2178,10 +2190,16 @@ export class EngineApi {
 
   /** What New Session may start in one folder (empty: the engine's own).
    * `available` / `active` are that folder's only: a gem running in another folder is free here. */
-  listLaunchPool(workspace = "", signal?: AbortSignal) {
-    const query = new URLSearchParams({ refresh: "true" });
+  listLaunchPool(workspace = "", signal?: AbortSignal, refresh = true) {
+    const query = new URLSearchParams(refresh ? { refresh: "true" } : {});
     if (workspace) query.set("workspace", workspace);
     return this.json<AgentPoolResponse>(`/agents?${query}`, signal ? { signal } : undefined);
+  }
+
+  /** Both lists for the background poll, as the engine has them: it reads the computer's agents again every few seconds.
+   * What a person does asks for new lists instead: with `refresh`, or with the two calls above. */
+  pollAgents(workspace = "", signal?: AbortSignal, refresh = false) {
+    return Promise.all([this.listAgentPool(refresh, signal), this.listLaunchPool(workspace, signal, refresh)]);
   }
 
   /** Every roster the folder can draw from (its own project rosters included), and files that failed to load. */
