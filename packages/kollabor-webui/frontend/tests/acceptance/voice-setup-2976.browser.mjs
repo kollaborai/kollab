@@ -137,7 +137,6 @@ try {
       const corner = await button("Close").evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ x, y }) => ({ x, y })));
       await button("Close").nth(corner.indexOf([...corner].sort((a, b) => a.y - b.y)[0])).click();
       await card.getByText("Setting Up Voice").waitFor();
-      await page.mouse.move(1, size.height / 2); // on a phone the ring is where the X was
       await card.waitFor({ state: "detached", timeout: 15_000 });
       await button("Voice setup").click();
       await page.getByText("2.2 of 5.0 GB").waitFor();
