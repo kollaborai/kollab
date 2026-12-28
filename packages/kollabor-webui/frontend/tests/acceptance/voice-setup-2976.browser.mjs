@@ -141,7 +141,7 @@ try {
       await page.getByText("2.2 of 5.0 GB").waitFor();
 
       // Closed: the card shows where it went, and the microphone has the ring too.
-      await page.getByRole("contentinfo").getByRole("button", { name: "Close" }).click().catch(() => button("Close").last().click());
+      await button("Close").last().click();
       await card.getByText("Setting Up Voice").waitFor();
       await inside(card, "the card");
       await card.hover();
