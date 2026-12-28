@@ -115,12 +115,16 @@ _CONNECT_OFFER_TURN_REFUSAL = (
 _CONNECT_OFFER_RELAY_UNAUTHORIZED = (
     "Relay denied authorization. Reconnect the network owner."
 )
+_CONNECT_OFFER_DIRECTORY_REFUSAL = (
+    "The private network directory could not be opened. Check its access and try again."
+)
 _CONNECT_OFFER_SAFE_REFUSALS = frozenset(
     {
         _CONNECT_OFFER_LOCAL_UNAUTHORIZED,
         _CONNECT_OFFER_COORDINATOR_REFUSAL,
         _CONNECT_OFFER_TURN_REFUSAL,
         _CONNECT_OFFER_RELAY_UNAUTHORIZED,
+        _CONNECT_OFFER_DIRECTORY_REFUSAL,
     }
 )
 
@@ -1278,6 +1282,33 @@ def _destination_directory(client, owner_key: bytes, workspace_id: str) -> Priva
         path.replace(path.with_name(f"private-directory.{int(time.time())}.replaced"))
         _LOGGER.warning("set aside a private directory pinned to another network's owner")
         return PrivateDirectory(path, owner_public_key=owner_key, workspace_id=workspace_id)
+
+
+def _issuer_owner_key(manager, designation: str, client) -> tuple[str, str]:
+    """Open the directory with its existing local owner, if its key remains."""
+    current_private, current_public = manager.get_or_create_keypair(designation)
+    path = client.state_dir / "private-directory.json"
+    try:
+        PrivateDirectory(path, owner_public_key=bytes.fromhex(current_public),
+                         workspace_id=client.state.workspace_id)
+        return current_private, current_public
+    except OwnerMismatchError:
+        pass
+
+    storage = manager._storage
+    for key_path in storage._keys_dir.iterdir():
+        if key_path.suffix != ".key":
+            continue
+        # A read failure must not be mistaken for a missing owner key.
+        key = SigningKey(key_path.read_bytes())
+        public = bytes(key.verify_key)
+        try:
+            PrivateDirectory(path, owner_public_key=public, workspace_id=client.state.workspace_id)
+        except OwnerMismatchError:
+            continue
+        return key.encode().hex(), public.hex()
+    _destination_directory(client, bytes.fromhex(current_public), client.state.workspace_id)
+    return current_private, current_public
 
 
 def _destination_state_matches_invite(client, invite: dict[str, str]) -> bool:
@@ -2560,9 +2591,7 @@ class EnrollmentIssuer:
         ):
             raise EnrollmentProtocolError("conflict")
         try:
-            owner_private_hex, owner_public_hex = manager.get_or_create_keypair(
-                designation
-            )
+            owner_private_hex, owner_public_hex = _issuer_owner_key(manager, designation, client)
             room_fingerprint = hashlib.sha256(
                 b"kollab-relay-enrollment-recovery-room-v1\0"
                 + bytes.fromhex(client.state.room)
@@ -2842,13 +2871,15 @@ class EnrollmentIssuer:
             or client.state.origin != client.status().get("origin")
         ):
             return 0
+        if not (client.state_dir / "private-directory.json").exists():
+            return 0
         bridge = self.bridge
         manager = getattr(getattr(bridge, "plugin", None), "_dns_identity", None)
         designation = getattr(bridge.identity, "identity", None)
         if manager is None or not isinstance(designation, str):
             return 0
         try:
-            _private_key, current_owner_key = manager.get_or_create_keypair(designation)
+            _private_key, current_owner_key = _issuer_owner_key(manager, designation, client)
             issuer_workspace_id = client.state.workspace_id
             room_fingerprint = hashlib.sha256(
                 b"kollab-relay-enrollment-recovery-room-v1\0" + bytes.fromhex(client.state.room)
@@ -3135,9 +3166,14 @@ class EnrollmentIssuer:
             raise EnrollmentProtocolError(
                 "unauthorized", refusal=_CONNECT_OFFER_COORDINATOR_REFUSAL
             )
-        # The issuing agent's key owns its private network; the discovery
-        # domain only locates the relay.
-        owner_private_hex, owner_public_hex = manager.get_or_create_keypair(designation)
+        # Open the directory before advertising a code so failures are visible.
+        try:
+            owner_private_hex, owner_public_hex = _issuer_owner_key(manager, designation, client)
+        except Exception as exc:
+            _LOGGER.warning("device enrollment directory failed (%s)", type(exc).__name__)
+            raise EnrollmentProtocolError(
+                "unauthorized", refusal=_CONNECT_OFFER_DIRECTORY_REFUSAL
+            ) from exc
         issuer_principal_id = public_key_id(bytes.fromhex(owner_public_hex))
 
         offer_id = secrets.token_hex(16)
@@ -3318,11 +3354,22 @@ class EnrollmentIssuer:
         bridge = self.bridge
         client = bridge.commands.client
         store = EnrollmentDelegationStore(bridge.owner.state_dir / "enrollment-delegations.json")
-        directory = PrivateDirectory(
-            client.state_dir / "private-directory.json",
-            owner_public_key=bytes(offer.owner_signing_key.verify_key),
-            workspace_id=client.state.workspace_id,
-        )
+        try:
+            directory = PrivateDirectory(
+                client.state_dir / "private-directory.json",
+                owner_public_key=bytes(offer.owner_signing_key.verify_key),
+                workspace_id=client.state.workspace_id,
+            )
+        except Exception as exc:
+            _LOGGER.warning("device enrollment worker failed (%s)", type(exc).__name__)
+            offer.envelope_key.wipe()
+            try:
+                store.revoke(offer.human_action_id)
+            except Exception:
+                pass
+            self._offers.pop(offer.offer_id, None)
+            self._tasks.pop(offer.offer_id, None)
+            return
         relay_signing_key = client._store.key
         claim_ids = {"request": secrets.token_hex(16), "proof": secrets.token_hex(16)}
         challenge_token = ""
@@ -3965,8 +4012,9 @@ class EnrollmentIssuer:
                     return
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
             # Do not expose codes, proof tokens, paths, or raw protocol errors.
+            _LOGGER.warning("device enrollment worker failed (%s)", type(exc).__name__)
             return
         finally:
             if live_request is not None:
