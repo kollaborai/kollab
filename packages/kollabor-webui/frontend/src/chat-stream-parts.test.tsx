@@ -502,7 +502,7 @@ describe("chat stream part recovery", () => {
         </PermissionRecovery>,
       );
       await clickButton(ui, "Load full row");
-      await vi.waitFor(() => expect(ui.host.textContent).toContain("Permission required: terminal"));
+      await vi.waitFor(() => expect(ui.host.textContent).toContain("Permission required: Run · pytest -q full authorization details"));
 
       expect(ui.host.textContent).toContain(fullArgs.command);
       expect(Array.from(ui.host.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Stop")).toBe(true);
@@ -589,7 +589,7 @@ describe("chat stream part recovery", () => {
         </PermissionRecovery>,
       );
       await clickButton(ui, "Expand full part");
-      await vi.waitFor(() => expect(ui.host.textContent).toContain("Permission required: terminal"));
+      await vi.waitFor(() => expect(ui.host.textContent).toContain("Permission required: Run · pytest -q nested part details"));
       expect(ui.host.textContent).toContain(fullArgs.command);
       expect(Array.from(ui.host.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Stop")).toBe(true);
 
@@ -768,7 +768,7 @@ describe("chat stream part recovery", () => {
           </PermissionRecovery>,
         );
         await clickButton(ui, recoveryPath === "whole-row page" ? "Load full row" : "Expand full part");
-        await vi.waitFor(() => expect(ui.host.textContent).toContain("Permission required: terminal"));
+        await vi.waitFor(() => expect(ui.host.textContent).toContain("Permission required: Run · pytest -q still pending"));
         expect(Array.from(ui.host.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Stop")).toBe(true);
 
         if (recoveryPath === "whole-row page") {

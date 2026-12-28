@@ -30,6 +30,7 @@ import {
   ReasoningText,
   ReasoningTrigger,
 } from "@/components/assistant-ui/reasoning";
+import { OpenPanelContext, ProviderUnavailableNotice } from "@/components/assistant-ui/provider-unavailable";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import {
   ToolGroupContent,
@@ -50,6 +51,7 @@ import { agentStatus, roleNameFromBundles } from "@/components/panels/panel-mode
 import { Button } from "@/components/ui/button";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { cn } from "@/lib/utils";
+import { beforeProviderUnavailable } from "@/provider-readiness";
 import {
   loadComposerAttachments,
   loadComposerDraft,
@@ -74,10 +76,11 @@ import {
 import { useRoomVoiceMode, useVoiceRoomLive, VoiceRoomBar } from "@/voice/voice-room";
 import { usePendingPermissionCancellation } from "@/permission-cancellation";
 import { isBiometricApprovalRequiredError } from "@/phonelink/biometric";
-import { PermissionResponseContext, type PermissionArgs } from "@/components/PermissionTool";
+import { PermissionResponseContext, permissionSummary, type PermissionArgs } from "@/components/PermissionTool";
 import { imageAttachmentAdapter, toInputAttachments } from "@/image-attachment";
 import { useChatStore, WEB_INPUT_PREFIX, type ConnectionState } from "@/chat-store";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { touchFirst } from "@/utils/touch-first";
 import { isGoalText, newGoalReplyId } from "@/utils/goal-cancel";
 import { threadBanner, useOlderBanner } from "@/history-banner";
 import { newInputId, type ChatRow, type InputRequest } from "@/chat-stream";
@@ -226,8 +229,6 @@ export type ThreadProps = {
   queuePanel?: ReactNode | undefined;
   /** A notice drawn just above the queue, such as a ringing knock (#3037). */
   composerNotice?: ReactNode | undefined;
-  /** A harness session takes no Send Now: it steers a message into its running turn. */
-  harness?: boolean | undefined;
 };
 
 
@@ -348,9 +349,6 @@ export function resolveSessionSkills(
   };
 }
 
-/** Whether the session takes Send Now. A harness session does not. */
-const SendNowAllowedContext = createContext(true);
-
 /**
  * The new-chat layout (a centered composer and the welcome) shows for an empty chat whose stream
  * is open. While the stream connects the rows are not known yet, so the chat keeps the docked
@@ -379,14 +377,13 @@ export const Thread: FC<ThreadProps> = ({
   draftKey,
   queuePanel,
   composerNotice,
-  harness = false,
 }) => {
   const store = useChatStore();
   const isEmpty = !store.awaitingSnapshot && isNewChatView(store.rows, store.connection);
 
   return (
-    <SendNowAllowedContext.Provider value={!harness}>
-      <ThreadComponentsContext.Provider value={components}>
+    <ThreadComponentsContext.Provider value={components}>
+      <OpenPanelContext.Provider value={onOpenPanel}>
         <ThreadRoot
           isEmpty={isEmpty}
           agents={agents}
@@ -400,8 +397,8 @@ export const Thread: FC<ThreadProps> = ({
           queuePanel={queuePanel}
           composerNotice={composerNotice}
         />
-      </ThreadComponentsContext.Provider>
-    </SendNowAllowedContext.Provider>
+      </OpenPanelContext.Provider>
+    </ThreadComponentsContext.Provider>
   );
 };
 
@@ -686,9 +683,7 @@ const Composer: FC<{
   const permissionStop = usePendingPermissionCancellation();
   const respondToPermission = useContext(PermissionResponseContext);
   const store = useChatStore();
-  const sendNowAllowed = useContext(SendNowAllowedContext);
-  // The store always exposes sendNow; only a harness session turns Send Now off.
-  const sendsNowAvailable = typeof store.sendNow === "function" && sendNowAllowed;
+  const sendsNowAvailable = typeof store.sendNow === "function";
   // The submit under way came from Cmd/Ctrl+Enter: the message goes at once.
   const submitSendsNow = useRef(false);
   const composerEmpty = useAuiState((s) => s.composer.isEmpty);
@@ -714,6 +709,15 @@ const Composer: FC<{
   const [busySubmitError, setBusySubmitError] = useState<string | null>(null);
   const [queuedForApproval, setQueuedForApproval] = useState(false);
   const pendingApprovalSeen = useRef(false);
+  const [visibleApproval, setVisibleApproval] = useState<string | null>(null);
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; visible: boolean }>).detail;
+      setVisibleApproval((current) => detail.visible ? detail.id : current === detail.id ? null : current);
+    };
+    window.addEventListener("permission-card-visibility", listener);
+    return () => window.removeEventListener("permission-card-visibility", listener);
+  }, []);
 
   useLayoutEffect(() => {
     let cancelled = false;
@@ -1272,7 +1276,7 @@ const Composer: FC<{
     openPanelFromComposer(event);
     if (event.defaultPrevented) return;
     event.preventDefault();
-    void sendThroughStore(submitSendsNow.current && sendNowAllowed);
+    void sendThroughStore(submitSendsNow.current && sendsNowAvailable);
   };
 
   const stopRun = () => {
@@ -1780,7 +1784,7 @@ const Composer: FC<{
             {busySubmitError}
           </p>
         ) : null}
-        {pendingApproval.length === 1 ? (
+        {pendingApproval.length === 1 && (queuedForApproval || visibleApproval !== pendingApproval[0].id) ? (
           <section
             data-slot="pending-approval-dock"
             aria-label="Pending approval"
@@ -1788,7 +1792,7 @@ const Composer: FC<{
           >
             <div className="min-w-[11rem] flex-1 text-xs">
               <p className="font-medium text-foreground">
-                Permission required: {pendingApproval[0].args.tool_name || "tool"}
+                Permission required: {permissionSummary(pendingApproval[0].args)}
               </p>
               {queuedForApproval ? (
                 <p role="status" aria-live="polite" className="text-muted-foreground">
@@ -1895,7 +1899,7 @@ export function ComposerDock({
               rows={1}
               // The box sizes itself to its placeholder too: an empty one stays one line, the placeholder clipped.
               maxRows={composerText ? undefined : 1}
-              autoFocus
+              autoFocus={!touchFirst()}
               enterKeyHint="send"
               aria-label={label}
               addAttachmentOnPaste={attachmentsEnabled}
@@ -2189,7 +2193,7 @@ const AssistantMessage: FC = () => {
       >
         {isEmptyReply && rowStatus !== "running" && rowStatus !== "streaming" ? (
           <p data-slot="aui_empty-reply-notice" role="status" className="text-muted-foreground">
-            The model sent an empty reply.
+            {rowStatus === "cancelled" ? "Stopped before the agent answered." : "The model sent an empty reply."}
           </p>
         ) : null}
         <MessagePrimitive.GroupedParts
@@ -2252,11 +2256,21 @@ const AssistantMessage: FC = () => {
                   );
                 }
                 const preview = chatStreamContentPreviewFromMetadata(part.providerMetadata, "text");
-                const renderText = (text: string) => (
+                const plainText = (text: string) => (
                   <TextMessagePartProvider text={text}>
                     <PluginTaggedText text={text} />
                   </TextMessagePartProvider>
                 );
+                const withNotice = (text: string) => {
+                  const before = rowStatus === "failed" ? beforeProviderUnavailable(text) : null;
+                  return before === null ? null : (
+                    <>
+                      {before ? plainText(before) : null}
+                      <ProviderUnavailableNotice />
+                    </>
+                  );
+                };
+                const renderText = (text: string) => withNotice(text) ?? plainText(text);
                 return preview && rowStatus === "streaming" ? (
                   <ChatStreamStreamingContent
                     marker={preview}
@@ -2268,7 +2282,7 @@ const AssistantMessage: FC = () => {
                   <ChatStreamContentPreview key={chatStreamContentIdentity(preview)} marker={preview}>
                     {renderText}
                   </ChatStreamContentPreview>
-                ) : <PluginTaggedText text={part.text} />;
+                ) : withNotice(part.text) ?? <PluginTaggedText text={part.text} />;
               }
               case "reasoning": {
                 const preview = chatStreamContentPreviewFromMetadata(part.providerMetadata, "reasoning");
