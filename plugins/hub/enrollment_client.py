@@ -1299,8 +1299,13 @@ def _issuer_owner_key(manager, designation: str, client) -> tuple[str, str]:
     for key_path in storage._keys_dir.iterdir():
         if key_path.suffix != ".key":
             continue
-        # A read failure must not be mistaken for a missing owner key.
-        key = SigningKey(key_path.read_bytes())
+        # A read failure must not be mistaken for a missing owner key, but an
+        # unrelated malformed key must not block finding the valid one.
+        key_bytes = key_path.read_bytes()
+        try:
+            key = SigningKey(key_bytes)
+        except ValueError:
+            continue
         public = bytes(key.verify_key)
         try:
             PrivateDirectory(path, owner_public_key=public, workspace_id=client.state.workspace_id)
