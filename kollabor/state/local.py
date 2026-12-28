@@ -3475,6 +3475,14 @@ class LocalStateService(StateService):
         llm = self._llm_service
         if llm is None:
             raise ValueError("llm service not available")
+        revoke = getattr(llm, "_revoke_granted_tools_for_reset", None)
+        if callable(revoke):
+            import inspect
+
+            result = revoke()
+            if inspect.isawaitable(result):
+                await result
+
         # Best-effort: save current conversation before clearing.
         conv_mgr = getattr(llm, "conversation_manager", None)
         if conv_mgr is not None:
