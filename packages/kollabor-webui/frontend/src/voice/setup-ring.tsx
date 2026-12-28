@@ -63,6 +63,8 @@ export function VoiceSetupRing({ className }: { className?: string }) {
           variant="ghost"
           aria-label={ready || stopped ? says : `Voice setup, ${Math.floor(100 * shareOf(status))} percent`}
           data-testid="voice-setup-ring"
+          onPointerEnter={() => { if (card) setup.hold(true); }}
+          onPointerLeave={() => setup.hold(false)}
           className={cn("relative size-8 rounded-full p-0", className)}
         >
           {ready ? <TickCircleFilled className="text-highlight size-5" aria-hidden="true" />

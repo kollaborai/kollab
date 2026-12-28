@@ -133,7 +133,8 @@ errors the engine asks pypi.org for a page, which it downloads from anyway.
 
 - If voice is not on the computer and the microphone is pressed, then the page opens and the download runs.
 - If somebody opens Settings > Voice without pressing the microphone, then nothing downloads until Set Up Voice is pressed.
-- If the page is closed, then the card shows for 4 seconds; if the pointer is on it, then it stays.
+- If the page is closed, then the card shows for 4 seconds; if the pointer is on it or on the ring, then it stays, and if the
+  pointer reaches it while it fades, then it comes back.
 - If the setup is paused, then the download ends within three seconds, and nothing starts it again by itself: no press of
   the microphone, no reload, no restart.
 - If the internet drops, then the ring says so and the setup tries again; if it is back, then it goes on.
