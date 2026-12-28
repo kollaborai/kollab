@@ -62,6 +62,7 @@ try {
   }
   assert.deepEqual(host.errors, []);
 
+  assert.equal(browser.contexts().flatMap((context) => context.pages()).length, 0, "no page remains open before the skinned fixture");
   const skinned = await open("mascot-skinned-2630");
   await skinned.page.waitForFunction(() => typeof window.__skinnedFixtureRun === "function", null, { timeout: 60_000 });
   const stats = await skinned.page.evaluate(() => window.__skinnedFixtureRun());
