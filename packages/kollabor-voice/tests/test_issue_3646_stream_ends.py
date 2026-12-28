@@ -91,3 +91,30 @@ def test_room_can_read_final_frame_after_further_audio(ending):
         patch.object(kva, "pcm_from_bytes", side_effect=lambda payload: memoryview(payload).cast("f")),
     ):
         asyncio.run(exercise_ending(ending))
+
+
+def test_stream_drain_is_bounded_and_service_shutdown_cancels_it():
+    async def scenario(cancel):
+        ipc = AudioIPC(SimpleNamespace())
+        server_sock, client_sock = socket.socketpair()
+        reader, writer = await asyncio.open_connection(sock=server_sock)
+        task = asyncio.create_task(ipc.handle(reader, writer))
+        client_reader, client_writer = await asyncio.open_connection(sock=client_sock)
+        try:
+            client_writer.write(kva.control(kva.END, 0))
+            await client_writer.drain()
+            result = await kva.read_frame(client_reader)
+            assert kva.parse_control(result[3])["code"] == "invalid_audio"
+            assert await client_reader.read() == b""
+            if cancel:
+                await asyncio.wait_for(ipc.close(), 0.5)
+                assert task.cancelled()
+            else:
+                await asyncio.wait_for(task, 2)
+            assert not ipc.streams
+        finally:
+            client_writer.close()
+            await client_writer.wait_closed()
+
+    asyncio.run(scenario(False))
+    asyncio.run(scenario(True))
