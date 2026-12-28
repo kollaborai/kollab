@@ -24,7 +24,7 @@ No UI, CLI, agent, route, or hook changes. The runtime module provides the insta
 No new visible labels or screens.
 
 ## Contract
-The runtime installs the pinned version under the user's local data directory, verifies its archive, and returns its node path. Discovery checks this location after existing installations. Errors carry a reason.
+The runtime installs the pinned version under the user's local data directory, verifies its archive, starts the unpacked node once, and returns its node path. Discovery checks this location after existing installations. Errors carry a reason.
 
 ## Configuration
 The version and checksums are fixed in code. There are no new settings.
@@ -42,7 +42,7 @@ If a usable system installation exists, discovery prefers it. If none exists and
 Offline, checksum mismatch, insufficient space, unsupported platform, and other failures each produce an error without a partial target.
 
 ## Decisions
-The issue specifies the version, checksums, private location, and no automatic UI integration.
+The issue specifies the version, checksums, private location, and no automatic UI integration. The version is 24 and not 26: Node.js 26 for Linux needs libatomic, which small systems do not have.
 
 ## Build plan
 One runtime lane implements installation, discovery, tests, and documentation. A separate issue connects the installer to a button.

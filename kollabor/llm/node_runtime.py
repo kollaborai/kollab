@@ -109,14 +109,14 @@ def find_npm(node_path: str = "", search_path: str | None = None) -> str:
     return shutil.which("npm", path=search_path) or ""
 
 
-NODE_VERSION = "v26.15.1"
+NODE_VERSION = "v24.24.0"
 _NODE_BASE_URL = f"https://nodejs.org/dist/{NODE_VERSION}"
 _NODE_CHECKSUMS = {
-    "node-v26.15.1-darwin-arm64.tar.gz": "61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515",
-    "node-v26.15.1-darwin-x64.tar.gz": "e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32",
-    "node-v26.15.1-linux-arm64.tar.gz": "445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5",
-    "node-v26.15.1-linux-x64.tar.gz": "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd",
-    "node-v26.15.1-win-x64.zip": "d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e",
+    "node-v24.24.0-darwin-arm64.tar.gz": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14",
+    "node-v24.24.0-darwin-x64.tar.gz": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272",
+    "node-v24.24.0-linux-arm64.tar.gz": "b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8",
+    "node-v24.24.0-linux-x64.tar.gz": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937",
+    "node-v24.24.0-win-x64.zip": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
 }
 
 
@@ -181,6 +181,9 @@ def install_node() -> str:
                 extracted = unpacked / archive_name.removesuffix(".tar.gz").removesuffix(".zip")
                 if not _usable(extracted / relative_node):
                     raise NodeInstallError("failed")
+                # A small Linux system can lack a library that this build needs; find_node() would skip it in silence.
+                if _node_major(extracted / relative_node) < MIN_NODE_MAJOR:
+                    raise NodeInstallError("unsupported")
                 extracted.rename(target)
                 return str(node)
     except NodeInstallError:
