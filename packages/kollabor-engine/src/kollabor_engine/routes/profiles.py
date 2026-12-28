@@ -136,31 +136,46 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
         return _install_failure("install_failed", "This adapter has no installable package.")
     managed = Path.home() / ".local" / "share" / "kollab" / "acp-adapters" / str(builtin["managed_dir"])
     adapter_path = managed / "node_modules" / ".bin" / str(builtin["command"][0])
-    node = find_node()
-    npm = find_npm(node) if node else ""
-    if not node or not npm:
-        return {
-            "success": False,
-            "error": "node_missing",
-            "message": "Node.js is needed to install this adapter. Install it from https://nodejs.org and try again.",
-            "path": "",
-        }
-    env = dict(os.environ)
-    env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")]).rstrip(os.pathsep)
-    argv = [npm, "install", "--prefix", str(managed), "--no-save", package]
+    if os.name == "nt":
+        adapter_path = adapter_path.with_name(adapter_path.name + ".cmd")
+    from kollabor_config.file_lock import locked_file
+
     try:
-        managed.mkdir(parents=True, exist_ok=True)
-        completed = subprocess.run(
-            argv, capture_output=True, text=True, timeout=_ACP_INSTALL_TIMEOUT_SECONDS, env=env, check=False,
-        )
-    except subprocess.TimeoutExpired:
+        managed.parent.mkdir(parents=True, exist_ok=True)
+        with locked_file(managed.with_name(managed.name + ".lock"), private=True,
+                         timeout=_ACP_INSTALL_TIMEOUT_SECONDS):
+            if adapter_path.is_file() and os.access(adapter_path, os.X_OK):
+                return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
+            node = find_node()
+            npm = find_npm(node) if node else ""
+            if not node or not npm:
+                return {
+                    "success": False,
+                    "error": "node_missing",
+                    "message": ("Node.js is needed to install this adapter. "
+                                "Install it from https://nodejs.org and try again."),
+                    "path": "",
+                }
+            env = dict(os.environ)
+            env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")]).rstrip(os.pathsep)
+            argv = [npm, "install", "--prefix", str(managed), "--no-save", package]
+            managed.mkdir(parents=True, exist_ok=True)
+            try:
+                completed = subprocess.run(
+                    argv, capture_output=True, text=True, timeout=_ACP_INSTALL_TIMEOUT_SECONDS, env=env, check=False,
+                )
+            except (subprocess.TimeoutExpired, OSError):
+                adapter_path.unlink(missing_ok=True)
+                raise
+            if completed.returncode != 0:
+                adapter_path.unlink(missing_ok=True)
+                detail = (completed.stderr or completed.stdout or "").strip().splitlines()
+                tail = " ".join(line.strip() for line in detail[-3:])[:400]
+                return _install_failure("install_failed", f"npm could not install the adapter. {tail}".strip())
+    except (TimeoutError, subprocess.TimeoutExpired):
         return _install_failure("install_timeout", "The install took too long and was stopped. Try again.")
     except OSError as exc:
         return _install_failure("install_failed", f"The install could not start: {exc.strerror or exc}")
-    if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
-        tail = " ".join(line.strip() for line in detail[-3:])[:400]
-        return _install_failure("install_failed", f"npm could not install the adapter. {tail}".strip())
     return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
 
 

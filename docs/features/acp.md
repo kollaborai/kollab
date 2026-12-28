@@ -36,7 +36,9 @@ supported-auth positive qualification remains open. See the
 
 Install the harness, log in on this device, and install its ACP adapter using
 the pinned guidance shown by `/llm`. Built-in profiles are `claude-code`
-and `codex-cli`.
+and `codex-cli`. Concurrent requests for the same managed adapter wait for
+the current installation and reuse its executable. A failed installation can be
+retried; different adapters can install independently.
 
 ```sh
 kollab --as claude --llm claude-code --detached

@@ -65,14 +65,16 @@ def unlock(fd: int) -> None:
 
 @contextlib.contextmanager
 def locked_file(
-    path: str | os.PathLike[str], mode: str = "a+", *, private: bool = False
+    path: str | os.PathLike[str], mode: str = "a+", *, private: bool = False,
+    timeout: float | None = None,
 ) -> Iterator[IO]:
     """Open ``path`` and hold an exclusive lock on it while the block runs.
 
     ``mode`` is an open() mode: r, r+, w, w+, a or a+, with an optional b. Text
     is UTF-8. A "w" mode empties the file only after the lock is held, and
     writes are flushed before it is released. ``private`` creates the file
-    owner-only (0o600) and refuses to follow a symlink.
+    owner-only (0o600) and refuses to follow a symlink. A timeout bounds
+    lock acquisition and raises TimeoutError if the lock remains held.
     """
     flags = _FLAGS.get(mode.replace("b", ""))
     if flags is None:
@@ -84,7 +86,15 @@ def locked_file(
         flags |= getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600 if private else 0o666)
     try:
-        lock(fd)
+        if timeout is None:
+            lock(fd)
+        else:
+            deadline = time.monotonic() + max(0, timeout)
+            while not try_lock(fd):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Timed out acquiring file lock")
+                time.sleep(min(0.05, remaining))
     except BaseException:
         os.close(fd)
         raise
