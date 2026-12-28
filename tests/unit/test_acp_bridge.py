@@ -358,15 +358,16 @@ class FakeAgent:
     def __init__(self):
         self._conn = None
         self._run_file = os.environ["ACP_RUN_FILE"]
+    async def initialize(self, protocol_version, **kwargs):
+        return InitializeResponse(protocolVersion=1)
+    async def new_session(self, cwd, mcp_servers=None, **kwargs):
+        # Count sessions, not processes: the v2 offer starts one that only initializes.
         try:
             self._run = int(open(self._run_file).read()) + 1
         except (FileNotFoundError, ValueError):
             self._run = 1
         with open(self._run_file, "w") as f:
             f.write(str(self._run))
-    async def initialize(self, protocol_version, **kwargs):
-        return InitializeResponse(protocolVersion=1)
-    async def new_session(self, cwd, mcp_servers=None, **kwargs):
         return NewSessionResponse(sessionId=f"s{self._run}")
     async def prompt(self, session_id, prompt, **kwargs):
         if self._run == 1:
@@ -882,6 +883,9 @@ async def test_close_checks_only_recent_same_user_process_markers(tmp_path, monk
     outsider = None
     try:
         await runner.start()
+        # A v1 adapter is started twice (#3429): the v2 offer is reaped with
+        # the same marker scan before v1 starts. Only close is under test.
+        reads.clear()
         # A same-user process born after the adapter, in its own session.
         outsider = await asyncio.create_subprocess_exec(
             sys.executable, "-c", "import time; time.sleep(60)", cwd=str(tmp_path),
@@ -925,6 +929,8 @@ async def test_group_cleanup_without_owner_marker_never_reads_process_environmen
     outsider = None
     try:
         await runner.start()
+        # The v2 offer of a v1 adapter is reaped by marker during start (#3429).
+        reads.clear()
         runner._process_owner_token = None
         outsider = await asyncio.create_subprocess_exec(
             sys.executable, "-c", "import time; time.sleep(60)", cwd=str(tmp_path),
@@ -1349,7 +1355,7 @@ async def test_ignored_cancel_kills_old_process_and_restarts_before_queue(tmp_pa
     await runner.cancel()
     with pytest.raises(ACPError):
         await first
-    result = await asyncio.wait_for(second, 2)
+    result = await asyncio.wait_for(second, 10)  # a v1 restart starts two processes
     assert result.text == "recovered "
     assert runner._process is not old_process
     assert old_process.returncode is not None

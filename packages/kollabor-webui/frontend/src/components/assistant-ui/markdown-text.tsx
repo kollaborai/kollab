@@ -13,6 +13,7 @@ import type { TextMessagePartProps } from "@assistant-ui/react";
 import { TickCircleFilled, CopyFilled } from "@aliimam/icons";
 
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import { FileAnchor, FileLink, fileUrlTransform } from "@/components/code/file-links";
 import { cn } from "@/lib/utils";
 import { terminalDialectToMarkdown } from "@/utils/terminal-dialect";
 import { inPhoneApp } from "@/utils/page-route";
@@ -37,6 +38,7 @@ const MarkdownTextImpl = ({
     <MarkdownTextPrimitive
       remarkPlugins={[remarkGfm]}
       preprocess={preprocess}
+      urlTransform={fileUrlTransform}
       className="aui-md"
       components={components}
       defer={defer}
@@ -135,7 +137,7 @@ function ComputerLink({ className, href, onClick, ...props }: ComponentProps<"a"
     } catch { setError(true); } finally { pendingRef.current = false; setPending(false); }
   }
   return <>
-    <a target="_blank" rel="noopener noreferrer" className={cn("aui-md-a text-highlight hover:text-highlight/80 underline decoration-highlight/40 underline-offset-2 transition-colors", className)} href={href} onClick={(event) => {
+    <FileAnchor target="_blank" rel="noopener noreferrer" className={cn("aui-md-a text-highlight hover:text-highlight/80 underline decoration-highlight/40 underline-offset-2 transition-colors", className)} href={href} onClick={(event) => {
       onClick?.(event);
       if (local && !event.defaultPrevented) { event.preventDefault(); setError(false); setCopyFailed(false); setNotice(false); setOpen(true); }
     }} {...props} />
@@ -342,7 +344,7 @@ export const defaultComponents = memoizeMarkdownComponents({
   ),
   code: function Code({ className, ...props }) {
     const isCodeBlock = useIsMarkdownCodeBlock();
-    return (
+    const code = (
       <code
         className={cn(
           !isCodeBlock &&
@@ -352,6 +354,7 @@ export const defaultComponents = memoizeMarkdownComponents({
         {...props}
       />
     );
+    return isCodeBlock ? code : <FileLink name={props.children}>{code}</FileLink>;
   },
   CodeHeader,
 });

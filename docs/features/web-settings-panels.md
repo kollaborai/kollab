@@ -6,6 +6,7 @@ Design and deviations: [`docs/specs/webui-unified-config.md`](../specs/webui-uni
 
 Settings rows, selected choices, and list boxes use theme-aware foreground shades so their surfaces remain visible in both light and dark themes.
 Successful panel actions and the Session connected indicator use the theme highlight; failed actions show an error color.
+Tabs are plain words; a line in the theme highlight color marks the active one.
 
 ## App Settings areas
 
