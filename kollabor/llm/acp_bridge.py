@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import inspect
 import json
+import logging
 import os
 import re
 import secrets
@@ -38,6 +39,8 @@ from .acp_state import ACPBinding
 from .acp_v2 import V2Connection
 from .adapter_cli import installed_cli_env
 from .node_runtime import find_node
+
+logger = logging.getLogger(__name__)
 
 _ACP_OWNER_TOKEN_ENV = "KOLLAB_ACP_OWNER_TOKEN"
 
@@ -431,6 +434,7 @@ class ACPPermissionRequest:
     options: tuple[dict[str, Any], ...]
     kind: str = ""
     display: dict[str, Any] | None = None
+    audit: dict[str, str] = field(default_factory=dict, compare=False)
 
 
 class ACPPermissionBridge:
@@ -455,6 +459,8 @@ class ACPPermissionBridge:
                 pending.set_result(None)
 
     async def request(self, request: ACPPermissionRequest) -> str | None:
+        audit = getattr(request, "audit", {})
+        audit["path"] = "cancelled"
         if self._cancelled or request.session_id != self._session_id or request.generation != self._generation:
             return None
         offered: dict[str, dict[str, Any]] = {}
@@ -467,9 +473,14 @@ class ACPPermissionBridge:
                     "allow_once", "reject_once", "allow_always", "reject_always",
                 }
             ):
+                audit["path"] = "refused-malformed"
                 return None
             offered[option_id] = option
-        if not offered or self._decide is None:
+        if not offered:
+            audit["path"] = "refused-malformed"
+            return None
+        if self._decide is None:
+            audit["path"] = "no-callback"
             return None
         decision = asyncio.get_running_loop().create_future()
         self._pending.add(decision)
@@ -489,8 +500,11 @@ class ACPPermissionBridge:
                 # A timeout selects the first offered one-shot rejection.
                 # Without one, the owning runner cancels the turn.
                 selected = reject_once[0] if reject_once else None
+                audit["path"] = "timeout"
             else:
                 selected = decision.result() if decision in done else task.result()
+                if decision in done:
+                    audit["path"] = "cancelled"
         except (asyncio.CancelledError, Exception):
             if task is not None:
                 task.cancel()
@@ -501,6 +515,7 @@ class ACPPermissionBridge:
             if task is not None and not task.done():
                 task.cancel()
         if self._cancelled or request.session_id != self._session_id or request.generation != self._generation:
+            audit["path"] = "cancelled"
             return None
         if not isinstance(selected, str) or selected not in offered:
             return None
@@ -2542,8 +2557,6 @@ class ACPRunner:
         return display
 
     async def _request_permission(self, session_id: str, tool_call: Any, options: list[Any]) -> Any:
-        if session_id != self.session_id or not self._active_generation:
-            return acp.RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
         generation = self._active_generation
         turn_id = self._active_turn_id
         active = getattr(self, "_active_context", None)
@@ -2581,6 +2594,21 @@ class ACPRunner:
             kind=str(raw_tool.get("kind") or "").lower(),
             display=display,
         )
+        started = time.monotonic()
+        decider_owner = getattr(getattr(self.permission_bridge, "_decide", None), "__self__", None)
+        manager = getattr(decider_owner, "permission_manager", None)
+        mode = getattr(getattr(manager, "approval_mode", None), "name", "unknown")
+        kinds = {"allow_once", "allow_always", "reject_once", "reject_always"}
+        option_kinds = ",".join(str(option.get("kind")) if option.get("kind") in kinds else "unknown"
+                                for option in option_data)
+        tool_kinds = {"read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"}
+        tool_kind = request.kind if request.kind in tool_kinds else "other"
+        logger.info("ACP permission arrived id=%s profile=%s kind=%s options=%s mode=%s",
+                    request.request_id, request.profile, tool_kind, option_kinds, mode)
+        if session_id != self.session_id or not generation:
+            logger.info("ACP permission settled id=%s path=cancelled option=none waited_ms=%d",
+                        request.request_id, int((time.monotonic() - started) * 1000))
+            return acp.RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
         self.state = "awaiting"
         if self.update_callback is not None:
             self.update_callback({
@@ -2606,6 +2634,19 @@ class ACPRunner:
         except (asyncio.CancelledError, Exception):
             selected = None
         if session_id != self.session_id or generation != self._active_generation or generation != self.generation:
+            selected = None
+            request.audit["path"] = "cancelled"
+            stale = True
+        else:
+            stale = False
+        chosen_kind = next(
+            (option["kind"] for option in option_data if selected is not None
+             and option.get("optionId") == selected and option.get("kind") in kinds), "none"
+        )
+        logger.info("ACP permission settled id=%s path=%s option=%s waited_ms=%d",
+                    request.request_id, request.audit.get("path", "person"), chosen_kind,
+                    int((time.monotonic() - started) * 1000))
+        if stale:
             return acp.RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
         if selected is None:
             self._schedule_permission_cancel(session_id, generation)
