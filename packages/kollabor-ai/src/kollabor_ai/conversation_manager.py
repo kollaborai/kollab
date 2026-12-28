@@ -6,7 +6,9 @@ and message threading for LLM interactions.
 
 import json
 import logging
+import math
 import os
+import sys
 import tempfile
 from collections import Counter, defaultdict
 from copy import deepcopy
@@ -60,6 +62,10 @@ SESSION_STAT_KEYS = (
     "total_cache_read_tokens",
     "total_cache_creation_tokens",
 )
+
+
+# What the agent's spend limit (#2168) counts and knows about this chat. Saved only when set.
+SESSION_SPEND_KEYS = ("total_cost_usd", "total_estimated_cost_usd", "cut_by_spend_limit")
 
 
 def _chat_stream_input_metadata(value: Any) -> Dict[str, Any]:
@@ -405,6 +411,10 @@ class ConversationManager:
     and session management for LLM interactions.
     """
 
+    # Bound by LLMService after its live stats dictionary is initialized.
+    # Keeping the same mutable mapping lets loads restore counters in place.
+    _session_stats: Optional[Dict[str, Any]] = None
+
     def __init__(self, config, conversation_logger=None):
         """Initialize conversation manager.
 
@@ -459,10 +469,6 @@ class ConversationManager:
             "topics": [],
             "model_used": None,
         }
-
-        # Bound by LLMService after its live stats dictionary is initialized.
-        # Keeping the same mutable mapping lets loads restore counters in place.
-        self._session_stats: Optional[Dict[str, Any]] = None
 
         logger.info(
             f"Conversation manager initialized with session: {self.current_session_id}"
@@ -635,7 +641,10 @@ class ConversationManager:
     def _session_stats_snapshot(self) -> Dict[str, Any]:
         """Return the stable persisted subset of the live session statistics."""
         source = self._session_stats or {}
-        return {key: source.get(key, 0) for key in SESSION_STAT_KEYS}
+        return {
+            **{key: source.get(key, 0) for key in SESSION_STAT_KEYS},
+            **{key: source[key] for key in SESSION_SPEND_KEYS if source.get(key)},
+        }
 
     def _restore_session_stats(self, saved_stats: Optional[Dict[str, Any]]) -> None:
         """Restore valid known counters, defaulting unsafe values to zero."""
@@ -648,6 +657,19 @@ class ConversationManager:
                 logger.warning("Ignoring invalid persisted session counter: %s", key)
                 value = 0
             self._session_stats[key] = value
+        for key in SESSION_SPEND_KEYS:
+            self._session_stats.pop(key, None)
+            value = source.get(key, 0)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or value < 0
+                or value > sys.float_info.max
+                or not math.isfinite(value)
+            ):
+                logger.warning("Ignoring invalid persisted session cost: %s", key)
+            elif value:
+                self._session_stats[key] = value
 
     def add_message(
         self,
@@ -2327,6 +2349,9 @@ class ConversationManager:
             "topics": [],
             "model_used": None,
         }
+        stats = self._session_stats or {}
+        for key, value in stats.items():
+            stats[key] = type(value)()  # 0, 0.0, False, "" or {}
         logger.info(f"Manager reset for new session: {new_session_id}")
 
     def clear_conversation(self):

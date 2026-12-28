@@ -50,6 +50,7 @@ import { SupervisorAlertBanner } from "@/components/SupervisorAlertBanner";
 import type { StreamEvent } from "@/supervisor-alerts";
 import { knockNotice } from "@/knock-notice";
 import { KnockCard } from "@/components/shell/KnockCard";
+import { SpendLimitNotice } from "@/components/shell/SpendLimit";
 import { knockCounts, requestKnocksOpen } from "@/knocks-card";
 import { liveActivity, nextLiveActivity, NO_LIVE_ACTIVITY, threadActivityOf } from "@/components/gems/activity";
 import { AvatarImageProvider, MascotAvatar } from "@/components/agents/Avatar";
@@ -136,6 +137,7 @@ import { VoiceSetup } from "./voice/voice-setup";
 import { agentName, sessionHeading } from "@/utils/session-display";
 import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
+import { startBackgroundPoll } from "@/hooks/background-poll";
 import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
 import { useSharedDock } from "@/hooks/use-shared-dock";
@@ -416,6 +418,7 @@ function RuntimeShell({
   const store = useChatStore();
   const [status, setStatus] = useState<string | null>(null);
   const [panelSheetOpen, setPanelSheetOpen] = useState(false);
+  const [spendOpenSignal, setSpendOpenSignal] = useState(0);
   const workspace = session.workspace ?? "";
   const roleBundles = useRoleBundles(api, workspace, !session.device);
   const plugins = usePlugins();
@@ -444,6 +447,19 @@ function RuntimeShell({
     session,
     targets.agents.find((agent) => agent.name === session.identity)?.display_name,
   );
+  const setSpendLimit = async (limitUsd: number | null) =>
+    onSessionUpdated({ ...session, spend_limit: await api.setSpendLimit(session.session_id, limitUsd) });
+  const notices = session.spend_limit?.paused ? (
+    <div className="flex flex-col gap-1">
+      {composerNotice}
+      <SpendLimitNotice
+        spend={session.spend_limit}
+        agent={sessionLabel}
+        onRaise={() => setSpendOpenSignal((signal) => signal + 1)}
+        onChange={setSpendLimit}
+      />
+    </div>
+  ) : composerNotice;
   // The agent's latest todo list, for the card under the session panel: the last block of the agent's own text.
   const todo = useMemo(() => latestTodoBlock(store.rows), [store.rows]);
   const [commandCatalog, setCommandCatalog] = useState<{
@@ -537,7 +553,7 @@ function RuntimeShell({
             </details>
           )}
           <SupervisorAlertBanner events={supervisorEvents} />
-          {composerNotice && shown !== "chat" ? <div className="px-3 pt-2">{composerNotice}</div> : null}
+          {notices && shown !== "chat" ? <div className="px-3 pt-2">{notices}</div> : null}
           <div className="flex min-h-0 flex-1 flex-col">
             {shown === "chat" ? (
               <FileLinksContext.Provider value={fileLinks}>
@@ -561,7 +577,7 @@ function RuntimeShell({
                 device={session.device ?? ""}
                 locked={locked}
 
-                composerNotice={composerNotice}
+                composerNotice={notices}
                 queuePanel={<WebQueuePanelMount />}
               />
               </FileLinksContext.Provider>
@@ -588,6 +604,8 @@ function RuntimeShell({
           sheetOpen={panelSheetOpen}
           onSheetOpenChange={setPanelSheetOpen}
           knocks={knocks}
+          onSpendLimit={setSpendLimit}
+          spendOpenSignal={spendOpenSignal}
         />
         <MobileDrawerHandles sessionOpen={panelSheetOpen} onSessionOpenChange={setPanelSheetOpen} />
       </div>
@@ -901,12 +919,17 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setSelectedIdentity((current) => keepPick(current, launchChoices));
   }, [launchChoices]);
 
+  // A person who opens a list of agents gets a new one at once (#2161).
+  const agentPoll = useRef<ReturnType<typeof startBackgroundPoll> | null>(null);
+  const onAgentListOpen = useCallback(() => agentPoll.current?.now(), []);
+
   const refreshAgentPool = useCallback(async (includeLaunchPool = true) => {
     try {
       const [result, launch] = await Promise.all([
         api.listAgentPool(true),
         includeLaunchPool ? api.listLaunchPool(workspacePathRef.current.trim()) : null,
       ]);
+      agentPoll.current?.drop();
       const next = result.agents || [];
       setAgents(next);
       setLiveAgents(result.live || []);
@@ -927,7 +950,9 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     api
       .listLaunchPool(workspacePath.trim())
       .then((result) => {
-        if (!stale) applyLaunchPool(result.agents || []);
+        if (stale) return;
+        agentPoll.current?.drop();
+        applyLaunchPool(result.agents || []);
       })
       .catch(() => {});
     return () => {
@@ -1035,97 +1060,34 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [activeId, loadSessions]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const pollTimerRef = { current: null as number | null };
-    let wakeResolver: (() => void) | null = null;
-    const waitWhileHidden = () => {
-      if (typeof document === "undefined" || document.visibilityState !== "hidden") {
-        return Promise.resolve();
+    // The boot effect already loaded these lists. PhoneLink uses events
+    // for active sessions and a slower fallback for the sidebar.
+    const every = inPhoneApp(location.pathname) ? 15_000 : 3_000;
+    const chats = startBackgroundPoll(async (signal) => {
+      const watched = activeIdRef.current;
+      const next = await loadSessions(signal);
+      // Deleted elsewhere (another tab, the CLI, a dead daemon): close it
+      // instead of retrying its streams every second. Only when the open
+      // session did not change mid-request, so a new one is never closed.
+      if (!signal.aborted && watched && watched === activeIdRef.current && !next.some((item) => item.session_id === watched)) {
+        setActiveId(null);
       }
-      return new Promise<void>((resolve) => {
-        const done = () => {
-          document.removeEventListener("visibilitychange", onVisibility);
-          controller.signal.removeEventListener("abort", done);
-          resolve();
-        };
-        const onVisibility = () => {
-          if (document.visibilityState !== "hidden") done();
-        };
-        document.addEventListener("visibilitychange", onVisibility);
-        controller.signal.addEventListener("abort", done, { once: true });
-      });
-    };
-    const waitPollDelay = (delayMs: number) =>
-      new Promise<void>((resolve) => {
-        const finish = () => {
-          if (pollTimerRef.current !== null) {
-            window.clearTimeout(pollTimerRef.current);
-            pollTimerRef.current = null;
-          }
-          if (wakeResolver === finish) wakeResolver = null;
-          controller.signal.removeEventListener("abort", finish);
-          resolve();
-        };
-        wakeResolver = finish;
-        pollTimerRef.current = window.setTimeout(finish, delayMs);
-        controller.signal.addEventListener("abort", finish, { once: true });
-      });
-    const onVisibleWake = () => {
-      if (typeof document !== "undefined" && document.visibilityState !== "hidden") {
-        wakeResolver?.();
-      }
-    };
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onVisibleWake);
-    }
-    const poll = async () => {
-      // The boot effect already loaded these lists. PhoneLink uses events
-      // for active sessions and a slower fallback for the sidebar.
-      const intervalMs = inPhoneApp(location.pathname) ? 15_000 : 3_000;
-      let delayMs = intervalMs;
-      await waitPollDelay(delayMs);
-      while (!controller.signal.aborted) {
-        await waitWhileHidden();
-        if (controller.signal.aborted) break;
-        try {
-          const watched = activeIdRef.current;
-          const next = await loadSessions(controller.signal);
-          if (!controller.signal.aborted) {
-            // Deleted elsewhere (another tab, the CLI, a dead daemon): close it
-            // instead of retrying its streams every second. Only when the open
-            // session did not change mid-request, so a new one is never closed.
-            if (watched && watched === activeIdRef.current && !next.some((item) => item.session_id === watched)) {
-              setActiveId(null);
-            }
-          }
-          // Live hub state for the sidebar gems; skip the update when nothing
-          // moved so the chat does not re-render every poll.
-          const [poolResult, launchResult] = await Promise.all([
-            api.listAgentPool(true, controller.signal),
-            api.listLaunchPool(workspacePathRef.current.trim(), controller.signal),
-          ]);
-          const { agents: pool = [], live: running = [], restart_agents: restartFlag } = poolResult;
-          if (!controller.signal.aborted) {
-            setRestartAgents(restartFlag === true);
-            setAgents((current) => (JSON.stringify(current) === JSON.stringify(pool) ? current : pool));
-            setLiveAgents((current) => (JSON.stringify(current) === JSON.stringify(running) ? current : running));
-            applyLaunchPool(launchResult.agents || []);
-          }
-          delayMs = intervalMs;
-        } catch {
-          // Keep the last known sidebar while the daemon is unavailable; back off to avoid storms.
-          delayMs = Math.min(delayMs * 2, 30_000);
-        }
-        await waitPollDelay(delayMs);
-      }
-    };
-    void poll();
+    }, every);
+    const agents = startBackgroundPoll(async (signal, fresh) => {
+      // Live hub state for the sidebar gems; skip the update when nothing
+      // moved so the chat does not re-render every poll.
+      const [poolResult, launchResult] = await api.pollAgents(workspacePathRef.current.trim(), signal, fresh);
+      if (signal.aborted) return;
+      const { agents: pool = [], live: running = [], restart_agents: restartFlag } = poolResult;
+      setRestartAgents(restartFlag === true);
+      setAgents((current) => (JSON.stringify(current) === JSON.stringify(pool) ? current : pool));
+      setLiveAgents((current) => (JSON.stringify(current) === JSON.stringify(running) ? current : running));
+      applyLaunchPool(launchResult.agents || []);
+    }, every);
+    agentPoll.current = agents;
     return () => {
-      controller.abort();
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibleWake);
-      }
-      if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current);
+      chats.stop();
+      agents.stop();
     };
   }, [applyLaunchPool, loadSessions]);
 
@@ -1974,6 +1936,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             setSelectedProfile(choice.profile);
             setSelectedPick(choice);
           }}
+          onAgentListOpen={onAgentListOpen}
           onIdentityChange={(ref) => {
             // A new pick brings its own Type along.
             setSelectedIdentity(ref);

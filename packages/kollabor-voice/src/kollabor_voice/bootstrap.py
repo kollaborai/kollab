@@ -176,10 +176,23 @@ class Setup:
         job, folder = (part, key), self.root / "models" / key / bundle["revision"]
         items = {f"{key} / {item['name']}": item for item in bundle["files"]}  # the names ensure_models reports
         self.size[job] = {name: item["size"] for name, item in items.items()}
-        self.here[job] = {
-            name: item["size"] if shared_copy(bundle, item) else kept(folder / item["name"], item)
-            for name, item in items.items()
-        }
+        self.here[job] = {}
+        for name, item in items.items():
+            shared = shared_copy(bundle, item)
+            if shared:
+                destination = folder / item["name"]
+                if kept(destination, item) == item["size"]:
+                    self.here[job][name] = item["size"]
+                    continue
+                try:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    os.link(shared.resolve(), destination)
+                except OSError:
+                    self.here[job][name] = 0
+                else:
+                    self.here[job][name] = item["size"]
+            else:
+                self.here[job][name] = kept(folder / item["name"], item)
         self.space += sum(self.size[job].values()) - sum(self.here[job].values())
         if self.here[job] != self.size[job]:
 
