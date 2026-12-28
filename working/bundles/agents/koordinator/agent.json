@@ -1,0 +1,13 @@
+{
+  "display_name": "Koordinator",
+  "division": "Core",
+  "description": "Koordinator meta-agent - orchestrates multi-agent workflows and coordinates hub agents",
+  "identity": "koordinator",
+  "tools": ["*"],
+  "skills": [
+    "explore-agent-system",
+    "repository-coordinator",
+    "mascot-creation"
+  ],
+  "vault_enabled": true
+}

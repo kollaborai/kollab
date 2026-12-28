@@ -1,0 +1,32 @@
+{
+  "unchanged": {
+    "coder": "4b87ce014d4e5a1f1ada62a7e651fd1d68c3cef71354b0a9a78e25705055ca5c",
+    "community": "7450502fa0f89c2479c792913fc8c94f928f80958478e72082d5fc7c4846cab5",
+    "creative-writer": "a1ca3fa3411ce415a3684687e19be415427dda81ac2778ad0b026f2008fd00fd",
+    "data-analyst": "6d2a335bf402f93d3d5edccae1a81d3790e494c3dfd2062468879c02e08ba0e0",
+    "default": "888679af5ee23f486bb8951a0f24972e6ea10e99ed851d053dda1b085c3b10cc",
+    "kollabor": "e13e5918fa244bd91a43285914639b1eadb2dd63235df56aaed02051285cf744",
+    "koordinator": "7a2c36476010b37cf6c3944e917bae9bfc98321685422a7e5d334237f475fc1d",
+    "maintainer": "6ef6d0f8d7725e3b839059807b513fcf1556c76fb50f07c07fa9915483e821d1",
+    "native": "0f03b3621159c5667d90bc72ebddeebc9908d574c910a53f94449af81a0fcf90",
+    "pr-shepherd": "cb655ba6285fc75bbed6dba7b807e472dbc2fd0a5ecf0c31415ebed1a7a0f999",
+    "release-planner": "72955049f86d365f61a6dec1cb1128155b90f386f25b2ce699390b2d3f880880",
+    "research": "14c72eef26aad556f50e2a6703b5457d49ae8f0a0a86b11e7b75d5668feddc42",
+    "tech-dude": "cf75dedd0c405a60225b7e8147d7a4e1213ccbb89a02072c052f047b21b02dfa",
+    "technical-writer": "1975de123af239bd54a80d05be0def4a32d82caa4cc6466b3068a2e8c7674ffd",
+    "triager": "48d7c0e537a2a2ddd7c881cc707e51c7290cb8d3101a81e9d6c7dad858f08e60"
+  },
+  "non_coding": {
+    "dispute-resolution": "556e0117922de83178b3cadb7209daac7e5e6569365fdd254f128fac6b3cc0fb",
+    "estimator": "1e9d8a29d49242125a6acbdaa9c1dae591377cb8de7d715fdcb9e30647f23275",
+    "kitchen-manager": "c0ba4825fbd716873c0da938430d84f1e9e5658bca4db83f3903f47d239062c5",
+    "property-manager": "85587bd1dad763d3b1adadde55be4bee63003b07b87ba1a8004346f2e4e4e96c",
+    "real-estate-agent-assistant": "9f209ec5fba86567c19d22b01a1f7750648e19205964b2c9b2fac6085d866503",
+    "reputation-manager": "fc71851cc32c6bef7de08f8bf1da8b563733c1732e7fd3a3e7cfbecb82f8cfd7",
+    "restaurant-manager": "670ac9e1499d36458f2d427f6f896ca2747dea7093b35456e35bf6ba89cced0c",
+    "scheduler-dispatcher": "a8b6fae487889b005a0e1f700585a7a7e67f0f116e82f1fb99a8d8c2d47d9759",
+    "small-business-advisor": "9167bea14098df6988922fa9685b01a8f0aa13b073e823e2db133bbccf1d3bbf",
+    "transaction-coordinator": "f5d1eed5197ebf192612d44ab2068e15ec47b5168a30f11086fc0f2f442913df",
+    "website-local-seo-manager": "f9fc5ba01a6e4283870ddddbacd7968536d09575eed53d469d0115d67a1ae04f"
+  }
+}

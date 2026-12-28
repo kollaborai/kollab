@@ -1,0 +1,977 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "lapis",
+      "engine": {
+        "face": "drowsy",
+        "hat": "wizard",
+        "hair": "long",
+        "hairColor": [
+          170,
+          170,
+          175
+        ]
+      },
+      "browser": {
+        "face": "drowsy",
+        "bornHat": "wizard",
+        "bornColor": [
+          200,
+          30,
+          50
+        ],
+        "hair": "long",
+        "hairColor": [
+          170,
+          170,
+          175
+        ]
+      }
+    },
+    {
+      "name": "ruby",
+      "engine": {
+        "face": "bean",
+        "hat": "bucket",
+        "fur": "long",
+        "furColor": [
+          150,
+          60,
+          35
+        ]
+      },
+      "browser": {
+        "face": "bean",
+        "bornHat": "bucket",
+        "bornColor": [
+          30,
+          160,
+          90
+        ],
+        "fur": "long",
+        "furColor": [
+          150,
+          60,
+          35
+        ]
+      }
+    },
+    {
+      "name": "opal",
+      "engine": {
+        "face": "drowsy",
+        "hat": "bucket",
+        "hair": "bob",
+        "hairColor": [
+          170,
+          170,
+          175
+        ]
+      },
+      "browser": {
+        "face": "drowsy",
+        "bornHat": "bucket",
+        "bornColor": [
+          100,
+          200,
+          235
+        ],
+        "hair": "bob",
+        "hairColor": [
+          170,
+          170,
+          175
+        ]
+      }
+    },
+    {
+      "name": "peridot",
+      "engine": {
+        "face": "drowsy",
+        "hat": "wizard",
+        "fur": "velvet",
+        "furColor": [
+          235,
+          232,
+          225
+        ]
+      },
+      "browser": {
+        "face": "drowsy",
+        "bornHat": "wizard",
+        "bornColor": [
+          240,
+          160,
+          40
+        ],
+        "fur": "velvet",
+        "furColor": [
+          235,
+          232,
+          225
+        ]
+      }
+    },
+    {
+      "name": "sapphire",
+      "engine": {
+        "face": "smile",
+        "hat": "crown",
+        "fur": "velvet",
+        "furColor": "gem"
+      },
+      "browser": {
+        "face": "smile",
+        "bornHat": "crown",
+        "bornColor": [
+          240,
+          160,
+          40
+        ],
+        "fur": "velvet",
+        "furColor": "gem"
+      }
+    },
+    {
+      "name": "garnet",
+      "engine": {
+        "face": "kawaii",
+        "hat": "cap",
+        "fur": "short",
+        "furColor": [
+          95,
+          60,
+          35
+        ]
+      },
+      "browser": {
+        "face": "kawaii",
+        "bornHat": "cap",
+        "bornColor": [
+          200,
+          30,
+          50
+        ],
+        "fur": "short",
+        "furColor": [
+          95,
+          60,
+          35
+        ]
+      }
+    },
+    {
+      "name": "bismuth",
+      "engine": {
+        "face": "bean",
+        "hat": "sailor",
+        "fur": "velvet",
+        "furColor": "gem"
+      },
+      "browser": {
+        "face": "bean",
+        "bornHat": "sailor",
+        "bornColor": [
+          240,
+          220,
+          80
+        ],
+        "fur": "velvet",
+        "furColor": "gem"
+      }
+    },
+    {
+      "name": "sample-0",
+      "engine": {
+        "face": "pill",
+        "hat": "party",
+        "hair": "long",
+        "hairColor": [
+          225,
+          190,
+          120
+        ]
+      },
+      "browser": {
+        "face": "pill",
+        "bornHat": "party",
+        "bornColor": [
+          240,
+          160,
+          40
+        ],
+        "hair": "long",
+        "hairColor": [
+          225,
+          190,
+          120
+        ]
+      }
+    },
+    {
+      "name": "sample-1",
+      "engine": {
+        "face": "pill",
+        "hat": "crown",
+        "hair": "short",
+        "hairColor": [
+          170,
+          170,
+          175
+        ]
+      },
+      "browser": {
+        "face": "pill",
+        "bornHat": "crown",
+        "bornColor": [
+          140,
+          80,
+          200
+        ],
+        "hair": "short",
+        "hairColor": [
+          170,
+          170,
+          175
+        ]
+      }
+    },
+    {
+      "name": "sample-2",
+      "engine": {
+        "face": "kawaii",
+        "hat": "cowboy",
+        "hair": "none"
+      },
+      "browser": {
+        "face": "kawaii",
+        "bornHat": "cowboy",
+        "bornColor": [
+          140,
+          80,
+          200
+        ]
+      }
+    },
+    {
+      "name": "sample-3",
+      "engine": {
+        "face": "kawaii",
+        "hat": "top",
+        "hair": "none"
+      },
+      "browser": {
+        "face": "kawaii",
+        "bornHat": "top",
+        "bornColor": [
+          230,
+          225,
+          240
+        ]
+      }
+    },
+    {
+      "name": "sample-4",
+      "engine": {
+        "face": "smile",
+        "hat": "wizard",
+        "hair": "spiky",
+        "hairColor": [
+          225,
+          190,
+          120
+        ]
+      },
+      "browser": {
+        "face": "smile",
+        "bornHat": "wizard",
+        "bornColor": [
+          240,
+          160,
+          40
+        ],
+        "hair": "spiky",
+        "hairColor": [
+          225,
+          190,
+          120
+        ]
+      }
+    },
+    {
+      "name": "sample-5",
+      "engine": {
+        "face": "smile",
+        "hat": "cap",
+        "hair": "plume",
+        "hairColor": [
+          30,
+          26,
+          24
+        ]
+      },
+      "browser": {
+        "face": "smile",
+        "bornHat": "cap",
+        "bornColor": [
+          40,
+          180,
+          170
+        ],
+        "hair": "plume",
+        "hairColor": [
+          30,
+          26,
+          24
+        ]
+      }
+    },
+    {
+      "name": "sample-6",
+      "engine": {
+        "face": "pill",
+        "hat": "top",
+        "hair": "long",
+        "hairColor": [
+          95,
+          60,
+          35
+        ]
+      },
+      "browser": {
+        "face": "pill",
+        "bornHat": "top",
+        "bornColor": [
+          40,
+          180,
+          170
+        ],
+        "hair": "long",
+        "hairColor": [
+          95,
+          60,
+          35
+        ]
+      }
+    },
+    {
+      "name": "sample-7",
+      "engine": {
+        "face": "bean",
+        "hat": "aviator",
+        "hair": "quiff",
+        "hairColor": [
+          150,
+          60,
+          35
+        ]
+      },
+      "browser": {
+        "face": "bean",
+        "bornHat": "aviator",
+        "bornColor": [
+          15,
+          82,
+          186
+        ],
+        "hair": "quiff",
+        "hairColor": [
+          150,
+          60,
+          35
+        ]
+      }
+    },
+    {
+      "name": "sample-8",
+      "engine": {
+        "face": "drowsy",
+        "hat": "party",
+        "hair": "none"
+      },
+      "browser": {
+        "face": "drowsy",
+        "bornHat": "party",
+        "bornColor": [
+          30,
+          160,
+          90
+        ]
+      }
+    },
+    {
+      "name": "sample-9",
+      "engine": {
+        "face": "gleam",
+        "hat": "aviator",
+        "hair": "none"
+      },
+      "browser": {
+        "face": "gleam",
+        "bornHat": "aviator",
+        "bornColor": [
+          240,
+          160,
+          40
+        ]
+      }
+    },
+    {
+      "name": "sample-10",
+      "engine": {
+        "face": "gleam",
+        "hat": "cowboy",
+        "fur": "short",
+        "furColor": [
+          235,
+          232,
+          225
+        ]
+      },
+      "browser": {
+        "face": "gleam",
+        "bornHat": "cowboy",
+        "bornColor": [
+          240,
+          160,
+          40
+        ],
+        "fur": "short",
+        "furColor": [
+          235,
+          232,
+          225
+        ]
+      }
+    },
+    {
+      "name": "sample-11",
+      "engine": {
+        "face": "smile",
+        "hat": "headphones",
+        "fur": "flowing",
+        "furColor": [
+          235,
+          232,
+          225
+        ]
+      },
+      "browser": {
+        "face": "smile",
+        "bornHat": "headphones",
+        "bornColor": [
+          255,
+          120,
+          100
+        ],
+        "fur": "flowing",
+        "furColor": [
+          235,
+          232,
+          225
+        ]
+      }
+    },
+    {
+      "name": "sample-12",
+      "engine": {
+        "face": "drowsy",
+        "hat": "aviator",
+        "fur": "long",
+        "furColor": [
+          225,
+          190,
+          120
+        ]
+      },
+      "browser": {
+        "face": "drowsy",
+        "bornHat": "aviator",
+        "bornColor": [
+          100,
+          200,
+          235
+        ],
+        "fur": "long",
+        "furColor": [
+          225,
+          190,
+          120
+        ]
+      }
+    },
+    {
+      "name": "sample-13",
+      "engine": {
+        "face": "pill",
+        "hat": "crown",
+        "fur": "long",
+        "furColor": [
+          170,
+          170,
+          175
+        ]
+      },
+      "browser": {
+        "face": "pill",
+        "bornHat": "crown",
+        "bornColor": [
+          15,
+          82,
+          186
+        ],
+        "fur": "long",
+        "furColor": [
+          170,
+          170,
+          175
+        ]
+      }
+    },
+    {
+      "name": "sample-14",
+      "engine": {
+        "face": "pill",
+        "hat": "party",
+        "fur": "flowing",
+        "furColor": [
+          95,
+          60,
+          35
+        ]
+      },
+      "browser": {
+        "face": "pill",
+        "bornHat": "party",
+        "bornColor": [
+          230,
+          225,
+          240
+        ],
+        "fur": "flowing",
+        "furColor": [
+          95,
+          60,
+          35
+        ]
+      }
+    },
+    {
+      "name": "sample-15",
+      "engine": {
+        "face": "gleam",
+        "hat": "aviator",
+        "fur": "shaggy",
+        "furColor": [
+          170,
+          170,
+          175
+        ]
+      },
+      "browser": {
+        "face": "gleam",
+        "bornHat": "aviator",
+        "bornColor": [
+          240,
+          220,
+          80
+        ],
+        "fur": "shaggy",
+        "furColor": [
+          170,
+          170,
+          175
+        ]
+      }
+    },
+    {
+      "name": "sample-16",
+      "engine": {
+        "face": "kawaii",
+        "hat": "boater",
+        "fur": "plush",
+        "furColor": [
+          225,
+          190,
+          120
+        ]
+      },
+      "browser": {
+        "face": "kawaii",
+        "bornHat": "boater",
+        "bornColor": [
+          15,
+          82,
+          186
+        ],
+        "fur": "plush",
+        "furColor": [
+          225,
+          190,
+          120
+        ]
+      }
+    },
+    {
+      "name": "sample-17",
+      "engine": {
+        "face": "pill",
+        "hat": "cowboy",
+        "fur": "shaggy",
+        "furColor": [
+          150,
+          60,
+          35
+        ]
+      },
+      "browser": {
+        "face": "pill",
+        "bornHat": "cowboy",
+        "bornColor": [
+          240,
+          220,
+          80
+        ],
+        "fur": "shaggy",
+        "furColor": [
+          150,
+          60,
+          35
+        ]
+      }
+    },
+    {
+      "name": "sample-18",
+      "engine": {
+        "face": "smile",
+        "hat": "halo",
+        "fur": "long",
+        "furColor": [
+          170,
+          170,
+          175
+        ]
+      },
+      "browser": {
+        "face": "smile",
+        "bornHat": "halo",
+        "bornColor": [
+          255,
+          120,
+          100
+        ],
+        "fur": "long",
+        "furColor": [
+          170,
+          170,
+          175
+        ]
+      }
+    },
+    {
+      "name": "sample-19",
+      "engine": {
+        "face": "drowsy",
+        "hat": "boater",
+        "fur": "flowing",
+        "furColor": [
+          30,
+          26,
+          24
+        ]
+      },
+      "browser": {
+        "face": "drowsy",
+        "bornHat": "boater",
+        "bornColor": [
+          40,
+          180,
+          170
+        ],
+        "fur": "flowing",
+        "furColor": [
+          30,
+          26,
+          24
+        ]
+      }
+    },
+    {
+      "name": "sample-20",
+      "engine": {
+        "face": "bean",
+        "hat": "graduate",
+        "fur": "long",
+        "furColor": [
+          170,
+          170,
+          175
+        ]
+      },
+      "browser": {
+        "face": "bean",
+        "bornHat": "graduate",
+        "bornColor": [
+          230,
+          90,
+          160
+        ],
+        "fur": "long",
+        "furColor": [
+          170,
+          170,
+          175
+        ]
+      }
+    },
+    {
+      "name": "sample-21",
+      "engine": {
+        "face": "bean",
+        "hat": "none",
+        "fur": "shaggy",
+        "furColor": [
+          170,
+          170,
+          175
+        ]
+      },
+      "browser": {
+        "face": "bean",
+        "bornHat": "none",
+        "bornColor": [
+          200,
+          30,
+          50
+        ],
+        "fur": "shaggy",
+        "furColor": [
+          170,
+          170,
+          175
+        ]
+      }
+    },
+    {
+      "name": "sample-22",
+      "engine": {
+        "face": "bean",
+        "hat": "beanie",
+        "fur": "flowing",
+        "furColor": "gem"
+      },
+      "browser": {
+        "face": "bean",
+        "bornHat": "beanie",
+        "bornColor": [
+          120,
+          190,
+          33
+        ],
+        "fur": "flowing",
+        "furColor": "gem"
+      }
+    },
+    {
+      "name": "sample-23",
+      "engine": {
+        "face": "drowsy",
+        "hat": "beret",
+        "fur": "long",
+        "furColor": "gem"
+      },
+      "browser": {
+        "face": "drowsy",
+        "bornHat": "beret",
+        "bornColor": [
+          200,
+          30,
+          50
+        ],
+        "fur": "long",
+        "furColor": "gem"
+      }
+    },
+    {
+      "name": "sample-24",
+      "engine": {
+        "face": "smile",
+        "hat": "chef",
+        "fur": "velvet",
+        "furColor": [
+          235,
+          232,
+          225
+        ]
+      },
+      "browser": {
+        "face": "smile",
+        "bornHat": "chef",
+        "bornColor": [
+          30,
+          160,
+          90
+        ],
+        "fur": "velvet",
+        "furColor": [
+          235,
+          232,
+          225
+        ]
+      }
+    },
+    {
+      "name": "sample-25",
+      "engine": {
+        "face": "drowsy",
+        "hat": "graduate",
+        "fur": "long",
+        "furColor": [
+          30,
+          26,
+          24
+        ]
+      },
+      "browser": {
+        "face": "drowsy",
+        "bornHat": "graduate",
+        "bornColor": [
+          140,
+          80,
+          200
+        ],
+        "fur": "long",
+        "furColor": [
+          30,
+          26,
+          24
+        ]
+      }
+    },
+    {
+      "name": "sample-26",
+      "engine": {
+        "face": "smile",
+        "hat": "chef",
+        "fur": "shaggy",
+        "furColor": "gem"
+      },
+      "browser": {
+        "face": "smile",
+        "bornHat": "chef",
+        "bornColor": [
+          230,
+          90,
+          160
+        ],
+        "fur": "shaggy",
+        "furColor": "gem"
+      }
+    },
+    {
+      "name": "sample-27",
+      "engine": {
+        "face": "kawaii",
+        "hat": "propeller",
+        "fur": "velvet",
+        "furColor": [
+          235,
+          232,
+          225
+        ]
+      },
+      "browser": {
+        "face": "kawaii",
+        "bornHat": "propeller",
+        "bornColor": [
+          230,
+          225,
+          240
+        ],
+        "fur": "velvet",
+        "furColor": [
+          235,
+          232,
+          225
+        ]
+      }
+    },
+    {
+      "name": "sample-28",
+      "engine": {
+        "face": "kawaii",
+        "hat": "propeller",
+        "hair": "plume",
+        "hairColor": [
+          150,
+          60,
+          35
+        ]
+      },
+      "browser": {
+        "face": "kawaii",
+        "bornHat": "propeller",
+        "bornColor": [
+          200,
+          30,
+          50
+        ],
+        "hair": "plume",
+        "hairColor": [
+          150,
+          60,
+          35
+        ]
+      }
+    },
+    {
+      "name": "sample-29",
+      "engine": {
+        "face": "smile",
+        "hat": "cowboy",
+        "fur": "long",
+        "furColor": [
+          225,
+          190,
+          120
+        ]
+      },
+      "browser": {
+        "face": "smile",
+        "bornHat": "cowboy",
+        "bornColor": [
+          230,
+          225,
+          240
+        ],
+        "fur": "long",
+        "furColor": [
+          225,
+          190,
+          120
+        ]
+      }
+    }
+  ],
+  "browserKeys": [
+    {
+      "key": "lapis@東京🪩",
+      "browser": {
+        "face": "kawaii",
+        "bornHat": "cap",
+        "bornColor": [
+          230,
+          90,
+          160
+        ],
+        "fur": "velvet",
+        "furColor": [
+          170,
+          170,
+          175
+        ]
+      }
+    }
+  ]
+}
