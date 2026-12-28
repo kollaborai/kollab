@@ -121,7 +121,7 @@ kollab --attach lapis@devbox     # attach over ssh: `where` on devbox + ssh -L (
 Stop-all scope (#669, #875, #1408): `/hub stop all` typed in a session stops every agent in that
 session's hub folder and lists live agents in other folders; the agent `hub_stop` tool stops only
 agents its caller started. On POSIX, the hub folder defaults to
-`/tmp/kollabor-hub/<hash>/` (or `/tmp/kollabor-hub-dev/<hash>/` for the dev
+`/tmp/kollabor-hub-<uid>/<hash>/` (or `/tmp/kollabor-hub-dev-<uid>/<hash>/` for the dev
 runtime), keyed by `KOLLAB_PROJECT_ROOT` or the git root. Set
 `KOLLAB_HUB_SOCKET_ROOT` to a private root for an isolated test stack; use a
 scratch HOME too, since discovery also checks older presence records there.
