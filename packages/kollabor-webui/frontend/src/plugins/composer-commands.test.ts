@@ -160,9 +160,9 @@ vi.mock("@/components/assistant-ui/tooltip-icon-button", async () => {
 });
 
 vi.mock("@/voice/voice-room", () => ({
-  useRoomVoiceMode: () => null,
+  useMicrophone: () => null,
   useVoiceRoomLive: () => false,
-  VoiceRoomBar: () => null,
+  VoiceNotice: () => null,
 }));
 
 // The thread sends through the chat store. This fake records each send the way the

@@ -93,10 +93,10 @@ async function photograph() {
   const message = await page.getByText("My sketch for the new menu page").boundingBox();
   if (message.y < 100) throw new Error("The chat moved on before its picture was taken. Run it again.");
   await hear("Want me to publish it?");
-  await button("Start voice mode").waitFor(); // the turn is over
+  await button("Stop generating").waitFor({ state: "detached" }); // the turn is over
   await say("Yes please!");
   await hear("Enjoy your lunch");
-  await button("Start voice mode").waitFor(); // the turn is over
+  await button("Stop generating").waitFor({ state: "detached" }); // the turn is over
   await shoot("live");
 
   await openTab("Git");
