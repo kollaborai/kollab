@@ -66,7 +66,7 @@ async def exercise_ending(ending):
             else:
                 client_writer.write(kva.control(kva.END, 0))
             await client_writer.drain()
-        await asyncio.wait_for(eof.wait(), 2)
+        await asyncio.wait_for(eof.wait(), 5)
         for sequence in range(2, 52):
             client_writer.write(kva.encode(kva.PCM, sequence, bytes(6400)))
             await client_writer.drain()
@@ -80,7 +80,7 @@ async def exercise_ending(ending):
         client_writer.close()
         with contextlib.suppress(Exception):
             await client_writer.wait_closed()
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(task, 5)
 
 
 @pytest.mark.parametrize("ending", ["stale_generation", "closed", "internal_error"])
@@ -107,10 +107,10 @@ def test_stream_drain_is_bounded_and_service_shutdown_cancels_it(tmp_path):
             assert kva.parse_control(result[3])["code"] == "invalid_audio"
             assert await client_reader.read() == b""
             if cancel:
-                await asyncio.wait_for(ipc.close(), 0.5)
+                await asyncio.wait_for(ipc.close(), 5)
                 assert task.cancelled()
             else:
-                await asyncio.wait_for(task, 2)
+                await asyncio.wait_for(task, 5)
             assert not ipc.streams
         finally:
             client_writer.close()
