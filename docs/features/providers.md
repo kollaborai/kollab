@@ -92,6 +92,10 @@ each member can use a different Profile. From the terminal, launch a team with
 `kollab --hub org <team> --member-profile NAME=PROFILE`; repeat the flag to
 choose Profiles for more members.
 
+Choosing a provider for a chat, or signing in for the current session only,
+does not change the saved active provider used by new agents. Use the save or
+make-default option when the choice should also apply on the next launch.
+
 For a harness Provider, saved ACP command and argument text is private. The
 browser receives only a marker (`••••••••`) when a command is configured, or an
 empty command when it is not. It also receives the known adapter label or

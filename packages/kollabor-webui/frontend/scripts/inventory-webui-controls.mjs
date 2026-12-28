@@ -16,8 +16,10 @@ export function extractControlCandidates(text, filename) {
     if (node.type === "JSXMemberExpression") return `${tagName(node.object)}.${tagName(node.property)}`;
     return "";
   }
-  function visit(node, parent = null) {
+  function visit(node, parent = null, component = "") {
     if (!node || typeof node !== "object") return;
+    if (node.type === "FunctionDeclaration" && /^[A-Z]/.test(node.id?.name ?? "")) component = node.id.name;
+    if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && /^[A-Z]/.test(node.id.name)) component = node.id.name;
     if (node.type === "JSXOpeningElement") {
       const tag = tagName(node.name);
       const hasInteractiveAttributeOrSpread = node.attributes.some(
@@ -38,13 +40,13 @@ export function extractControlCandidates(text, filename) {
         const textHint = parent?.type === "JSXElement"
           ? parent.children.filter((child) => child.type === "JSXText").map((child) => child.value.trim()).filter(Boolean).join(" ")
           : "";
-        candidates.push({ file: filename, line: node.loc.start.line, column: node.loc.start.column + 1, tag, attributes, textHint, coverage: "unverified" });
+        candidates.push({ file: filename, line: node.loc.start.line, column: node.loc.start.column + 1, component, tag, attributes, textHint, coverage: "unverified" });
       }
     }
     for (const [key, value] of Object.entries(node)) {
       if (["loc", "extra", "comments", "tokens"].includes(key)) continue;
-      if (Array.isArray(value)) value.forEach((child) => visit(child, node));
-      else if (value && typeof value === "object") visit(value, node);
+      if (Array.isArray(value)) value.forEach((child) => visit(child, node, component));
+      else if (value && typeof value === "object") visit(value, node, component);
     }
   }
   visit(source.program);
@@ -53,8 +55,8 @@ export function extractControlCandidates(text, filename) {
 
 export function controlCandidateKeys(candidates) {
   const occurrences = new Map();
-  return candidates.map(({ file, tag }) => {
-    const identity = `${file}:${tag}`;
+  return candidates.map(({ file, component, tag }) => {
+    const identity = component ? `${file}:${component}:${tag}` : `${file}:${tag}`;
     const occurrence = (occurrences.get(identity) ?? 0) + 1;
     occurrences.set(identity, occurrence);
     return `${identity}:${occurrence}`;

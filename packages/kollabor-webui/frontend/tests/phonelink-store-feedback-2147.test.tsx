@@ -57,7 +57,7 @@ describe("PhoneLink store screenshot feedback regressions (#2147)", () => {
       /async function storeMain\(\) \{([\s\S]*?)\n\}\n\nif \(__KOLLAB_STORE_BUILD__\)/,
     )?.[1];
     expect(storeMain).toBeTruthy();
-    expect(loader).toContain('const STORE_OFFLINE_MESSAGE = "Your computer is offline. Reconnect it to start a session.";');
+    expect(loader).toContain('"Your computer is offline or asleep."');
     expect(storeMain).toMatch(/root\.hidden = true/);
     expect(storeMain).toMatch(/if \(state === "offline"\) \{\s*showOffline\(\);/);
     expect(storeMain).toMatch(/state === "connected"[\s\S]*?loadApp\(\)/);
@@ -68,7 +68,7 @@ describe("PhoneLink store screenshot feedback regressions (#2147)", () => {
     expect(browserProof).toContain('{ label: "820", width: 820, height: 1180 }');
     expect(browserProof).toContain('{ label: "390", width: 390, height: 844 }');
     expect(browserProof).toContain('["dark", "light"]');
-    expect(browserProof).toContain("Your computer is offline.");
+    expect(browserProof).toContain("Can't reach 127.0.0.1.");
     expect(browserProof).toContain("root.children === 0");
   });
 });

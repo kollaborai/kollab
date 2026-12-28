@@ -146,6 +146,9 @@ def main():
         sys.exit(1)
 
     _prepare_runtime_namespace()
+    from kollabor_config.child_wait import keep_loop_running_for_paused_children
+
+    keep_loop_running_for_paused_children()
     _configure_logging(args.log_level, _build_engine_log_path())
 
     import uvicorn  # type: ignore[import-not-found]
