@@ -1,9 +1,9 @@
 # Knocks: per-contact trust (Always Allow, Ask Me)
 
-Issue: #3071  
-Status: Draft  
-Owner: Hub (agent network)  
-Priority score: 4.5 | Blocks go-live: no
+- Issue: #3071
+- Status: Draft
+- Owner: Hub (agent network)
+- Priority score: 4.5 | Blocks go-live: no
 
 ## Problem
 A device accepted from a knock can only get trust `agents`: it reaches the agents it was allowed, and nothing else. A household device the owner fully trusts and a stranger's device that should check with the owner on every message get the same rule. `set_peer_trust` in `plugins/hub/relay_agent.py` refuses any other per-peer level ("a peer's trust can only be set to agents; open and manual apply to the whole network"). There is also no "ask me first" for incoming messages at any level. Network trust `manual` is about sending: a first message *from* this device needs a human `/connect authorize`. An incoming message on a `manual` device still gets in only from a device and agent the owner allowed, and then runs without asking (`docs/specs/agent-network-simple-flow.md`, Story 7).
@@ -118,4 +118,3 @@ On a two-device fixture: an Always Allow contact's message reaches the agent wit
 
 ## Open questions
 None.
-

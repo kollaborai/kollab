@@ -491,6 +491,7 @@ def _card_data(snap: dict, overview: Optional[dict]) -> dict:
         "recent": [
             {
                 "id": row["id"],
+                "key": row["key"],
                 "device": row["device"],
                 "agent": row["agent"],
                 "text": row["text"],

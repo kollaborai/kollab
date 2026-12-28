@@ -438,7 +438,7 @@ export function KnocksCardBody({
           <Note>Blocking stops its knocks only. {contact.trust === "open" && !data.network_manual ? "It can still message any of your agents." : "The agents you allow above can still be messaged."} Unblock it under Blocked in Knocks.</Note>
         </div>
         <RecentRows
-          rows={(data.recent ?? []).filter((row) => row.device === contact.device)}
+          rows={(data.recent ?? []).filter((row) => row.key === contact.key)}
           error={Boolean(data.recent_error)}
           full={full}
           onRead={onRead}

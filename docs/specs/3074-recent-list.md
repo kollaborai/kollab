@@ -1,9 +1,9 @@
 # Knocks: Recent list of contact messages and their outcomes
 
-Issue: #3074  
-Status: Draft  
-Owner: Hub (agent network) and web UI  
-Priority score: 13.5 | Blocks go-live: no
+- Issue: #3074
+- Status: Draft
+- Owner: Hub (agent network) and web UI
+- Priority score: 13.5 | Blocks go-live: no
 
 ## Problem
 Once a contact is on the Knock List, nothing shows the owner what that contact has been sending or what happened to each message. Did it reach an agent, or was it refused by trust? The records exist: `plugins/hub/relay_conversations.py` keeps incoming requests in `tasks` (peer, agent, payload, state, created, updated) and conversation events in `conversation_events` (peer, kind, payload, state, created). A message refused by trust is kept nowhere: `admit` raises before it writes. No screen lists any of this per contact.
@@ -53,7 +53,7 @@ Priority score = 3 x 3 x 3 / (2 + 0) = 13.5
 
 ## Contract
 - `plugins/hub/relay_conversations.py`: `recent_from_contacts(room, peers, limit=20)` returns `{id, peer, device, agent, text, at, outcome}` from incoming messages in `tasks`, bounded contact identity snapshots, and `contact_refusals`, no older than a day. Contact snapshots retain only the newest 20 per peer and 200 overall, and store the device name needed after removal. `note_refused` writes `contact_refusals` when trust refuses a contact's message. `conversation_events` is not used: it also holds this device's own replies. The text is cut to 280 characters for the list; the hover card fetches the full text by id while the message remains in the one-day recent window.
-- `plugins/hub/relay_agent.py`: `knocks("list")` adds `recent` for current contacts and live one-hour guests; bounded message snapshots keep recently removed contacts visible by their saved device name.
+- `plugins/hub/relay_agent.py`: `knocks("list")` adds `recent` for current contacts and live one-hour guests; bounded message snapshots keep recently removed contacts visible by their saved device name. Each row carries the sender's `key`, so a contact's view shows its own messages only, also when a removed device had the same name.
 - `kollabor/panels/connect.py`: `_card_data` gains `recent`; a `message` read returns one row's full text.
 - Outcomes: `held` waits for the owner; `queued` waits for its agent; `delivered`, `running`, `waiting_answer`, `reply_pending` and `completed` were delivered; `rejected` was declined; `failed`, `cancelled` and `interrupted` ended before an answer; a `contact_refusals` row was refused.
 
@@ -111,4 +111,3 @@ On a two-device fixture with one message of each outcome, every row appears with
 
 ## Open questions
 None.
-

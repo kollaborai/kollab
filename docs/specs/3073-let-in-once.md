@@ -1,9 +1,9 @@
 # Knocks: Let In Once, answer a knock without saving the device
 
-Issue: #3073  
-Status: Draft  
-Owner: Hub (agent network)  
-Priority score: 2.0 | Blocks go-live: no
+- Issue: #3073
+- Status: Draft
+- Owner: Hub (agent network)
+- Priority score: 2.0 | Blocks go-live: no
 
 ## Problem
 Accepting a knock always saves the knocking device as a peer. `_accept` in `plugins/hub/knocks.py` calls `bind_incoming`, which is `_bind_knock_peer` in `plugins/hub/relay_agent.py`. That names the device, sets its trust to `agents`, approves its key and links it. After that it stays on the network until someone removes it. A one-off exchange (a delivery agent confirming a time, a stranger's question) leaves a permanent entry the owner has to clean up.
@@ -108,4 +108,3 @@ On a two-device fixture: after End Now, the device is absent from approvals, gra
 
 ## Open questions
 None.
-

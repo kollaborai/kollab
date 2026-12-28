@@ -44,6 +44,8 @@ export type KnocksCardData = {
 /** One message from a contact, as the Recent list shows it (#3074). */
 export type RecentMessage = {
   id: string;
+  /** The device that sent it. A removed device's name can go to another one while its rows are kept. */
+  key: string;
   device: string;
   agent: string;
   /** Cut to RECENT_CUT_CHARS characters by the hub. */

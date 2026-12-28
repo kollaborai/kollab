@@ -1885,6 +1885,7 @@ class RelayAgentBridge:
         recent = [
             {
                 "id": row["id"],
+                "key": row["peer"],
                 "device": row.get("device") or self._peer_name(row["peer"]),
                 "agent": row["agent"],
                 "text": row["text"],
