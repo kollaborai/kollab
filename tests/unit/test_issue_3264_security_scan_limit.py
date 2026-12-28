@@ -13,8 +13,9 @@ def _scan_job():
 
 
 def test_the_scan_has_time_for_a_slow_runner():
-    # Passing runs took up to 598 seconds on 2026-12-23, and the history grows with every branch.
-    assert _scan_job()["timeout-minutes"] >= 30
+    # Passing runs took up to 598 seconds on 2026-12-23 and 28.9 minutes on 2026-12-28 (#3792): the history grows
+    # with every branch.
+    assert _scan_job()["timeout-minutes"] >= 60
 
 
 def test_the_scan_still_reads_the_whole_history():
