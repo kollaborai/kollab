@@ -691,6 +691,7 @@ class QueueProcessor:
     spend_limit: SpendLimit | None = None
     on_spend_pause: Callable[[], None] | None = None  # work waits for the limit
     _cut_origin: dict[str, Any] | None = None  # the voice grant of the spoken turn that the limit cut
+    _goes_on: bool = False  # after a raise, until what is left of the cut turn has ended
 
     def __init__(
         self,
@@ -889,6 +890,8 @@ class QueueProcessor:
         cut = self.session_stats.pop("cut_by_spend_limit", 0)
         if cut:
             self.turn_completed = False
+            self._goes_on = True
+            current_turn.set({})  # whoever asked for the cut turn or follows it was told that it ended
         if cut == 2:  # it stays under the voice rules; after a restart its grant is gone, so its tools are refused
             self.active_origin_context, self._cut_origin = self._cut_origin or _invalid_voice_context(None), None
         return bool(cut) or not self.processing_queue.empty()
@@ -907,7 +910,7 @@ class QueueProcessor:
         self.active_origin_context = None
         await self._persist_native_input_outcomes(self.active_request_ids, "spend_limit")
         self._publish_spend()
-        publish_semantic(self.renderer, "turn_complete", stop_reason="spend_limit")
+        self._publish_turn_end(stop_reason="spend_limit")
         self.active_request_ids = ()
         self._stamp_turn(None)
         self._wait_for_limit()
@@ -1946,7 +1949,7 @@ class QueueProcessor:
     async def _end_requests(self, why: str) -> None:
         """A chain stopped short of its turn's completion still ends the requests
         it answers: their streams wait for one, and the next turn would name them."""
-        if not self.active_request_ids:
+        if not self.active_request_ids and not self._goes_on:
             return
         request_ids = self.active_request_ids
         await self._persist_native_input_outcomes(request_ids, "error")
@@ -1957,7 +1960,11 @@ class QueueProcessor:
     def _publish_ended(self, request_ids: tuple[str, ...], why: str) -> None:
         ids = list(request_ids)
         publish_semantic(self.renderer, "error", request_ids=ids, message=why)
-        publish_semantic(self.renderer, "turn_complete", stop_reason="error", request_ids=ids)
+        self._publish_turn_end(stop_reason="error", request_ids=ids)
+
+    def _publish_turn_end(self, **fields: Any) -> None:
+        self._goes_on = False
+        publish_semantic(self.renderer, "turn_complete", **fields)
 
     async def _drop_oldest_strategy(self, message: MessageContent) -> bool:
         """Drop oldest task to make room. False when a rival took the freed slot (#589)."""
@@ -2140,6 +2147,8 @@ class QueueProcessor:
 
         def clear_native_turn_context() -> None:
             nonlocal native_turn_id
+            if self._goes_on and native_turn_id is not None:  # stopped between two calls: nothing else tells its end
+                self._publish_turn_end(stop_reason=self._terminal_stop_reason())
             while native_turn_context_tokens:
                 token = native_turn_context_tokens.pop()
                 try:
@@ -2196,6 +2205,14 @@ class QueueProcessor:
             )
 
         try:
+            if self._goes_on:
+                # What is left of a cut turn is a turn of its own, or no window shows that it runs (#3744).
+                native_turn_id = f"native-{uuid.uuid4().hex}"
+                native_turn_context_tokens.append(
+                    current_turn.set({"turn_id": native_turn_id, "input_source": "native"})
+                )
+                publish_semantic(self.renderer, "turn_start")
+
             # Outer loop: re-check queue after each conversation completes.
             # Messages can arrive (user typing, hub peers) while LOOP 2
             # continues the conversation.  Without this outer loop those
@@ -3064,10 +3081,7 @@ class QueueProcessor:
                     await self._persist_native_input_outcomes(
                         self.active_request_ids, stop_reason
                     )
-                    publish_semantic(
-                        self.renderer, "turn_complete",
-                        stop_reason=stop_reason,
-                    )
+                    self._publish_turn_end(stop_reason=stop_reason)
                     self.active_request_ids = ()
                     self._stamp_turn(None)
                 if self._after_turn:  # queued while this round ran: lands once the lock is free
@@ -4358,9 +4372,7 @@ class QueueProcessor:
                     "cost": {"amount": float(self.session_stats.get("total_cost_usd", 0.0) or 0.0), "currency": "USD"},
                     "_meta": {"estimated": bool(self.session_stats.get("input_tokens_estimated", False))},
                 })
-            publish_semantic(
-                self.renderer,
-                "turn_complete",
+            self._publish_turn_end(
                 input_tokens=self.session_stats.get("input_tokens", 0),
                 output_tokens=self.session_stats.get("output_tokens", 0),
                 tool_calls=self.tool_executor.take_executed_count(),

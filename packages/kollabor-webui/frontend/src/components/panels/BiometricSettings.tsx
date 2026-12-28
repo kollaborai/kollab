@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Switch } from "@/components/ui/switch";
+import { SwitchRow } from "@/components/panels/SwitchRow";
 import {
   biometricLabel,
   readBiometricSettings,
@@ -44,34 +44,18 @@ export function BiometricSettingsPanel() {
         <p className="text-muted-foreground px-1 pb-3 text-sm">
           Protect access to this phone and command approvals. Your device passcode is available as a fallback.
         </p>
-        <div className="flex min-h-16 items-center justify-between gap-5 px-1 py-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">Require {label}</p>
-            <p id="biometric-app-lock-description" className="text-muted-foreground mt-1 text-xs leading-relaxed">
-              Ask when Kollab returns after five minutes in the background.
-            </p>
-          </div>
-          <Switch
-            aria-label={`Require ${label}`}
-            aria-describedby="biometric-app-lock-description"
-            checked={settings.requireAppUnlock}
-            onCheckedChange={(checked) => void update("requireAppUnlock", checked)}
-          />
-        </div>
-        <div className="flex min-h-16 items-center justify-between gap-5 px-1 py-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">Require {label} to Approve Commands</p>
-            <p id="biometric-approval-description" className="text-muted-foreground mt-1 text-xs leading-relaxed">
-              Ask before every command approval.
-            </p>
-          </div>
-          <Switch
-            aria-label={`Require ${label} to Approve Commands`}
-            aria-describedby="biometric-approval-description"
-            checked={settings.requireCommandApproval}
-            onCheckedChange={(checked) => void update("requireCommandApproval", checked)}
-          />
-        </div>
+        <SwitchRow
+          label={`Require ${label}`}
+          help="Ask when Kollab returns after five minutes in the background."
+          checked={settings.requireAppUnlock}
+          onCheckedChange={(checked) => void update("requireAppUnlock", checked)}
+        />
+        <SwitchRow
+          label={`Require ${label} to Approve Commands`}
+          help="Ask before every command approval."
+          checked={settings.requireCommandApproval}
+          onCheckedChange={(checked) => void update("requireCommandApproval", checked)}
+        />
         {refused ? <p role="status" className="text-muted-foreground px-1 text-xs">{label} is needed to turn this off.</p> : null}
       </div>
     </section>
