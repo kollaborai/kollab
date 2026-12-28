@@ -3,9 +3,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from kollabor_engine.routes import profiles
 
 from kollabor.llm import node_runtime
-from kollabor_engine.routes import profiles
 
 
 @pytest.fixture(autouse=True)

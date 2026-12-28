@@ -9,7 +9,9 @@ and version.
 
 If a built-in adapter is missing when selecting a model, the current model stays
 active. Open Settings > Providers, choose the provider, and press Check Connection,
-then Install to download its adapter.
+then Install to download its adapter. If Node.js is unavailable, Kollab also
+installs a private runtime for its own use. Installation failures are shown there
+and can be retried.
 
 ## Qualification status (2026-10-18)
 

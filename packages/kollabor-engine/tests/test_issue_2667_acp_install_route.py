@@ -83,20 +83,6 @@ async def test_extra_request_fields_cannot_change_the_command(routes, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_node_missing_is_reported_plainly(routes, monkeypatch):
-    calls = []
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
-    _found(monkeypatch, node="", npm="")
-
-    result = await routes.install_acp_adapter(routes.AcpInstallRequest(adapter="codex-cli"))
-
-    assert result["success"] is False
-    assert result["error"] == "node_missing"
-    assert "Node.js" in result["message"]
-    assert calls == []
-
-
-@pytest.mark.asyncio
 async def test_npm_failure_and_timeout_report_failure(routes, monkeypatch):
     _found(monkeypatch)
     monkeypatch.setattr(

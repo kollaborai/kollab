@@ -100,13 +100,11 @@ describe("Install the Claude Code adapter from Add Provider (#2667)", () => {
     expect(api.checkProvider).toHaveBeenCalledTimes(1);
   });
 
-  it("says Node.js is needed, with a plain link, when node is missing", async () => {
+  it("shows the runtime installation failure returned by the route", async () => {
     await openConnect();
-    api.installAcpAdapter.mockResolvedValue({ success: false, error: "node_missing", message: "Node.js is needed to install this adapter." });
+    api.installAcpAdapter.mockResolvedValue({ success: false, error: "node_install_failed", message: "No internet connection is available to install Node.js." });
     await click("Install");
-    expect(host.textContent).toContain("Node.js is needed");
-    const link = host.querySelector<HTMLAnchorElement>('a[href="https://nodejs.org"]');
-    expect(link).toBeTruthy();
-    expect(link?.querySelector("svg")).toBeNull();
+    expect(host.textContent).toContain("No internet connection is available to install Node.js.");
+    expect(host.querySelector('a[href="https://nodejs.org"]')).toBeNull();
   });
 });
