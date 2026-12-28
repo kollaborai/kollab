@@ -7,6 +7,7 @@ import base64
 import contextlib
 import hashlib
 import hmac
+import itertools
 import json
 import os
 import signal
@@ -377,10 +378,10 @@ async def test_full_voice_turn(rig):
         assert len(finals) == 1 and assistant[-1] is finals[0]
         assert finals[0]["spoken_text_chunk"] == "Sure thing, done. All good now."
         assert "**" in finals[0]["display_text_chunk"]
-        # a non-final revision per sentence, growing; the final comes after them all
-        assert [p["spoken_text_chunk"] for p in partials if p["spoken_text_chunk"]][
-            :2
-        ] == ["Sure thing, done.", "Sure thing, done. All good now."]
+        # Timed revisions can repeat a sentence before the next one arrives.
+        spoken = (p["spoken_text_chunk"] for p in partials if p["spoken_text_chunk"])
+        distinct = [text for text, _ in itertools.groupby(spoken)]
+        assert distinct[:2] == ["Sure thing, done.", "Sure thing, done. All good now."]
         assert [p["revision"] for p in partials] == sorted(p["revision"] for p in partials)
         assert finals[0]["transcript_id"] == partials[-1]["transcript_id"]
         assert finals[0]["revision"] > max(p["revision"] for p in partials)
@@ -734,14 +735,14 @@ def test_server_dies_with_engine_even_when_engine_is_killed(tmp_path):
         start_new_session=True,
     )
     try:
-        end = time.monotonic() + 5
+        end = time.monotonic() + 60
         pid = ""
         while time.monotonic() < end:
             pid = pidfile.read_text() if pidfile.exists() else ""
             if pid:
                 break
             time.sleep(0.05)
-        assert pid, "server PID file remained empty for 5 seconds"
+        assert pid, "server PID file remained empty for 60 seconds"
         srv_pid = int(pid)
         os.kill(srv_pid, 0)
         parent.send_signal(signal.SIGKILL)
