@@ -343,8 +343,9 @@ async def create_and_activate_profile(
         # start on no provider at all.
         _use_as_first_default(profile_manager, provider, name, model)
     except Exception as exc:  # noqa: BLE001 - saved and maybe in use by now
-        logger.warning("setup: no default after adding '%s': %s", name, exc)
-        open_points.append(f"It is not the default for new sessions ({exc})")
+        reason = redact_error(str(exc), api_key) or type(exc).__name__
+        logger.warning("setup: no default after adding '%s': %s", name, reason)
+        open_points.append(f"It is not the default for new sessions ({reason})")
     if open_points:
         raise ActivationUnconfirmed(name, *open_points)
     return name
@@ -460,6 +461,8 @@ async def _activate(
                     raise RuntimeError(
                         "The agent has not confirmed the switch to it yet"
                     ) from None
+            elif isinstance(exc, ValueError):  # its own no, such as a change that is still going on
+                raise RuntimeError(f"The agent did not take it: {reason}") from None
         if activated:
             # Keep this process's manager aligned without writing config twice.
             try:
@@ -468,7 +471,7 @@ async def _activate(
                 except TypeError:
                     profile_manager.set_active_profile(name)
             except Exception as exc:  # noqa: BLE001 - the daemon runs on it by now
-                logger.warning("setup: this window did not follow to '%s': %s", name, exc)
+                logger.warning("setup: this window did not follow to '%s': %s", name, redact_error(str(exc), api_key))
     if not activated:
         if llm_service is None:
             # First-run setups without an LLM service can update the manager directly.
@@ -914,16 +917,34 @@ class SetupPanel:
 
                 available = await openai_oauth.query_codex_models(tokens.access_token, tokens.account_id)
                 model = openai_oauth.pick_best_model(available, fallback=model)
-            name = save_openai_oauth_profile(ctx._profile_manager, tokens, model)
-            if hasattr(ctx, "set_active_profile"):
-                await ctx.set_active_profile(name, persist=True, reload_profile=True)
-            else:
-                ctx._profile_manager.set_active_profile(name, persist=True)
+            name, not_saved = "openai-oauth", ""
+            try:
+                save_openai_oauth_profile(ctx._profile_manager, tokens, model)
+            except RuntimeError:  # the sign-in is stored by now, so it counts
+                not_saved = " Its model could not be saved, so the next start can use another one."
+            message = f"Provider ready: profile '{name}' (openai_responses), model {model}, active now."
+            try:
+                if hasattr(ctx, "set_active_profile"):
+                    # Without `persist`, which would save the values again, with what a project's copy (below) says.
+                    unsaved = {"model": model} if not_saved else {}
+                    await ctx.set_active_profile(name, reload_profile=True, **unsaved)
+                else:
+                    ctx._profile_manager.set_active_profile(name, persist=True)
+                    if not not_saved:
+                        ctx._profile_manager.reload()
+                # A project's own copy of the provider comes first there, and cannot always be written.
+                running = ctx._profile_manager.get_profile(name).model
+                if running != model:
+                    raise RuntimeError(
+                        f"it runs on {running}, which this project's settings or the environment name for it"
+                    )
+            except Exception as exc:  # noqa: BLE001 - whatever it is, the sign-in is saved by now
+                reason = redact_error(str(exc), tokens.access_token, tokens.refresh_token) or type(exc).__name__
+                message = str(
+                    ActivationUnconfirmed(name, f"The agent did not confirm the switch to it: {reason}")
+                )
             self._oauth_flows.pop(flow_id, None)
-            return ok_result(
-                f"Provider ready: profile '{name}' (openai_responses), model {model}, active now.",
-                panel=await self.describe(ctx, {}),
-            )
+            return ok_result(message + not_saved, panel=await self.describe(ctx, {}))
         try:
             name = await create_and_activate_profile(
                 ctx._profile_manager,
@@ -934,6 +955,9 @@ class SetupPanel:
                 state_service=ctx,
                 llm_service=getattr(ctx, "_llm_service", None),
             )
+        except ActivationUnconfirmed as exc:
+            # Saved. An error would keep the filled form, and its button would add the provider once more.
+            return ok_result(str(exc), panel=await self.describe(ctx, {}))
         except Exception as exc:  # noqa: BLE001 - shown to the person, redacted
             logger.error("setup: save failed: %s", redact_error(str(exc), api_key))
             return error_result(redact_error(str(exc), api_key))
