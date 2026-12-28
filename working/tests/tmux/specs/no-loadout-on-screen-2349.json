@@ -1,0 +1,48 @@
+{
+  "name": "no-loadout-on-screen-2349",
+  "description": "The /llm panel says Profiles and never loadout (#2349); the Python and web guards cover the other screens' source. The pattern skips a hyphenated folder name such as a worktree called 2349-no-loadout-on-screen, which the app prints as its cwd.",
+  "config": {
+    "command": "python main.py --no-daemon",
+    "app_init_sleep": 6,
+    "show_captures": false
+  },
+  "steps": [
+    {
+      "action": "section",
+      "name": "/llm lists Profiles"
+    },
+    {
+      "action": "start_app"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "Ready",
+      "timeout": 120
+    },
+    {
+      "action": "slash_command",
+      "command": "llm"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "Profiles",
+      "timeout": 60
+    },
+    {
+      "action": "capture"
+    },
+    {
+      "action": "assert_contains",
+      "pattern": "Profiles",
+      "description": "the /llm panel is titled Profiles"
+    },
+    {
+      "action": "assert_not_contains",
+      "pattern": "(?<![-\\w])loadouts?\\b",
+      "description": "no loadout or Loadout on the /llm panel"
+    },
+    {
+      "action": "escape"
+    }
+  ]
+}
