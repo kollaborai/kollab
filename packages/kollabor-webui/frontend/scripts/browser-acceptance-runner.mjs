@@ -36,6 +36,7 @@ export const browserSuites = Object.freeze([
   { name: "turn-settle", script: "tests/acceptance/turn-settle.browser.mjs" },
   { name: "composer-clear", script: "tests/acceptance/composer-clear-1617.browser.mjs" },
   { name: "composer-touch-slot", script: "tests/acceptance/composer-touch-slot-1908.browser.mjs" },
+  { name: "chat-file-links", script: "tests/acceptance/chat-file-links-3304.browser.mjs" },
   { name: "chat-follow", script: "tests/acceptance/chat-follow-2035.browser.mjs" },
   { name: "failed-turn-label", script: "tests/acceptance/failed-turn-label-2043.browser.mjs" },
   { name: "failed-turn-error", script: "tests/acceptance/failed-turn-error-2040.browser.mjs" },
@@ -334,6 +335,7 @@ export async function runBrowserSuites({
     };
     try {
       await writeFile(path.join(suiteArtifacts, "output.log"), output.toString("utf8"));
+      if (result.ok) await rm(path.join(suiteArtifacts, "open-pages"), { recursive: true, force: true });
     } finally {
       await cleanupWorkerHome(home);
     }
