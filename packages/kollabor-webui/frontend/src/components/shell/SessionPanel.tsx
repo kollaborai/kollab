@@ -69,13 +69,16 @@ import { CliBadge } from "@/components/shell/CliBadge";
 import { TodoCard } from "@/components/shell/TodoCard";
 import { SessionContextMeter } from "@/components/shell/SessionContextMeter";
 import { SessionKnocks } from "@/components/shell/SessionKnocks";
+import { SpendLimitRow } from "@/components/shell/SpendLimit";
 import { KNOCKS_OPEN_EVENT, knocksOpenPending } from "@/knocks-card";
 import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { cliHarness } from "@/utils/cli-harness";
 import { Separator } from "@/components/ui/separator";
+import { requireApprovalAuthentication } from "@/phonelink/biometric";
 import {
   APPROVAL_MODE_OPTIONS,
+  asksLessOften,
   formatApprovalMode,
   normalizeApprovalMode,
 } from "@/utils/approval-mode";
@@ -269,6 +272,8 @@ export function SessionPanel({
   sheetOpen,
   onSheetOpenChange,
   knocks = null,
+  onSpendLimit,
+  spendOpenSignal = 0,
 }: {
   api: EngineApi;
   session: Session;
@@ -296,6 +301,10 @@ export function SessionPanel({
   onSheetOpenChange: (open: boolean) => void;
   /** What rings and was missed on this folder's device; null when the folder has no network, and no Knocks row. */
   knocks?: { ringing: number; missed: number } | null;
+  /** Asks the agent for another spend limit; null turns it off. */
+  onSpendLimit?: (limitUsd: number | null) => Promise<void>;
+  /** Goes up when something outside asks for the spend limit's choices. */
+  spendOpenSignal?: number;
 }) {
   const isMobile = useIsMobile(SIDEBAR_BREAKPOINT);
   const hasFolder = Boolean(session.workspace);
@@ -311,6 +320,7 @@ export function SessionPanel({
     normalizeApprovalMode(session.approval_mode),
   );
   const [approvalOptionsOpen, setApprovalOptionsOpen] = useState(false);
+  const [spendOpen, setSpendOpen] = useState(false);
   const [contextCardHost, setContextCardHost] = useState<HTMLDivElement | null>(null);
   const [knocksCardHost, setKnocksCardHost] = useState<HTMLDivElement | null>(null);
   const [mcp, setMcp] = useState<SessionMcp | null>(null);
@@ -398,10 +408,12 @@ export function SessionPanel({
 
 
   const changeMode = async (next: string) => {
-    // Optimistic so the Select reflects the click immediately; reconciled with
-    // whatever the daemon reports back.
-    setMode(next);
     try {
+      // A looser mode approves later commands in advance, so it asks like an approval does.
+      if (asksLessOften(next, mode)) await requireApprovalAuthentication(undefined, "Change the approval mode");
+      // Optimistic so the Select reflects the click immediately; reconciled with
+      // whatever the daemon reports back.
+      setMode(next);
       const response = await api.setApprovalMode(session.session_id, next);
       const resolved = normalizeApprovalMode(response.mode || next);
       setMode(resolved);
@@ -562,6 +574,14 @@ export function SessionPanel({
     return () => window.removeEventListener(KNOCKS_OPEN_EVENT, onOpen);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- toggle and the sheet setter are stable in effect
   }, [session.session_id, isMobile]);
+  // The pause notice's Raise Limit shows the limit's choices, with the panel or the phone's sheet out first (#2168).
+  useEffect(() => {
+    if (!spendOpenSignal) return;
+    setSpendOpen(true);
+    if (isMobile) onSheetOpenChange(true);
+    else toggle(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new request opens it
+  }, [spendOpenSignal]);
   // A dialog opens over the chat; on a phone the sheet steps aside for it.
   const openDialog = (show: () => void) => {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -686,6 +706,9 @@ export function SessionPanel({
           ) : null}
         </div>
       </MenuHoverCard>
+      {session.spend_limit && onSpendLimit ? (
+        <SpendLimitRow spend={session.spend_limit} open={spendOpen} onOpenChange={setSpendOpen} onChange={onSpendLimit} rowClass={ROW} />
+      ) : null}
       {[
         session.approval_mode_warning,
         session.persistence_warning,

@@ -21,6 +21,9 @@ Open **Settings > Providers** to see saved Providers. The list groups them under
 including its connection type, model catalog or ACP information, and available
 edit, connection-check, and remove actions. Removing a Provider also removes
 Profiles that use it after confirmation.
+Removal also clears the saved provider and its stored key from personal settings
+and the current project's provider settings. If a settings file cannot be
+updated, removal reports a failure.
 
 Select **Add Provider** to open the three steps:
 
@@ -48,6 +51,8 @@ Select **Add Provider** to open the three steps:
    ACP command and environment variables. Use **Check Connection** where
    available, then select **Add Provider**. For an API key connection, you can
    read the key from a named environment variable instead of pasting it.
+   ChatGPT sign-in retries temporary connection failures automatically. If the
+   sign-in expires, select **Sign In With ChatGPT** to start again.
 
 When adding the first harness Provider, Kollab uses the models found by the
 successful connection check while the saved Provider's model catalog refreshes.
