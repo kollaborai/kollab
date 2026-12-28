@@ -175,7 +175,9 @@ on Linux. Pull requests that touch the phone app, Tauri project, or workflow run
 unsigned compilation rehearsals. Rehearsal and release artifacts are retained
 for three days. Android currently targets API 37 and uses NDK 29.0.14206865;
 the job checks every bundled native library's ELF `PT_LOAD` alignment and fails
-below 16 KB.
+below 16 KB. A daily default-branch Android rehearsal warms the Gradle, cargo,
+and npm caches without signing or uploading artifacts. Android builds retry up
+to twice after a failure, including transient dependency download failures.
 If iOS cannot acquire a hosted runner, the mobile retry workflow waits five
 minutes and retries unstarted failed jobs, up to three attempts. It does not
 retry started jobs or pull requests that have closed or changed head.
