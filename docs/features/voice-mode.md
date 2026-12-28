@@ -31,6 +31,9 @@ what you did not. A cough or a short noise only pauses it; after 2 s it carries 
 "stop" to end the work, and "bye" to end voice. When a line was not for it, such as the
 TV, it stays silent and nothing shows up in the chat.
 
+At its [spend limit](spend-limit.md) the agent says that it paused, and says it again when you
+talk to it. Raise the limit on the screen and it goes on with what you asked.
+
 The buttons at the end of the message box are the whole voice screen. The
 microphone stays in its place and shows what voice does:
 
