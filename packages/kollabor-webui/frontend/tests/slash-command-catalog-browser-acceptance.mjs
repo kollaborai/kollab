@@ -118,7 +118,7 @@ async function runReconnectRecovery(browser, baseUrl, screenshots) {
   try {
     const input = await openChat(view.page, baseUrl);
     await input.fill("");
-    await view.page.getByRole("button", { name: "Start voice mode", exact: true })
+    await view.page.getByRole("button", { name: "Talk", exact: true })
       .waitFor({ state: "visible", timeout: 10_000 });
     assert.equal(catalogRequests, 2, "the command catalog must reload automatically after the stream reconnects");
     assert.ok(streamRequests >= 2, "the browser must stage a failed stream and its successful reconnect");
