@@ -6,6 +6,7 @@ Design and deviations: [`docs/specs/webui-unified-config.md`](../specs/webui-uni
 
 Settings rows, selected choices, and list boxes use theme-aware foreground shades so their surfaces remain visible in both light and dark themes.
 Successful panel actions and the Session connected indicator use the theme highlight; failed actions show an error color.
+Tabs are plain words; a line in the theme highlight color marks the active one.
 
 ## App Settings areas
 
@@ -72,6 +73,12 @@ The Network area has four sections:
 Sections do not create another network state or action path. Join forms and wizards still open on the existing panel stack and return with Back. A read-only or unavailable network shows its existing notice and no extra actions; a device with no network retains **Start a New Network** and **Join With a Code** in Overview.
 
 Switching top-level settings areas retains Knocks route drafts. Leaving Knocks for Overview or Access closes that child view and discards its unsaved route text, matching Back. The device-name draft remains on the Network root until saved or the dialog closes.
+
+## Stopping a chat turn
+
+When Stop or Send Now stops a turn before the agent answers, the chat says
+“Stopped before the agent answered.” A turn that finishes with no reply instead
+shows “The model sent an empty reply.”
 
 ## Slash commands in the chat
 

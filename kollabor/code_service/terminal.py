@@ -15,6 +15,7 @@ import contextlib
 import json
 import logging
 import os
+import queue
 import secrets
 import select
 import signal
@@ -39,6 +40,7 @@ KILL_AFTER_SECONDS = 1.0
 REAP_WAIT_SECONDS = 0.2
 SUPERVISOR_WAIT_SECONDS = 4.0
 SCAN_WAIT_SECONDS = 0.05
+BACKGROUND_SCAN_SECONDS = 1.0
 INITIAL_SCAN_WAIT_SECONDS = 0.2
 LINK_IDLE_SECONDS = 90.0
 # A daemon answers the requests of one connection in the order they came, so a poll that waited long would hold up
@@ -77,7 +79,24 @@ _OWN_PREFIXES = ("KOLLAB_", "KOLLABOR_")
 _SESSIONS: dict[str, _Session] = {}
 _TEARDOWNS: set[asyncio.Task[None]] = set()
 _SCAN_SLOTS = threading.BoundedSemaphore(MAX_SESSIONS)
+_SCAN_QUEUE: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+_SCAN_WORKERS: list[threading.Thread] = []
+_SCAN_WORKERS_LOCK = threading.Lock()
 _EVENT_PUBLISHER: Callable[[dict[str, Any]], None] | None = None
+
+
+def _submit_scan(scan: Callable[[], None]) -> None:
+    # Daemon workers must not keep the process alive if a system inspection stalls.
+    def work() -> None:
+        while True:
+            _SCAN_QUEUE.get()()
+
+    with _SCAN_WORKERS_LOCK:
+        while len(_SCAN_WORKERS) < MAX_SESSIONS:
+            worker = threading.Thread(target=work, name="kollab-terminal-scan", daemon=True)
+            worker.start()
+            _SCAN_WORKERS.append(worker)
+    _SCAN_QUEUE.put(scan)
 
 
 def set_event_publisher(publisher: Callable[[dict[str, Any]], None] | None) -> None:
@@ -251,7 +270,7 @@ class _Session:
     async def _monitor_processes(self) -> None:
         while not self.closed:
             await self._capture_async(SCAN_WAIT_SECONDS)
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(BACKGROUND_SCAN_SECONDS)
 
     def _collect_processes(self, known: set[psutil.Process]) -> set[psutil.Process]:
         """Capture only this shell's descendants and members of its Unix session.
@@ -313,7 +332,7 @@ class _Session:
             try:
                 from ._terminal_darwin import pty_holders
 
-                owned.update(pty_holders(self._pty_name, self._pty_identity, self._shell_started, processes))
+                owned.update(pty_holders(self._pty_name, self._pty_identity, self._shell_started, processes, owned))
             except (psutil.Error, OSError) as exc:
                 if "pty" not in self._inspection_warnings:
                     logger.warning("Cannot inspect terminal PTY holders; jobs may survive teardown: %s", exc)
@@ -353,7 +372,7 @@ class _Session:
                     pass
 
             try:
-                threading.Thread(target=scan, name="kollab-terminal-scan", daemon=True).start()
+                _submit_scan(scan)
             except RuntimeError:
                 _SCAN_SLOTS.release()
                 self._scan_future = None

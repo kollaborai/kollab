@@ -41,6 +41,9 @@ class FakeProfileManager:
     def get_profile(self, name):
         return self._profiles.get(name)
 
+    def save_profile_values_to_config(self, _profile):
+        return True
+
     def set_active_profile(self, name, persist=True):
         self.active = name
 

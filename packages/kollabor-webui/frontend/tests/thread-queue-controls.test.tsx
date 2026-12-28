@@ -172,7 +172,6 @@ async function click(element: Element | null | undefined) {
   expect(element, "the control to click is on screen").toBeTruthy();
   await act(async () => {
     (element as HTMLElement).click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
@@ -229,7 +228,7 @@ describe("composer send, queue, Stop and Send Now on the chat store", () => {
     const respond = vi.fn<PermissionResponseHandler>(async () => "answered");
     const container = mount(live, spies(), undefined, unprotectedImageApi, respond);
 
-    expect(container.textContent).toContain("Permission required: terminal");
+    expect(container.textContent).toContain("Permission required: Run · pytest -q");
     expect(container.textContent).toContain("pytest -q");
     const allow = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Allow once");
     await click(allow);
@@ -262,7 +261,7 @@ describe("composer send, queue, Stop and Send Now on the chat store", () => {
     const container = mount(live, spies(), undefined, mediaApi);
 
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
     });
 
     expect(request).toHaveBeenCalledWith("/media/opaque-image-ref");

@@ -238,16 +238,28 @@ async def test_failed_voice_setup_says_why(rig, tmp_path, monkeypatch):
     assert (view.state, view.detail) == ("error", "Voice setup failed: uv is not installed.")
 
 
-async def test_missing_livekit_server_fails_before_any_setup(rig, tmp_path, monkeypatch):
+async def test_a_failed_voice_server_download_is_said_before_any_other_setup(
+    rig, tmp_path, monkeypatch
+):
     monkeypatch.setenv("KOLLAB_VOICE_ROOT", str(tmp_path))
     monkeypatch.delenv("KOLLAB_VOICE_PYTHON", raising=False)
     monkeypatch.setattr(rig.runtime, "_binary", lambda: None)
+
+    def offline(*_):
+        raise RuntimeError(
+            "Kollab could not download voice support. Check the internet connection, then try again."
+        )
+
+    monkeypatch.setattr("kollabor_voice.tools.ensure_tool", offline)
     called = []
     monkeypatch.setattr(VoiceClient, "ensure", lambda *a: called.append(a))
     with pytest.raises(RuntimeHostError) as err:
         await rig.runtime.ensure_runtime(lambda detail: None)
     # The page shows this detail: it names the problem, never a shell command (#1459).
-    assert "voice server" in err.value.detail and "brew" not in err.value.detail and not called
+    assert err.value.detail == (
+        "Voice setup failed: Kollab could not download voice support. Check the internet connection, then try again."
+    )
+    assert err.value.retryable and not called
 
 
 class _Service:

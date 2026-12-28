@@ -41,9 +41,19 @@ export type SplitNode =
 export type SidebarView = "files" | "search" | "config" | "git";
 
 export interface PendingReveal {
+  /** The pane that opened the file. Another pane can show the same one. */
+  paneId: string;
   path: string;
   line: number;
   column: number;
+}
+
+/** A file the chat asked to open. It waits here until the Code Editor shows that session's `root`. */
+export interface PendingOpen {
+  sessionId: string;
+  root: string;
+  path: string;
+  line?: number;
 }
 
 export interface EditorConfig {
@@ -109,6 +119,8 @@ interface EditorStore {
   toggleSearchPanel: () => void;
   pendingReveal: PendingReveal | null;
   setPendingReveal: (reveal: PendingReveal | null) => void;
+  pendingOpen: PendingOpen | null;
+  setPendingOpen: (open: PendingOpen | null) => void;
 
   // editor config
   editorConfig: EditorConfig;
@@ -342,6 +354,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     setSidebarView: (view) => set({ sidebarView: view }),
     searchPanelVisible: false,
     pendingReveal: null,
+    pendingOpen: null,
     toggleSearchPanel: () => set((s) => {
       const isSearch = s.sidebarView === "search";
       return {
@@ -350,6 +363,7 @@ export const useEditorStore = create<EditorStore>((set, get) => {
       };
     }),
     setPendingReveal: (reveal) => set({ pendingReveal: reveal }),
+    setPendingOpen: (open) => set({ pendingOpen: open }),
     editorConfig: loadEditorConfig(),
     updateEditorConfig: (partial) => set((s) => {
       const next = { ...s.editorConfig, ...partial };

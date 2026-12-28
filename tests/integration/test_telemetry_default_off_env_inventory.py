@@ -283,6 +283,16 @@ async def test_acp_runner_start_captures_resolved_child_environment(monkeypatch,
         },
     )()
     monkeypatch.setattr("kollabor.llm.acp_bridge.acp.connect_to_agent", lambda *_args: connection)
+    # The start offers ACP v2 first (#3429); this adapter accepts it.
+    v2 = type(
+        "V2",
+        (),
+        {
+            "initialize": AsyncMock(return_value={"capabilities": {}, "meta": {}}),
+            "new_session": connection.new_session,
+        },
+    )()
+    monkeypatch.setattr("kollabor.llm.acp_bridge.V2Connection", lambda *_args, **_kwargs: v2)
     monkeypatch.setattr(runner, "_drain_queue", AsyncMock())
     monkeypatch.setattr(runner, "_terminate_process", AsyncMock())
     await runner.start()

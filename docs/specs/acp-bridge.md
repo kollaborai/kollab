@@ -63,7 +63,7 @@ Change a label there when this spec changes, then run it.
 | Let it read the whole open channel | it gets only your input and messages addressed to it | message it, or broadcast |
 | Let it use kollab's tools | it runs its own tools | it gets kollab's hub tools only |
 | Have another agent's new request join a running turn | its answer needs a turn of its own, or it would mix with the running one | it waits for the next turn |
-| Steer a harness whose adapter has no steering | ACP v1 has no steering method; `_session/steering` is an extension the adapters agreed on | your message waits for the next turn; Esc stops the turn |
+| Steer a harness whose adapter has no steering | ACP v1 has no steering method; `_session/steering` is an extension the adapters agreed on | a message from the web UI stops the turn and starts next; from the terminal it waits for the next turn, and Esc stops the turn |
 | Have harness agents ask each other in a circle inside one turn | each runs one prompt at a time | an agent waiting in `hub_ask` on someone else answers `busy` at once |
 | Run ACP across the internet | ACP's only finished transport is stdio; its remote transport is a draft | the kollab network carries `claude@device`; ACP stays on each machine |
 | Share its login between devices | the sealed config carries kollab's settings, not other harnesses' logins | log in once on each device that runs it |
@@ -93,7 +93,7 @@ runs for these versions and any later update.
 
 | Profile | Log in with | ACP adapter |
 |---|---|---|
-| `claude-code` | `npm install -g @anthropic-ai/claude-code`, then `claude` and `/login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.89.0 --no-save @agentclientprotocol/claude-agent-acp@0.89.0` |
+| `claude-code` | `npm install -g @anthropic-ai/claude-code`, then `claude` and `/login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.119.2 --no-save @agentclientprotocol/claude-agent-acp@0.119.2` |
 | `codex-cli` | `npm install -g @openai/codex`, then `codex login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/codex-2.5.0 --no-save @agentclientprotocol/codex-acp@2.5.0` |
 
 Which CLI the adapter drives (#2705). For `claude-agent-acp` and `codex-acp`
@@ -147,6 +147,10 @@ When an existing managed 2.1.1 session moves to an identified Codex adapter,
 kollab attempts to resume the same session. If the selected adapter cannot be
 identified or resume fails, startup reports the problem and retains the saved
 binding instead of silently replacing it with a fresh session.
+The built-in Claude Code command follows the same rules for managed 0.89.0 and
+0.119.2; both report turn usage. 0.119.2 is the pin because it answers ACP
+`initialize` for protocol 2 as well as protocol 1 (handshake check only; kollab
+still requests protocol 1, and the live rows below were not rerun on it).
 On Windows the managed executable is npm's `.cmd` launcher. Kollab recognizes
 the checked npm Node-shim templates only when their complete contents and
 declared package bin agree; modified or unknown wrappers remain unverified.
@@ -300,7 +304,22 @@ agent advertises steering (`_meta.steering.supported` in its `initialize`
 answer): kollab sends it with `_session/steering`, which claude-agent-acp and
 codex-acp implement, instead of queueing it. Its answer still goes where the
 turn's answer goes, so the turn keeps one origin. Without steering they wait
-for the next turn, and anything else always does.
+for the next turn, except a message from the web UI (see below). Anything else
+always waits.
+
+The daemon WebUI queue uses that same steering mechanism for direct user
+inputs. A plain queue send joins the active turn when steering is advertised; a
+slash command and an agent notification do not use that path. Send Now keeps
+its claimed queue prefix reserved while it tries steering. The original request
+ID, text, and attachment refs are committed to one history row before the
+steering call.
+A confirmed steer settles that queue item without adding an ACP prompt. If
+steering is refused or unavailable, the current turn is stopped through the
+same cancellation path as the Stop button and the item starts as the next turn.
+Room posts and goal replies always get their own turn. If a steering receipt is
+lost after the request may have been sent, the queue item is marked in doubt
+and is never automatically sent again. For a plain send the harness queue goes
+on with the next item.
 
 Requests and replies are told apart by `reply_to`, as the hub already tells a
 network request from a reply, and your messages by the hub's operator mark
@@ -382,7 +401,7 @@ claude@home-server` and `hub_ask` settle on it.
 | `user_message_chunk` | only inside a load replay, which is swallowed |
 | the rest | logged |
 
-For recognized installed Codex 2.5.0 and Claude 0.89.0 adapter packages, settle
+For recognized installed Codex 2.5.0 and Claude 0.89.0 or 0.119.2 adapter packages, settle
 their prompt-response usage once and carry it through the session snapshot to
 local and attached status widgets. Recognition reads the resolved executable's
 package name and version, without running it for detection. Unknown versions,

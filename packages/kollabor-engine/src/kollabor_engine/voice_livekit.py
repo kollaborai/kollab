@@ -20,9 +20,9 @@ import json
 import logging
 import os
 import secrets
-import shutil
 import signal
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -40,7 +40,8 @@ logger = logging.getLogger(__name__)
 WORKER_READY_PREFIX = "WORKER_READY"  # the worker prints "WORKER_READY -" once joined
 WORKER_ERROR_PREFIX = "WORKER_ERROR"  # or "WORKER_ERROR <reason>" when it cannot start
 WORKER_SHORTAGE_PREFIX = "WORKER_SHORTAGE"  # "WORKER_SHORTAGE <reason>": out of memory
-# The worker waits up to 1200 s for its models (a first-run download), then joins.
+# The worker waits up to 1200 s for a new step of its models and says each one (WORKER_WAITING), then joins.
+# So this counts from its last line, not from the start: a slow connection may need hours (#3004).
 WORKER_READY_TIMEOUT_S = 1260.0
 SERVER_READY_TIMEOUT_S = 15.0
 SERVER_START_ATTEMPTS = 5
@@ -57,10 +58,7 @@ USER_PREFIX = (
     "user-"  # the browser's identity in a room (sign); the worker's is "worker-"
 )
 PHONE_PREFIX = "phone-"
-LIVEKIT_MISSING = (
-    "Voice is unavailable because this engine is missing its voice server. "
-    "The page cannot start a voice room."
-)
+NOT_INSTALLED = "Voice support is not installed. Turn voice on again to install it."
 
 # Runs the server and a watchdog in one process group: if the engine dies
 # without cleanup (crash, SIGKILL) the watchdog sees its pid vanish and kills
@@ -339,22 +337,38 @@ class LiveKitRuntime:
     # --- RuntimeBackend -------------------------------------------------
 
     def _binary(self) -> str | None:
-        return self._server_binary or shutil.which("livekit-server")
+        from kollabor_voice.tools import find_tool
+
+        return self._server_binary or find_tool("livekit-server")
+
+    async def _install_server(self) -> None:
+        """Get livekit-server into Kollab's voice folder. Turning voice off ends the download (#3268)."""
+        from kollabor_voice.control import service_root
+        from kollabor_voice.tools import ensure_tool
+
+        stopped = threading.Event()
+        try:
+            await asyncio.to_thread(
+                ensure_tool,
+                "livekit-server",
+                service_root(),
+                lambda: not stopped.is_set(),
+            )
+        except (RuntimeError, OSError) as exc:
+            raise RuntimeHostError(
+                "voice_setup_failed", 503, f"Voice setup failed: {exc}", retryable=True
+            ) from exc
+        finally:
+            stopped.set()
 
     async def prepare(self) -> RuntimeStatus:
-        if self._binary() is None:
-            return RuntimeStatus(
-                state="error",
-                component="livekit_server",
-                detail=LIVEKIT_MISSING,
-                retryable=False,
-            )
-        running = self._server is not None and self._server.returncode is None
-        return RuntimeStatus(
-            state="ready",
-            component="livekit_server",
-            detail="running" if running else "starts with the first voice session",
-        )
+        if self._server is not None and self._server.returncode is None:
+            detail = "running"
+        elif self._binary():
+            detail = "starts with the first voice session"
+        else:
+            detail = "installs with the first voice session"
+        return RuntimeStatus(state="ready", component="livekit_server", detail=detail)
 
     async def get_status(self) -> RuntimeStatus:
         return await self.prepare()
@@ -365,7 +379,9 @@ class LiveKitRuntime:
                 return
             binary = self._binary()
             if binary is None:
-                raise RuntimeHostError("runtime_unavailable", 503, LIVEKIT_MISSING)
+                raise RuntimeHostError(
+                    "voice_runtime_not_ready", 503, NOT_INSTALLED, retryable=True
+                )
             last_error = "livekit-server did not become ready."
             for _attempt in range(SERVER_START_ATTEMPTS):
                 # Choose ports at startup and refresh both on a failed bind. The
@@ -467,8 +483,8 @@ class LiveKitRuntime:
         KOLLAB_VOICE_PYTHON means voice is run by hand.
         """
         if self._binary() is None:
-            # Say so before minutes of setup, not after.
-            raise RuntimeHostError("runtime_unavailable", 503, LIVEKIT_MISSING)
+            progress("Installing voice support (first time only, a few minutes)")
+            await self._install_server()
         if self._worker_argv or os.environ.get("KOLLAB_VOICE_PYTHON"):
             return
         from kollabor_voice.bootstrap import prepared_runtime_python
@@ -561,7 +577,7 @@ class LiveKitRuntime:
                 raise RuntimeHostError(
                     "voice_runtime_not_ready",
                     503,
-                    "Voice support is not installed. Turn voice on again to install it.",
+                    NOT_INSTALLED,
                     retryable=True,
                 )
             python = str(prepared)
@@ -633,7 +649,7 @@ class LiveKitRuntime:
             await process.stdin.drain()
             process.stdin.close()
             await process.stdin.wait_closed()
-            await asyncio.wait_for(self._read_ready(process), WORKER_READY_TIMEOUT_S)
+            await self._read_ready(process)
         except BaseException:
             await self._kill_group(process)
             raise
@@ -706,7 +722,7 @@ class LiveKitRuntime:
     async def _read_ready(process: asyncio.subprocess.Process) -> None:
         assert process.stdout is not None
         while True:
-            line = await process.stdout.readline()
+            line = await asyncio.wait_for(process.stdout.readline(), WORKER_READY_TIMEOUT_S)
             if not line:
                 raise RuntimeHostError(
                     "runtime_unavailable",

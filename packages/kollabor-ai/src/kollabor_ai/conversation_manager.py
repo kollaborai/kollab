@@ -6,7 +6,10 @@ and message threading for LLM interactions.
 
 import json
 import logging
+import math
 import os
+import sys
+import tempfile
 from collections import Counter, defaultdict
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -19,6 +22,7 @@ from kollabor_ai.conversation_logger import (
     _session_file_rewrite_lock_path,
     _session_file_write_lock_path,
 )
+from kollabor_ai.message_content import content_to_text
 from kollabor_ai.session_naming import generate_branch_name, generate_session_name
 from kollabor_config.file_lock import locked_file
 from kollabor_events.chat_stream import event_problems
@@ -58,6 +62,10 @@ SESSION_STAT_KEYS = (
     "total_cache_read_tokens",
     "total_cache_creation_tokens",
 )
+
+
+# What the agent's spend limit (#2168) counts and knows about this chat. Saved only when set.
+SESSION_SPEND_KEYS = ("total_cost_usd", "total_estimated_cost_usd", "cut_by_spend_limit")
 
 
 def _chat_stream_input_metadata(value: Any) -> Dict[str, Any]:
@@ -403,6 +411,10 @@ class ConversationManager:
     and session management for LLM interactions.
     """
 
+    # Bound by LLMService after its live stats dictionary is initialized.
+    # Keeping the same mutable mapping lets loads restore counters in place.
+    _session_stats: Optional[Dict[str, Any]] = None
+
     def __init__(self, config, conversation_logger=None):
         """Initialize conversation manager.
 
@@ -457,10 +469,6 @@ class ConversationManager:
             "topics": [],
             "model_used": None,
         }
-
-        # Bound by LLMService after its live stats dictionary is initialized.
-        # Keeping the same mutable mapping lets loads restore counters in place.
-        self._session_stats: Optional[Dict[str, Any]] = None
 
         logger.info(
             f"Conversation manager initialized with session: {self.current_session_id}"
@@ -633,7 +641,10 @@ class ConversationManager:
     def _session_stats_snapshot(self) -> Dict[str, Any]:
         """Return the stable persisted subset of the live session statistics."""
         source = self._session_stats or {}
-        return {key: source.get(key, 0) for key in SESSION_STAT_KEYS}
+        return {
+            **{key: source.get(key, 0) for key in SESSION_STAT_KEYS},
+            **{key: source[key] for key in SESSION_SPEND_KEYS if source.get(key)},
+        }
 
     def _restore_session_stats(self, saved_stats: Optional[Dict[str, Any]]) -> None:
         """Restore valid known counters, defaulting unsafe values to zero."""
@@ -646,6 +657,19 @@ class ConversationManager:
                 logger.warning("Ignoring invalid persisted session counter: %s", key)
                 value = 0
             self._session_stats[key] = value
+        for key in SESSION_SPEND_KEYS:
+            self._session_stats.pop(key, None)
+            value = source.get(key, 0)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or value < 0
+                or value > sys.float_info.max
+                or not math.isfinite(value)
+            ):
+                logger.warning("Ignoring invalid persisted session cost: %s", key)
+            elif value:
+                self._session_stats[key] = value
 
     def add_message(
         self,
@@ -788,7 +812,7 @@ class ConversationManager:
             return False
 
         message = self.message_index[uuid]
-        old_len = len(message.get("content", ""))
+        old_len = len(content_to_text(message.get("content", "")))
         message["content"] = new_content
 
         logger.info(
@@ -816,7 +840,7 @@ class ConversationManager:
             if role and message["role"] != role:
                 continue
 
-            if query_lower in message["content"].lower():
+            if query_lower in content_to_text(message.get("content", "")).lower():
                 results.append(message)
 
         return results
@@ -869,7 +893,9 @@ class ConversationManager:
             "debug",
         ]
 
-        all_content = " ".join([m["content"] for m in self.messages])
+        all_content = " ".join(
+            content_to_text(m.get("content", "")) for m in self.messages
+        )
         all_content_lower = all_content.lower()
 
         for keyword in keywords:
@@ -920,7 +946,9 @@ class ConversationManager:
         if not self.messages:
             return 0
 
-        total_length = sum(len(m["content"]) for m in self.messages)
+        total_length = sum(
+            len(content_to_text(m.get("content", ""))) for m in self.messages
+        )
         return total_length // len(self.messages)
 
     def save_conversation(self, filename: Optional[str] = None) -> Path:
@@ -1037,11 +1065,17 @@ class ConversationManager:
             logger.error(f"Failed to load conversation: {e}")
             return False
 
-    def save_session(self, session_id: str) -> bool:
+    def save_session(
+        self,
+        session_id: str,
+        *,
+        message_content_overrides: Optional[Dict[str, Any]] = None,
+    ) -> bool:
         """Save current session state.
 
         Args:
             session_id: Session identifier
+            message_content_overrides: Optional structured content by message UUID.
 
         Returns:
             True if saved successfully
@@ -1051,22 +1085,54 @@ class ConversationManager:
             filename = f"{session_id}.jsonl"
             filepath = self.conversations_dir / filename
 
-            self._ensure_conversation_uid()
+            if message_content_overrides is not None and not isinstance(
+                message_content_overrides, dict
+            ):
+                return False
+
+            saved_messages = deepcopy(self.messages)
+            saved_by_uuid = {
+                message["uuid"]: message
+                for message in saved_messages
+                if isinstance(message, dict)
+                and isinstance(message.get("uuid"), str)
+            }
+            if message_content_overrides:
+                if not set(message_content_overrides).issubset(saved_by_uuid):
+                    return False
+                for message_uuid, content in message_content_overrides.items():
+                    saved_by_uuid[message_uuid]["content"] = deepcopy(content)
+
+            session_metadata = deepcopy(self.conversation_metadata)
+            if not session_metadata.get("conversation_uid"):
+                session_metadata["conversation_uid"] = uuid4().hex
+
+            saved_message_index = {
+                message_uuid: saved_by_uuid.get(message_uuid, deepcopy(message))
+                for message_uuid, message in self.message_index.items()
+            }
+            saved_context_window = [
+                saved_by_uuid.get(message.get("uuid"), deepcopy(message))
+                if isinstance(message, dict)
+                else deepcopy(message)
+                for message in self.context_window
+            ]
             session_data = {
                 "session_id": session_id,
-                "metadata": self.conversation_metadata,
+                "metadata": session_metadata,
                 "summary": self.get_conversation_summary(),
-                "messages": self.messages,
-                "chat_stream_rows": self.chat_stream_rows,
+                "messages": saved_messages,
+                "chat_stream_rows": deepcopy(self.chat_stream_rows),
                 "chat_stream_row_revision": self.chat_stream_row_revision,
                 "chat_stream_history_compaction_id": self.chat_stream_history_compaction_id,
                 "chat_stream_history_length": self.chat_stream_history_length,
-                "message_index": self.message_index,
-                "context_window": self.context_window,
+                "message_index": saved_message_index,
+                "context_window": saved_context_window,
                 "current_parent_uuid": self.current_parent_uuid,
                 "session_stats": self._session_stats_snapshot(),
                 "saved_at": datetime.now().isoformat(),
             }
+            serialized = json.dumps(session_data) + "\n"
 
             # Match the logger's lock order: snapshot/rewrite, then JSONL write.
             # The stable sidecars survive atomic transcript replacement.
@@ -1076,15 +1142,25 @@ class ConversationManager:
                 with locked_file(
                     _session_file_write_lock_path(filepath), "a+", private=True
                 ):
-                    fd = os.open(
-                        filepath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
+                    fd, temporary_name = tempfile.mkstemp(
+                        prefix=f".{filepath.name}.",
+                        suffix=".tmp",
+                        dir=filepath.parent,
                     )
-                    with os.fdopen(fd, "w") as f:
-                        os.fchmod(f.fileno(), 0o600)
-                        # Write as single-line JSON for JSONL compatibility
-                        f.write(json.dumps(session_data) + "\n")
-                        f.flush()
-                        os.fsync(f.fileno())
+                    temporary_path = Path(temporary_name)
+                    try:
+                        with os.fdopen(fd, "w") as f:
+                            os.fchmod(f.fileno(), 0o600)
+                            f.write(serialized)
+                            f.flush()
+                            os.fsync(f.fileno())
+                        os.replace(temporary_path, filepath)
+                    finally:
+                        temporary_path.unlink(missing_ok=True)
+
+            self.conversation_metadata["conversation_uid"] = session_metadata[
+                "conversation_uid"
+            ]
 
             logger.info(f"Saved session {session_id} to: {filepath}")
             return True
@@ -2273,6 +2349,9 @@ class ConversationManager:
             "topics": [],
             "model_used": None,
         }
+        stats = self._session_stats or {}
+        for key, value in stats.items():
+            stats[key] = type(value)()  # 0, 0.0, False, "" or {}
         logger.info(f"Manager reset for new session: {new_session_id}")
 
     def clear_conversation(self):
@@ -2478,8 +2557,13 @@ class ConversationManager:
                 "model_used": None,
             }
 
-            # Save the branched session
-            self.save_session(new_session_id)
+            # Persist the new branch before reporting success. The state-service
+            # caller restores the original session if this fails.
+            if not self.save_session(new_session_id):
+                return {
+                    "success": False,
+                    "error": f"Failed to save branch session: {new_session_id}",
+                }
 
             logger.info(
                 f"Created branch session {new_session_id} from {source_session_id} at message {branch_point_index}"
@@ -2523,7 +2607,7 @@ class ConversationManager:
             # Extract message previews
             message_list = []
             for i, msg in enumerate(self.messages):
-                content = msg.get("content", "")
+                content = content_to_text(msg.get("content", ""))
                 tool_lines = [_tool_use_line(b) for b in msg.get("tool_uses", [])]
                 # Get first line, truncate if needed
                 first = "\n".join(filter(None, [content, *tool_lines])).split("\n")[0]
@@ -2574,8 +2658,12 @@ class ConversationManager:
 
                 training_data.append(
                     {
-                        "instruction": self.messages[i]["content"],
-                        "response": self.messages[i + 1]["content"],
+                        "instruction": content_to_text(
+                            self.messages[i].get("content", "")
+                        ),
+                        "response": content_to_text(
+                            self.messages[i + 1].get("content", "")
+                        ),
                     }
                 )
 
@@ -2597,8 +2685,20 @@ class ConversationManager:
                 "total": len(self.messages),
                 "by_role": {},
                 "average_length": self._calculate_avg_message_length(),
-                "shortest": min((len(m["content"]) for m in self.messages), default=0),
-                "longest": max((len(m["content"]) for m in self.messages), default=0),
+                "shortest": min(
+                    (
+                        len(content_to_text(m.get("content", "")))
+                        for m in self.messages
+                    ),
+                    default=0,
+                ),
+                "longest": max(
+                    (
+                        len(content_to_text(m.get("content", "")))
+                        for m in self.messages
+                    ),
+                    default=0,
+                ),
             },
             "context": {
                 "window_size": len(self.context_window),

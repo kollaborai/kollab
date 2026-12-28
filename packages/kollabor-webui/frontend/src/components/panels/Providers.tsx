@@ -181,7 +181,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   useEffect(() => { setModelSearch(""); }, [selectedName]);
   const harnesses = useMemo(() => profiles.filter(isHarness), [profiles]);
   const direct = useMemo(() => profiles.filter((profile) => !isHarness(profile)), [profiles]);
-  const providerFor = (name: string) => profiles.find((profile) => profile.name === name);
+  const runsOn = (loadout: Loadout) => [providerProfileLabel(loadout.provider_profile), loadout.model, loadout.effort].filter(Boolean).join(" · ");
   const draftProvider = draft ? profiles.find((profile) => profile.name === draft.provider_profile) : undefined;
   const draftModels = draft ? [...new Set([...choices.filter((choice) => choice.profile === draft.provider_profile).map((choice) => choice.model), draft.model].filter(Boolean))] : [];
 
@@ -428,8 +428,8 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
         {loadouts.length ? (
           <div className="lg:hidden">
             <Tabs value={mobileJob} onValueChange={(value) => setMobileJob(value as JobName)} className="mb-2">
-              <TabsList aria-label="Profile Job" className="w-full justify-start rounded-none border-b bg-transparent p-0 text-foreground">
-                {JOBS.map((job) => <TabsTrigger key={job.id} value={job.id} className="flex-none rounded-none px-2.5 data-[state=active]:border-b-2 data-[state=active]:border-highlight data-[state=active]:bg-transparent data-[state=active]:shadow-none">{job.label}</TabsTrigger>)}
+              <TabsList aria-label="Profile Job" className="w-full justify-start border-b">
+                {JOBS.map((job) => <TabsTrigger key={job.id} value={job.id} className="flex-none px-2.5">{job.label}</TabsTrigger>)}
               </TabsList>
             </Tabs>
             <div className="flex flex-col gap-1.5">
@@ -437,7 +437,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
                 const state = jobState(jobs, mobileJob, loadout.name);
                 const label = state === "off" ? "—" : state;
                 return <div key={loadout.name} className="bg-muted/50 flex items-center justify-between gap-3 rounded-xl px-3 py-2.5">
-                  <div className="min-w-0"><p className="truncate text-sm font-semibold">{loadout.name}</p><p className="text-muted-foreground truncate text-xs">{loadout.model}{loadout.effort ? ` · ${loadout.effort}` : ""}</p></div>
+                  <div className="min-w-0"><p className="truncate text-sm font-semibold">{loadout.name}</p><p className="text-muted-foreground truncate text-xs">{runsOn(loadout)}</p></div>
                   <button type="button" aria-label={`${loadout.name} ${JOBS.find((job) => job.id === mobileJob)?.label} ${state}`} disabled={readOnly} onClick={() => void stepJob(loadout, mobileJob)} className={`min-h-11 min-w-11 rounded-md px-2 text-sm font-medium ${state === "Use" ? "text-highlight" : ""}`}>{state === "Use" ? <><TickCircleFilled aria-hidden="true" className="mr-1 inline size-4" />{label}</> : label}</button>
                 </div>;
               })}
@@ -453,7 +453,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
               <div className="flex flex-col gap-1">
                 {loadouts.map((loadout) => (
                   <div key={loadout.name} data-testid="profile-job-row" className="bg-muted/50 grid grid-cols-[minmax(240px,1fr)_repeat(3,100px)_64px] items-center gap-1 rounded-xl px-3 py-2.5">
-                    <div className="min-w-0"><p className="truncate text-sm font-semibold">{loadout.name}</p><p className="text-muted-foreground truncate text-xs">{providerProfileLabel(providerFor(loadout.provider_profile)?.name ?? loadout.provider_profile)} · {loadout.model}{loadout.effort ? ` · ${loadout.effort}` : ""}</p></div>
+                    <div className="min-w-0"><p className="truncate text-sm font-semibold">{loadout.name}</p><p className="text-muted-foreground truncate text-xs">{runsOn(loadout)}</p></div>
                     {JOBS.map((job) => {
                       const state = jobState(jobs, job.id, loadout.name);
                       const label = state === "off" ? "—" : state;

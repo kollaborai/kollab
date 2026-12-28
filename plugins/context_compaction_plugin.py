@@ -22,7 +22,7 @@ from uuid import uuid4
 from kollabor.user_input_source import HUMAN_USER_INPUT_SOURCES
 from kollabor_ai.conversation_logger import _session_file_write_lock_path, utc_stamp
 from kollabor_ai.fast_model import resolve_fast_model
-from kollabor_ai.model_registry import parse_json_int
+from kollabor_ai.model_registry import apply_overrides, parse_json_int
 from kollabor_config.config_utils import resolve_global_path
 from kollabor_config.file_lock import locked_file
 from kollabor_events import EventType, Hook, HookPriority
@@ -142,13 +142,11 @@ def _load_model_registry() -> Dict[str, Any]:
         try:
             with open(user_path) as f:
                 user_data = json.load(f, parse_int=parse_json_int)
-            # Merge models (user wins)
-            if "models" in user_data:
-                registry.setdefault("models", {}).update(user_data["models"])
-            if "provider_defaults" in user_data:
-                registry.setdefault("provider_defaults", {}).update(
-                    user_data["provider_defaults"]
-                )
+            # Merge models (user wins); a malformed file or section counts for nothing
+            for section, merge in (("models", apply_overrides), ("provider_defaults", dict.update)):
+                own = user_data.get(section) if isinstance(user_data, dict) else None
+                if isinstance(own, dict):
+                    merge(registry.setdefault(section, {}), own)
         except (json.JSONDecodeError, OSError) as e:
             logger.warning(f"Failed to load user model overrides {user_path}: {e}")
 
@@ -1042,12 +1040,13 @@ class ContextCompactionPlugin(BasePlugin):
         if not self._llm_service:
             return 0
 
-        # Primary: session_stats.input_tokens (always set by queue_processor)
-        session_stats = getattr(self._llm_service, "session_stats", None)
-        if session_stats:
-            input_tokens = session_stats.get("input_tokens", 0)
-            if isinstance(input_tokens, (int, float)) and input_tokens > 0:
-                return int(input_tokens)
+        # Primary: session_stats.input_tokens (always set by queue_processor).
+        # 0 counts too: a new chat has made no call yet, and the last call
+        # below belongs to the chat before it (#2168).
+        session_stats = getattr(self._llm_service, "session_stats", None) or {}
+        input_tokens = session_stats.get("input_tokens")
+        if isinstance(input_tokens, (int, float)):
+            return int(input_tokens)
 
         # Fallback: api_service.last_token_usage
         api_service = getattr(self._llm_service, "api_service", None)

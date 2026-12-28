@@ -141,7 +141,7 @@ ready = Path(sys.argv[1])
 gate = Path(sys.argv[2])
 keys = json.loads(sys.argv[3])
 ready.write_text("ready")
-deadline = time.monotonic() + 10
+deadline = time.monotonic() + 90
 while not gate.exists():
     if time.monotonic() >= deadline:
         raise SystemExit("timed out waiting for process barrier")
@@ -172,15 +172,16 @@ except sidebar_order.SidebarOrderConflict as exc:
                     text=True,
                 )
             )
-        deadline = time.monotonic() + 10
+        # Only a hang reaches 60 s. Two Python starts on a busy machine can take over 10 s (#2872).
+        deadline = time.monotonic() + 60
         while not all((ready_dir / str(index)).exists() for index in range(2)):
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= deadline or any(p.poll() is not None for p in processes):
                 pytest.fail("writer processes did not reach the test barrier")
             time.sleep(0.01)
         gate.touch()
         results = []
         for process in processes:
-            stdout, stderr = process.communicate(timeout=10)
+            stdout, stderr = process.communicate(timeout=60)
             assert process.returncode == 0, stderr
             results.append(json.loads(stdout.splitlines()[-1]))
     finally:

@@ -4,7 +4,11 @@ No engine, credentials, or user content live here. PhoneLink uses the normal
 room registration, backplane, admission limits, and opaque encrypted routing.
 """
 
+import gzip
+import hashlib
+import mimetypes
 import os
+from functools import lru_cache
 from pathlib import Path
 
 from aiohttp import web
@@ -30,10 +34,17 @@ def _file_below(root: Path, name: str) -> Path | None:
     return Path(candidate) if os.path.isfile(candidate) else None
 
 
+_static_root: Path | None = None
+
+
 def static_directory() -> Path | None:
+    global _static_root
+    if _static_root is not None:
+        return _static_root
     # A headless service artifact carries the same built app, under this path.
     bundled = Path(__file__).with_name("phone_static")
     if (bundled / "index.html").is_file():
+        _static_root = bundled
         return bundled
     # Only the small loader lives here. The phone app itself is served by the
     # user's computer over the encrypted session and checked against its signature.
@@ -44,7 +55,9 @@ def static_directory() -> Path | None:
     except ImportError:
         return None
     loader = root / "phonelink" / "loader" if root else None
-    return loader if loader and (loader / "index.html").is_file() else None
+    if loader and (loader / "index.html").is_file():
+        _static_root = loader
+    return _static_root
 
 
 async def phone_capabilities(request: web.Request) -> web.Response:
@@ -52,7 +65,11 @@ async def phone_capabilities(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest()
     state = request.app["relay_state"]
     return web.json_response(
-        {"protocol": PHONE_PROTOCOL, "ready": state.ready and static_directory() is not None},
+        {
+            "protocol": PHONE_PROTOCOL,
+            "ready": state.ready and static_directory() is not None,
+            "push": state.push_sender.platforms,
+        },
         headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"},
     )
 
@@ -63,18 +80,72 @@ async def phone_socket(request: web.Request) -> web.StreamResponse:
     return await websocket_handler(request, phone=True)
 
 
+@lru_cache(maxsize=128)
+def _asset_bytes(content: bytes) -> tuple[bytes, bytes, str]:
+    return (
+        content,
+        gzip.compress(content, compresslevel=6, mtime=0),
+        hashlib.sha256(content).hexdigest(),
+    )
+
+
+def _encoding(header: str, has_brotli: bool) -> str | None:
+    qualities: dict[str, float] = {}
+    for part in header.split(","):
+        fields = part.strip().lower().split(";")
+        name = fields[0].strip()
+        if not name:
+            continue
+        quality = 1.0
+        for field in fields[1:]:
+            key, sep, value = field.strip().partition("=")
+            if key == "q":
+                try:
+                    quality = float(value) if sep else 0.0
+                    if not 0 <= quality <= 1:
+                        quality = 0.0
+                except ValueError:
+                    quality = 0.0
+        qualities[name] = quality
+    wildcard = qualities.get("*", 0.0)
+    candidates = [(qualities.get("gzip", wildcard), "gzip")]
+    if has_brotli:
+        candidates.append((qualities.get("br", wildcard), "br"))
+    quality, encoding = max(candidates, key=lambda item: (item[0], item[1] == "br"))
+    return encoding if quality > 0 else None
+
+
 async def phone_page(request: web.Request) -> web.StreamResponse:
     root = static_directory()
     if root is None:
-        raise web.HTTPServiceUnavailable(text="This directory needs the PhoneLink browser bundle.")
+        raise web.HTTPServiceUnavailable(
+            text="This directory needs the PhoneLink browser bundle."
+        )
     asset = request.match_info.get("asset", "") or "index.html"
     if asset == "learn":
         asset = "index.html"
     candidate = _file_below(root, asset)
     if candidate is None:
         raise web.HTTPNotFound()
+    stat = candidate.stat()
+    content, compressed, digest = _asset_bytes(candidate.read_bytes())
+    revision = request.query.get("rev", "")
+    immutable = revision in (digest, digest[:16]) and asset != "index.html"
     headers = {
-        "Cache-Control": "no-store" if asset == "index.html" else "public, max-age=3600",
+        "Cache-Control": (
+            "no-store"
+            if asset == "index.html"
+            else (
+                "public, max-age=31536000, immutable"
+                if immutable
+                else "public, max-age=3600"
+            )
+        ),
+        "ETag": f'W/"{digest}"',
+        "Vary": "Accept-Encoding",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Permissions-Policy": "camera=(self), microphone=(self), geolocation=()",
         "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "DENY",
@@ -82,10 +153,37 @@ async def phone_page(request: web.Request) -> web.StreamResponse:
             "default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; "
             "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
             "font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; "
-            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
         ),
     }
-    return web.FileResponse(candidate, headers=headers)
+    tags = request.if_none_match
+    if tags and any(tag.value in (digest, "*") for tag in tags):
+        return web.Response(status=304, headers=headers)
+    brotli_path = _file_below(root, asset + ".br")
+    if brotli_path is not None and brotli_path.stat().st_mtime_ns < stat.st_mtime_ns:
+        brotli_path = None
+    brotli_digest_path = _file_below(root, asset + ".br.sha256")
+    if brotli_path is not None:
+        try:
+            brotli_matches = (
+                brotli_digest_path is not None
+                and brotli_digest_path.read_text().strip() == digest
+            )
+        except (OSError, UnicodeError):
+            brotli_matches = False
+        if not brotli_matches:
+            brotli_path = None
+    encoding = _encoding(
+        request.headers.get("Accept-Encoding", ""), brotli_path is not None
+    )
+    if encoding == "br":
+        content = _asset_bytes(brotli_path.read_bytes())[0]
+    elif encoding == "gzip":
+        content = compressed
+    if encoding:
+        headers["Content-Encoding"] = encoding
+    content_type = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+    return web.Response(body=content, headers=headers, content_type=content_type)
 
 
 async def phone_redirect(_request: web.Request) -> web.Response:

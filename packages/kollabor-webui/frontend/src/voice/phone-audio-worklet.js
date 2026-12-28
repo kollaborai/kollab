@@ -15,11 +15,15 @@
 
 
 const PLAY_MAX_SAMPLES = Math.ceil(sampleRate * 0.6); // 600 ms bounded buffer
+const MIC_BATCH_SAMPLES = Math.ceil(sampleRate * 0.04);
 
 class PhoneAudioProcessor extends AudioWorkletProcessor {
           play               = new Float32Array(0);
           playRead = 0;
           droppedSamples = 0;
+          mic = new Float32Array(MIC_BATCH_SAMPLES);
+          micLength = 0;
+          stateSamples = 0;
 
   constructor() {
     super();
@@ -38,6 +42,9 @@ class PhoneAudioProcessor extends AudioWorkletProcessor {
       } else if (msg.type === "flush") {
         this.play = new Float32Array(0);
         this.playRead = 0;
+        this.micLength = 0;
+      } else if (msg.type === "reset_mic") {
+        this.micLength = 0;
       }
     };
   }
@@ -80,12 +87,30 @@ class PhoneAudioProcessor extends AudioWorkletProcessor {
       }
       // Remaining samples stay zero: silence when starved, never stale audio.
     }
-    const state = { queuedSamples: this.play.length - this.playRead, droppedSamples: this.droppedSamples };
     if (input && input.length > 0) {
-      const copy = new Float32Array(input);
-      this.port.postMessage({ type: "mic", pcm: copy.buffer, ...state }, [copy.buffer]);
+      let offset = 0;
+      while (offset < input.length) {
+        const count = Math.min(input.length - offset, this.mic.length - this.micLength);
+        this.mic.set(input.subarray(offset, offset + count), this.micLength);
+        this.micLength += count;
+        offset += count;
+        if (this.micLength === this.mic.length) {
+          const pcm = this.mic;
+          this.mic = new Float32Array(MIC_BATCH_SAMPLES);
+          this.micLength = 0;
+          this.stateSamples = 0;
+          this.port.postMessage({ type: "mic", pcm: pcm.buffer,
+            queuedSamples: this.play.length - this.playRead, droppedSamples: this.droppedSamples }, [pcm.buffer]);
+        }
+      }
     } else if (output) {
-      this.port.postMessage({ type: "play_state", ...state });
+      this.micLength = 0;
+      this.stateSamples += output.length;
+      if (this.stateSamples >= MIC_BATCH_SAMPLES) {
+        this.stateSamples %= MIC_BATCH_SAMPLES;
+        this.port.postMessage({ type: "play_state", queuedSamples: this.play.length - this.playRead,
+          droppedSamples: this.droppedSamples });
+      }
     }
     return true;
   }

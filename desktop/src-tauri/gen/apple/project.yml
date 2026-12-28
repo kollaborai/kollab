@@ -2,7 +2,7 @@ name: kollab-desktop
 options:
   bundleIdPrefix: ai.kollabor.kollab
   deploymentTarget:
-    iOS: 15.0
+    iOS: 17.0
 fileGroups: [../../src]
 configs:
   debug: debug
@@ -59,8 +59,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.35.0
-        CFBundleVersion: "0.35.0"
+        CFBundleShortVersionString: 0.36.0
+        CFBundleVersion: "0.36.0"
     entitlements:
       path: kollab-desktop_iOS/kollab-desktop_iOS.entitlements
     scheme:

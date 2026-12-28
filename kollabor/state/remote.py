@@ -542,6 +542,20 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return PermissionSnapshot.from_dict(result)
 
+    async def get_spend_limit(self) -> dict[str, Any]:
+        return await self._spend_limit_call("state.get_spend_limit", {})
+
+    async def set_spend_limit(self, limit_usd: int | None) -> dict[str, Any]:
+        return await self._spend_limit_call("state.set_spend_limit", {"limit_usd": limit_usd})
+
+    async def _spend_limit_call(self, name: str, params: dict[str, Any]) -> dict[str, Any]:
+        result = await self._rpc.call(name, params, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError(f"{name} expected dict, got {type(result).__name__}")
+        if result.get("error"):
+            _raise_for_error(result)
+        return result
+
     # === Agents (phase 4.5) ===
 
     async def get_active_agent(self) -> AgentSnapshot:
@@ -914,11 +928,14 @@ class RemoteStateService(StateService):
                 ]
         return normalized
 
+    # The agent starts one server after the other and waits up to 15 s for each answer, so this ends only a hang.
+    MCP_RELOAD_TIMEOUT: float = 1200.0
+
     async def reload_mcp_servers(self) -> dict[str, Any]:
         """Ask the daemon to hot-reload MCP config and reconnect servers."""
         logger.debug("state rpc: reload_mcp_servers")
         result = await self._rpc.call(
-            "state.reload_mcp_servers", {}, timeout=self._timeout
+            "state.reload_mcp_servers", {}, timeout=max(self._timeout, self.MCP_RELOAD_TIMEOUT)
         )
         if not isinstance(result, dict):
             raise TypeError(
