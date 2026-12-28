@@ -2112,8 +2112,8 @@ class LocalStateService(StateService):
             effort: Optional reasoning effort from `--effort`, same.
             loadout: The preset to run on ``name``, when the caller has it. Else
                 ``name`` itself may be the name of one.
-            remember: Whether the next start runs on ``name`` too, as after a
-                person's pick.
+            remember: Whether this activation may save the selection when
+                persistence is requested.
 
         Raises ValueError if the profile name is not registered.
         Returns a ProfileSnapshot of the new active profile on success.
@@ -2121,9 +2121,8 @@ class LocalStateService(StateService):
         if self._profile_manager is None:
             raise ValueError("profile manager not available")
 
-        def select(profile_name: str) -> Any:
-            options = {} if remember else {"persist": False}
-            return self._profile_manager.set_active_profile(profile_name, **options)
+        def select(profile_name: str, *, save: bool = persist and remember) -> Any:
+            return self._profile_manager.set_active_profile(profile_name, persist=save)
 
         # Without a usable provider the target is read again below. What was
         # chosen for this session only outlives that (#3353).
@@ -2278,7 +2277,7 @@ class LocalStateService(StateService):
                     return False
                 if held_profile is not None:
                     self._profile_manager.hold_profile(held_profile)
-                restored_active = select(previous_profile_name)
+                restored_active = select(previous_profile_name, save=False)
                 if restored_active is False:
                     return False
                 # The restoration now owns the selected profile too.
