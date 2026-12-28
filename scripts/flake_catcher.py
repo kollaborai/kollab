@@ -89,15 +89,25 @@ def _api_text(gh: Gh, path: str) -> str:
 
 
 def parse_failed_lines(logs: str) -> list[str]:
-    """Extract distinct pytest node IDs from FAILED or ERROR summary lines."""
+    """Extract distinct pytest, browser suite, and Vitest failure names."""
     nodeids: list[str] = []
     seen: set[str] = set()
     timestamp_prefix = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z[ \t]+")
     summary_header = re.compile(r"=+\s*short test summary info\s*=+")
     result_line = re.compile(r"^(FAILED|ERROR|SKIPPED|XFAIL|XPASS|PASSED)\s+(.+)$")
+    browser_failure = re.compile(r"^FAIL\s+(\S+)\s+\(\d+(?:\.\d+)?s\)\s+\S*/kollab-browser-results/\S+\s*$")
+    vitest_failure = re.compile(r"^\s*FAIL\s+(\S+\.[cm]?[jt]sx?\s+>\s+\S(?:.*\S)?)\s*$")
+    ansi_escape = re.compile(r"\x1b\[[0-9;]*m")
     in_summary = False
     for line in logs.removeprefix("\ufeff").splitlines():
-        line = timestamp_prefix.sub("", line, count=1)
+        line = ansi_escape.sub("", timestamp_prefix.sub("", line, count=1))
+        failure = browser_failure.match(line) or vitest_failure.match(line)
+        if failure:
+            name = failure.group(1).strip()
+            if name not in seen:
+                seen.add(name)
+                nodeids.append(name)
+            continue
         if summary_header.search(line):
             in_summary = True
             continue
