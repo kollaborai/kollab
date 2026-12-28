@@ -145,12 +145,8 @@ def install_node() -> str:
         root.mkdir(parents=True, exist_ok=True)
         with locked_file(root / ".install.lock"):
             node = target / relative_node
-            if _usable(node):
-                if _node_major(node) < MIN_NODE_MAJOR:
-                    raise NodeInstallError("unsupported")
+            if _usable(node) and _node_major(node) >= MIN_NODE_MAJOR:
                 return str(node)
-            if target.exists():
-                raise NodeInstallError("failed")
             with tempfile.TemporaryDirectory(prefix=".tmp-", dir=root) as temporary:
                 temp = Path(temporary)
                 download = temp / archive_name
@@ -186,6 +182,8 @@ def install_node() -> str:
                 # A small Linux system can lack a library that this build needs; find_node() would skip it in silence.
                 if _node_major(extracted / relative_node) < MIN_NODE_MAJOR:
                     raise NodeInstallError("unsupported")
+                if target.exists():  # a damaged copy goes only once a working one is ready
+                    target.rename(temp / "damaged")
                 extracted.rename(target)
                 return str(node)
     except NodeInstallError:
