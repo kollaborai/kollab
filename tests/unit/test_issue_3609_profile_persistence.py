@@ -59,6 +59,21 @@ async def test_failed_switch_restores_session_without_saving_it(profiles):
 
 
 @pytest.mark.asyncio
+async def test_failed_persistent_switch_restores_saved_selection(profiles):
+    manager, path = profiles
+    reinitialize = AsyncMock(side_effect=[RuntimeError("failed"), True])
+    state = LocalStateService(SimpleNamespace(api_service=SimpleNamespace(
+        reinitialize_provider=reinitialize
+    )), manager)
+
+    with pytest.raises(ProfileActivationError):
+        await state.set_active_profile("other", persist=True)
+
+    assert manager.active_profile_name == "work"
+    assert saved(path) == "work"
+
+
+@pytest.mark.asyncio
 async def test_retry_and_repeated_session_switches_do_not_save(profiles, monkeypatch):
     manager, path = profiles
     select = manager.set_active_profile
