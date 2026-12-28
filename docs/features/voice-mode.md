@@ -28,6 +28,14 @@ input while keeping the voice session active; the control changes to **Unmute
 microphone** and shows **Microphone muted** until input resumes. The pulsing
 composer mic or the stop button ends the voice session.
 
+Voice waits while you think: a pause ends your turn after 0.7 to 4 seconds, and it learns
+from how you talk where in that range to wait.
+
+Speech leaves out what nobody says aloud. A path is "a file" or "a folder", a web address is
+"a link", a commit id is "a commit", v0.36.1 is "version zero point thirty-six point one" and
+85% is "eighty-five percent". Code blocks, emoji and struck-out text are not said. The chat
+still shows the reply as it was written.
+
 Brief event-stream interruptions reconnect automatically, and healthy voice
 events reset the retry delay. PhoneLink calls stay active while the phone bridge
 is in the LiveKit room, even if its event stream reconnects.
@@ -346,6 +354,11 @@ failed VibeVoice inference is shown as an error and never silently becomes
 Kokoro. Both engines return waveform samples to the same serialized speaker
 queue. Cancellation and ownership changes still suppress late synthesis. The
 VibeVoice worker never plays audio itself or changes the Codex speech hook.
+
+VibeVoice speaks in the voice of a recording: before each sentence it gets the sound and the words of that recording.
+A sentence that begins like the recording can pull it over, and then it reads out the recording instead. The worker
+sees at which word the model looks and stops it in less than a second. Then it says "Sorry," and the sentence again: with
+a word in front it no longer begins like the recording (#3702).
 
 Dependencies, voice presets and default weights download on first use and are
 cached. Heavy libraries stay out of the main Kollab process. Custom model

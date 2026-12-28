@@ -1,3 +1,4 @@
+import { inPhoneApp } from "@/utils/page-route";
 import { codeFetch } from "@/lib/code-fetch";
 
 type SocketHandler<T> = ((event: T) => void) | null;
@@ -205,13 +206,16 @@ export class TerminalHttpSocket implements TerminalSocket {
 }
 
 /**
- * Use the negotiated PhoneLink tunnel for same-origin engine sockets. The
- * ordinary Web UI proxy and earlier PhoneLink loaders use the HTTP link.
+ * The browser's own WebSocket, also through the web UI's /engine proxy on another device. A phone page uses it
+ * only when its PhoneLink tunnel carries sockets; without that it uses the HTTP link.
  */
 export function createTerminalSocket(url: string, sessionId: string): TerminalSocket {
-  const direct = /^wss?:\/\//i.test(url) && !new URL(url).pathname.startsWith("/engine/");
+  const absolute = /^wss?:\/\//i.test(url);
   const tunneled = typeof window !== "undefined" &&
     (window as Window & { __KOLLAB_PHONE_WS__?: boolean }).__KOLLAB_PHONE_WS__ === true;
+  const phoneProxy = absolute && new URL(url).pathname.startsWith("/engine/") &&
+    typeof location !== "undefined" && inPhoneApp(location.pathname);
+  if (!tunneled && (!absolute || phoneProxy)) return new TerminalHttpSocket(sessionId);
   const socketConstructor = typeof window !== "undefined" ? window.WebSocket : WebSocket;
-  return direct || tunneled ? new socketConstructor(url) : new TerminalHttpSocket(sessionId);
+  return new socketConstructor(url);
 }

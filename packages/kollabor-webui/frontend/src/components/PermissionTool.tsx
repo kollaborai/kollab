@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { makeAssistantDataUI, makeAssistantToolUI } from "@assistant-ui/react";
 import type { DataMessagePartProps, ToolCallMessagePartProps } from "@assistant-ui/react";
 import { Badge } from "@/components/ui/badge";
@@ -31,7 +31,7 @@ import {
   registerRecoveredPermissionPrompt,
 } from "@/permission-preview-state";
 import { isBiometricApprovalRequiredError } from "@/phonelink/biometric";
-import { humanizeToolName } from "@/utils/tool-summary";
+import { humanizeToolName, summarizeToolCall } from "@/utils/tool-summary";
 
 const SCOPE_LABELS: Record<string, string> = {
   always_edits: "always edits",
@@ -117,8 +117,23 @@ export type RecoveredPermissionRowContext = {
   partRevision?: string;
 };
 
+export function permissionSummary(payload: PermissionArgs): string {
+  const name = payload.tool_name || payload.tool_type || (payload.title !== "Permission requested" ? payload.title : undefined) || "Action";
+  const input = payload.input ?? { command: payload.command, file_path: payload.file_path };
+  return summarizeToolCall(name, JSON.stringify(input));
+}
+
 function PermissionPromptCard({ partId, args, result, resultPreview, resolved = false }: PermissionPromptCardProps) {
-  const payload = args || {};
+  const payload = permissionArgsFromData(args);
+  const cardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || typeof IntersectionObserver === "undefined") return;
+    const report = (visible: boolean) => window.dispatchEvent(new CustomEvent("permission-card-visibility", { detail: { id: partId, visible } }));
+    const observer = new IntersectionObserver(([entry]) => report(Boolean(entry?.isIntersecting && entry.intersectionRatio >= 1)), { threshold: [1] });
+    observer.observe(card);
+    return () => { observer.disconnect(); report(false); };
+  }, [partId]);
   // The tool-call row decides the outcome. The daemon writes `result` once it
   // records the answer, so every client shows the same state. Until then the
   // card is pending.
@@ -182,10 +197,10 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
     : undefined;
 
   return (
-    <Card className="min-w-0 w-full max-w-lg gap-3 border-0 bg-muted dark:bg-card py-4 text-left shadow-none">
+    <Card ref={cardRef} data-permission-card={partId} className="min-w-0 w-full max-w-lg gap-3 border-0 bg-muted dark:bg-card py-4 text-left shadow-none">
       <CardHeader className="gap-1 px-4">
         <CardTitle className="flex items-center justify-between gap-2 text-sm">
-          <span className="min-w-0 wrap-anywhere">Permission required: {payload.tool_name || "tool"}</span>
+          <span className="min-w-0 wrap-anywhere">Permission required: {permissionSummary(payload)}</span>
           <Badge className="shrink-0" variant={RISK_BADGE_VARIANT[riskLevel] ?? "outline"}>
             {riskLevel} risk
           </Badge>
@@ -195,12 +210,12 @@ function PermissionPromptCard({ partId, args, result, resultPreview, resolved = 
         ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-2 px-4 text-xs">
-        {payload.risk_reason ? (
+        {payload.risk_reason && payload.risk_reason !== `Default risk for tool type '${payload.tool_type}'` ? (
           <p className="text-muted-foreground leading-relaxed">{payload.risk_reason}</p>
         ) : null}
         {payload.input ? (
           <pre className="overflow-x-auto rounded-md bg-background dark:bg-background/60 p-2.5 text-left text-xs whitespace-pre-wrap wrap-anywhere">
-            {JSON.stringify(payload.input, null, 2)}
+            {Object.entries(payload.input).map(([key, value]) => Object.keys(payload.input!).length === 1 && key === "command" ? String(value) : `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`).join("\n")}
           </pre>
         ) : null}
         {decided ? (
@@ -317,7 +332,7 @@ function permissionArgsFromData(value: unknown): PermissionArgs {
     ...value,
     tool_name: typeof value.tool_name === "string" && value.tool_name
       ? value.tool_name
-      : typeof value.title === "string" && value.title ? value.title : undefined,
+      : typeof value.title === "string" && value.title !== "Permission requested" && value.title ? value.title : undefined,
     input: Object.keys(input).length > 0 ? input : undefined,
   } as PermissionArgs;
 }
