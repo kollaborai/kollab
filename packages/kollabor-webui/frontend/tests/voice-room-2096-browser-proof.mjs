@@ -1,5 +1,5 @@
 // Run after `npm run build`: node tests/voice-room-2096-browser-proof.mjs <output folder>
-// Exercises the production room controller and bar through six healthy SSE drops.
+// Exercises the production room controller and microphone through six healthy SSE drops.
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
@@ -67,15 +67,12 @@ try {
     body: '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Voice room proof</title></head><body><div id="root"></div><script type="module" src="/tests/voice-room-2096-browser-fixture.ts"></script></body></html>',
   }));
   await page.goto(`http://127.0.0.1:${address.port}/voice-room-2096-proof.html`, { waitUntil: "commit" });
-  await page.getByRole("button", { name: "Start voice" }).waitFor({ timeout: 90_000 });
-  await page.getByRole("button", { name: "Start voice" }).click();
-  await page.waitForFunction(() => {
-    const state = document.querySelector('[data-slot="aui_voice-room-state"]')?.textContent?.trim();
-    return window.__voiceRoom2096Proof.streamCalls >= 7 || state === "Disconnected";
-  }, undefined, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Talk" }).waitFor({ timeout: 90_000 });
+  await page.getByRole("button", { name: "Talk" }).click();
+  await page.waitForFunction(() => window.__voiceRoom2096Proof.streamCalls >= 7
+    || document.querySelector('[role="status"]')?.textContent === "Voice is off.", undefined, { timeout: 15_000 });
 
-  const state = page.locator('[data-slot="aui_voice-room-state"]');
-  assert.equal(await state.textContent(), "Listening", "the real room bar stays active after six SSE drops");
+  assert.equal(await page.getByRole("status").textContent(), "Kollab hears you.", "the microphone stays on after six SSE drops");
   const proof = await page.evaluate(() => window.__voiceRoom2096Proof);
   assert.deepEqual(proof, {
     streamCalls: 7,

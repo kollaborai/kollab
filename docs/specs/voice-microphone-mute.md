@@ -18,10 +18,10 @@ Terminal `/voice` behavior is outside this change.
 
 ## What people see
 
-The active voice strip shows a keyboard-operable **Mute microphone** button and
-**Microphone on** status. While muted, it shows **Unmute microphone** and
-**Microphone muted**. A failed change leaves the last confirmed state visible
-and announces the error.
+Since #3627 the microphone in the message box is the control: a press mutes it, a
+second press turns it on again, and its look says which one it is. A failed change
+leaves the last confirmed look and shows one line with **Try Again**. See
+[the microphone in the message box](issue-3627-voice-microphone.md).
 
 ## Contract
 
