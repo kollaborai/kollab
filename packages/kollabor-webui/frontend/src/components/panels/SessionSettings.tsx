@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { TickCircleFilled, RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, ModelChoice, Profile, Session, SessionState } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { VersionsSection } from "./VersionsSection";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { applyModelChoice, PickError } from "@/components/shell/model-choice";
+import { AdapterInstall } from "@/components/panels/AdapterInstall";
 
 /**
  * The Session tab: profile / model / effort overrides for this daemon only.
@@ -40,6 +41,16 @@ export function SessionSettings({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(
     null,
   );
+  const [missingAdapter, setMissingAdapter] = useState<{ adapter: string; choice: ModelChoice; sessionId: string; sequence: number } | null>(null);
+  const pickSequence = useRef(0);
+  const activeSessionId = useRef(session.session_id);
+  activeSessionId.current = session.session_id;
+  useEffect(() => {
+    setMissingAdapter(null);
+    setApplyBusy(false);
+    setMessage(null);
+    pickSequence.current++;
+  }, [session.session_id]);
   const [hubOn, setHubOn] = useState(hub?.on ?? false);
   const [hubBusy, setHubBusy] = useState(false);
   useEffect(() => setHubOn(hub?.on ?? false), [hub?.on]);
@@ -80,18 +91,25 @@ export function SessionSettings({
   }, [loadSettings]);
 
   const apply = async (choice: ModelChoice) => {
+    const sequence = ++pickSequence.current;
+    const sessionId = session.session_id;
+    setMissingAdapter(null);
     setApplyBusy(true);
     setMessage(null);
     try {
       const updated = await applyModelChoice(api, session, choice);
+      if (sequence !== pickSequence.current || activeSessionId.current !== sessionId) return;
       onSessionUpdated(updated);
       setMessage({ ok: true, text: `Session settings applied: ${updated.model || choice.profile}` });
       await loadSettings();
     } catch (error) {
+      if (sequence !== pickSequence.current || activeSessionId.current !== sessionId) return;
       if (error instanceof PickError && error.session) onSessionUpdated(error.session);
-      setMessage({ ok: false, text: error instanceof Error ? error.message : String(error) });
+      if (error instanceof PickError && error.adapter && !session.device) {
+        setMissingAdapter({ adapter: error.adapter, choice, sessionId, sequence });
+      } else setMessage({ ok: false, text: error instanceof Error ? error.message : String(error) });
     } finally {
-      setApplyBusy(false);
+      if (sequence === pickSequence.current) setApplyBusy(false);
     }
   };
 
@@ -187,6 +205,9 @@ export function SessionSettings({
         <VersionsSection api={api} />
       </div>
       <footer className="bg-foreground/[0.025] flex shrink-0 flex-col gap-2 px-4 py-3 sm:px-6">
+        {missingAdapter && missingAdapter.sessionId === session.session_id && !session.device ? (
+          <AdapterInstall api={api} adapter={missingAdapter.adapter} disabled={readOnly} onInstalled={() => { if (pickSequence.current === missingAdapter.sequence && activeSessionId.current === missingAdapter.sessionId) return apply(missingAdapter.choice); }} />
+        ) : null}
         {message ? (
           <p
             role="status"

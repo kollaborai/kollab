@@ -8,8 +8,9 @@ configured command, but their support and qualification depend on that command
 and version.
 
 If a built-in adapter is missing when selecting a model, the current model stays
-active. Open Settings > Providers, choose the provider, and press Check Connection,
-then Install to download its adapter.
+active. For an agent on this computer, choose Install in the model picker to
+download the adapter and retry the same selection. Nothing is downloaded until
+you choose Install. For an agent on another computer, install the adapter there.
 
 ## Qualification status (2026-10-18)
 

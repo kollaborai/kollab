@@ -39,6 +39,7 @@ import type {
 } from "@/api";
 import { errorText } from "@/api";
 import { applyModelChoice, PickError } from "@/components/shell/model-choice";
+import { AdapterInstall } from "@/components/panels/AdapterInstall";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { MENU_CARDS, MENU_COLORS, MenuHoverCard, type MenuCard } from "@/components/shell/MenuHoverCard";
 import {
@@ -333,8 +334,14 @@ export function SessionPanel({
   const [definitionsLoad, setDefinitionsLoad] = useState<"loading" | "error" | "success">("loading");
   const [definitionsError, setDefinitionsError] = useState("");
   const latestMcpLoad = useRef(0);
+  const [missingAdapter, setMissingAdapter] = useState<{ adapter: string; choice: ModelChoice; sessionId: string; sequence: number } | null>(null);
+  const pickSequence = useRef(0);
   const activeSessionId = useRef(session.session_id);
   activeSessionId.current = session.session_id;
+  useEffect(() => {
+    setMissingAdapter(null);
+    pickSequence.current++;
+  }, [session.session_id]);
   // By chat and server: what is being done to it now, and why its last Connect or Disconnect failed.
   const [mcpBusy, setMcpBusy] = useState<Record<string, string>>({});
   const [mcpFailures, setMcpFailures] = useState<Record<string, string>>({});
@@ -510,13 +517,19 @@ export function SessionPanel({
   };
 
   const changeProfile = async (choice: ModelChoice) => {
+    const sequence = ++pickSequence.current;
+    const sessionId = session.session_id;
+    setMissingAdapter(null);
     try {
       const updated = await applyModelChoice(api, session, choice);
-      onSessionUpdated(updated);
+      if (sequence === pickSequence.current && activeSessionId.current === sessionId) onSessionUpdated(updated);
     } catch (error) {
+      if (sequence !== pickSequence.current || activeSessionId.current !== sessionId) return;
       // What runs now: shown, and the notice of a failed New Session pick follows it.
       if (error instanceof PickError && error.session) onSessionUpdated(error.session);
-      fail(error);
+      if (error instanceof PickError && error.adapter && !session.device) {
+        setMissingAdapter({ adapter: error.adapter, choice, sessionId, sequence });
+      } else fail(error);
     }
   };
 
@@ -667,6 +680,9 @@ export function SessionPanel({
             </MenuHoverCard>
           )}
         />
+        {missingAdapter && missingAdapter.sessionId === session.session_id && !session.device ? (
+          <AdapterInstall api={api} adapter={missingAdapter.adapter} onInstalled={() => { if (pickSequence.current === missingAdapter.sequence && activeSessionId.current === missingAdapter.sessionId) return changeProfile(missingAdapter.choice); }} />
+        ) : null}
       </div>
       <MenuHoverCard card={mode === "trust_all" ? MENU_CARDS.approvalOpen : MENU_CARDS.approval} off={approvalOptionsOpen}>
         <div className="flex min-w-0 flex-col gap-0.5">

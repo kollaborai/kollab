@@ -1,4 +1,4 @@
-import type { EngineApi, ModelChoice, Profile, Session } from "@/api";
+import { ApiError, type EngineApi, type ModelChoice, type Profile, type Session } from "../../api.ts";
 import { providerProfileLabel } from "../panels/provider-profile-label.ts";
 
 /** Every typed word is part of the row's profile, model or effort: "codex luna max". */
@@ -12,10 +12,12 @@ export function matchesChoice(choice: ModelChoice, query: string): boolean {
 /** A pick that did not fully apply. The message says what runs, and ``session`` is that state. */
 export class PickError extends Error {
   session?: Session;
+  adapter?: string;
 
-  constructor(message: string, session?: Session) {
+  constructor(message: string, session?: Session, adapter?: string) {
     super(message);
     this.session = session;
+    this.adapter = adapter;
   }
 }
 
@@ -51,10 +53,17 @@ async function switchProfile(api: EngineApi, ...args: Parameters<EngineApi["setS
   try {
     return await api.setSessionProfile(...args);
   } catch (error) {
+    const body = error instanceof ApiError && error.body && typeof error.body === "object"
+      ? error.body as { code?: unknown; adapter?: unknown } : undefined;
+    const adapter = body?.code === "adapter_not_found" && (body.adapter === "codex-cli" || body.adapter === "claude-code")
+      ? body.adapter : undefined;
     const now = await api.getSession(args[0]).catch(() => undefined);
-    if (!now) throw error;
+    if (!now) {
+      if (adapter) throw new PickError(error instanceof Error ? error.message : String(error), undefined, adapter);
+      throw error;
+    }
     const failed = (error instanceof Error ? error.message : String(error)).replace(/\.?$/, ".");
-    throw new PickError(`${failed} It now runs ${[now.profile, label(now)].filter(Boolean).join(" · ")}.`, now);
+    throw new PickError(`${failed} It now runs ${[now.profile, label(now)].filter(Boolean).join(" · ")}.`, now, adapter);
   }
 }
 
