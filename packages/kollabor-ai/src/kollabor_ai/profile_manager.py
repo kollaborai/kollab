@@ -3591,7 +3591,9 @@ class ProfileManager:
                     and (profile.api_key or "").startswith(KEYRING_SENTINEL_PREFIX)
                     else None
                 )
-                if not self.save_profile_values_to_config(profile):
+                if not self.save_profile_values_to_config(
+                    profile, new=bool(new_name and new_name != original_name)
+                ):
                     if new_name and new_name != original_name:
                         self._profiles.pop(new_name, None)
                     profile.__dict__.clear()
