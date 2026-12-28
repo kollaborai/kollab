@@ -5,6 +5,7 @@ import type { EngineApi, WorkspaceEntry } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { touchFirst } from "@/utils/touch-first";
 import { cn } from "@/lib/utils";
 import { HoverHelp } from "@/components/ui/hover-help";
 
@@ -157,6 +158,7 @@ export function WorkspacePicker({
         align="start"
         collisionPadding={16}
         className="flex max-h-[min(30rem,70vh)] w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 p-2"
+        onOpenAutoFocus={(event) => { if (touchFirst()) event.preventDefault(); }}
       >
         <form
           onSubmit={async (event) => {
@@ -168,7 +170,7 @@ export function WorkspacePicker({
           }}
         >
           <Input
-            autoFocus
+            autoFocus={!touchFirst()}
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
             placeholder="Type a path, press Enter"
