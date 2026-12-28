@@ -1,0 +1,10 @@
+/* Crumb, the corner bakery */
+:root {
+  --cream: #ffffff;
+  --crust: #c8742b;
+}
+
+.hero {
+  padding: 12px;
+  background: var(--cream);
+}

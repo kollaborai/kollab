@@ -1,0 +1,25 @@
+hypothesis	change	before	after	kept_or_reverted
+earlier timing numbers reproduce	export JUnit with four workers	15900 cases hypothesized	15900 cases and 1022.775 summed seconds	kept
+all failures are flakes	test with canonical temp path and without outer sandbox	7 failed	7 passed under changed conditions	reverted
+a symlink alone breaks role verification	supply temp alias under POSIX	alias disagrees with cwd	resolved root passes 14 adjacent cases	kept
+readiness needs real elapsed time	inject excessive budget and missing ready signal	10.004 and 10.006 seconds	0.008 and 0.003 seconds and both faults fail	kept
+new assertions offset readiness savings	alternate 5 local readiness pairs	22.9701 median	3.4244 median with 7 added cases	kept
+the whole changed-file set improves	alternate 5 complete local pairs	33.4701 median	13.9930 median	kept
+full suite speed can be inferred from a single pair	re-run 4 workers with 6 separate	320.09 seconds	342.36 seconds with concurrent work	reverted
+the helper proves route behavior	replay HTTP at #2311 merge	200 and local start	400 and no local start	kept
+routing policy is covered	run four faults	1 killed	4 killed	kept
+membership removal tolerates reorder	compare 256 schedules	2 of 4 killed	4 of 4 killed	kept
+permission broadcasts preserve owner and scope	run four faults	1 killed	4 killed	kept
+session boundary preserves supplied ID	run four faults	3 killed	4 killed	kept
+assertion-only reporting handles all valid kills	classify missing raises and exact predicted HTTP exception	incomplete run at partial-handle then reject-local	all 16 complete without treating arbitrary failures as kills	kept
+the panel catches a deleted check	replace routing body with pass	omit-auto killed	survivor and nonzero exit	kept
+static rebinding detects lost messages	compare #1151 first-parent snapshots	line 85 rejected	fix and current tree pass	kept
+tmux startup assertions can pass on nothing	run empty process and lint all JSON	4 empty matches and false pass	0 matches and 4 red then green specs	kept
+the existing dependency graph narrows selection	run tests_of on four sources	3341 graph paths	1574 test paths per target	reverted
+mock counts identify deletable tests	count direct checks and constructors	12207 functions	201 high-count leads without proof of redundancy	reverted
+a single issue number covers a batch	check #2514 with both issues	2 extra false positives	only test_release_demo_video.py rejected	kept
+a path grader can be used blind	check grader against controls	first sample invalid due to swapped arguments	fixed signature and reran all 12 samples	kept
+the issue-file clause helps naming	test 2 prompts and 3 seeds each	0 of 6 without	6 of 6 with clause	kept
+hosted unit tests dominate	inspect five successful workflow job timelines	unknown	web UI core longest 5 of 5	reverted
+the profiler rejects mismatched data	inject unknown XML class	unmatched class rejected	actual base resolves 15900 rows	kept
+repeated changes are stable	run the required per-file command repeatedly	3 files	20 of 20 each	kept

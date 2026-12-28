@@ -1,0 +1,15 @@
+{
+  "display_name": "Creative Writer",
+  "division": "Writing",
+  "description": "Creative writing agent - short stories, novels, and prose",
+  "tools": ["*"],
+  "skills": [
+    "character-development",
+    "dialogue-craft",
+    "plot-structure",
+    "revision-editing",
+    "worldbuilding",
+    "mascot-creation"
+  ],
+  "vault_enabled": true
+}

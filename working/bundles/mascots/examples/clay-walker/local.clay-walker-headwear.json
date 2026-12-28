@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "kind": "part",
+  "id": "local.clay-walker-headwear",
+  "label": "Flat Cap",
+  "slot": "headwear",
+  "profile": "clay-walker.head.v1",
+  "visual": { "format": "mesh3d", "model": "headwear.glb" }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "shared-login-3085",
+  "description": "/login status and logout on a computer with no login, and /connect share in /connect help",
+  "config": {"command": "python main.py --no-daemon", "app_init_sleep": 5, "term_width": 120, "term_height": 40, "show_captures": false},
+  "steps": [
+    {"action": "start_app"},
+    {"action": "wait_for", "pattern": "\\(coordinator\\)", "timeout": 60},
+    {"action": "slash_command", "command": "login", "subcommand": "status"},
+    {"action": "wait_for", "pattern": "chatgpt: not authenticated", "timeout": 20},
+    {"action": "slash_command", "command": "login", "subcommand": "logout"},
+    {"action": "wait_for", "pattern": "no ChatGPT login to remove", "timeout": 20},
+    {"action": "slash_command", "command": "connect", "subcommand": "help"},
+    {"action": "wait_for", "pattern": "share <device>", "timeout": 20},
+    {"action": "capture"},
+    {"action": "assert_contains", "pattern": "Share this computer's ChatGPT login", "description": "help lists the command"},
+    {"action": "assert_not_contains", "pattern": "[Tt]raceback", "description": "nothing broke"}
+  ]
+}
