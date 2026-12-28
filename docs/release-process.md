@@ -318,6 +318,8 @@ plist and verifies `CFBundleShortVersionString` against the release version.
    both the binary manifest job and the upload helper require the Windows
    installer in `desktop_release.verify_manifest(..., windows="required")`, so a
    release without the installer, or with half the pair, fails.
+   macOS disk image creation retries up to three times with a short pause;
+   a final failure stops the release and leaves the hdiutil error visible.
 6. Re-run the secret scan on the exact public commit.
 7. Install it locally (Prepare a release in a writer worktree; tag merged
    main, step 6) and verify the installed release version. Report the source
