@@ -25,7 +25,9 @@ still gates merge.
   because they can load PR workflow code. PR and linked-issue facts are read
   only through the API. Script/config changes take effect on the trusted branch.
 - Freshness: PR lifecycle events and PR issue-comment creation, editing, or
-  deletion reevaluate the gate. Comments on ordinary issues are ignored. A grade
+  deletion reevaluate the gate. Comments on ordinary issues are ignored, and so
+  are pr-chain's own progress notes (`<!-- pr-chain-event:`) from the two owner
+  accounts, which would otherwise fill the runner queue (#3762). A grade
   is a snapshot: after an approval, dismissal, inline review edit, or new commit
   on `main`, reevaluate before merge. In Actions, select `PR Gates DoD`, choose
   `Run workflow` on the default branch, and enter the PR number. A PR issue

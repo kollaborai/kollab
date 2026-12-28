@@ -15,6 +15,7 @@ import queue
 import signal
 import time
 import uuid
+from functools import partial
 from pathlib import Path
 
 from . import file_lock
@@ -47,7 +48,6 @@ class VoiceService:
         self,
         root: Path,
         *,
-        load_assets=None,
         load_models=None,
         recorder_factory=None,
         segmenter_factory=None,
@@ -89,7 +89,6 @@ class VoiceService:
         self.lifecycle = asyncio.Lock()
         self.shutdown = asyncio.Event()
         self.stuck = False
-        self.load_assets = load_assets
         self.load_models = load_models
         self.recorder_factory = recorder_factory
         self.segmenter_factory = segmenter_factory
@@ -166,58 +165,35 @@ class VoiceService:
 
     async def prepare(self):
         try:
-            from .assets import ensure_models
             from .audio import LocalModels, StreamPlayer
             from .output import SpeechQueue
             from .speech import SpeechEngine
-            from .speech_settings import load_speech_preferences
             from .transcription import TranscriptionEngine
 
-            loop = asyncio.get_running_loop()
-            preferences = load_speech_preferences(self.root)
-            # These bundles download even when another engine is selected: they
-            # transcribe or speak while it prepares. Say so in the banner.
-            fallbacks = {
-                "whisper-base": preferences.get("stt_engine") != "whisper",
-                "kokoro": preferences.get("tts_engine") != "kokoro",
-            }
-
-            def update(**state):
-                detail = state.get("detail")
-                if detail and state.get("state") in {"downloading", "checking"}:
-                    head, sep, tail = detail.partition(" / ")
-                    if fallbacks.get(head.removeprefix("Verifying ")):
-                        state["detail"] = f"{head} (fallback){sep}{tail}"
-                loop.call_soon_threadsafe(lambda: self.progress(**state))
-
-            paths = await asyncio.to_thread(
-                self.load_assets or ensure_models, self.root, update
-            )
-            self.progress(state="loading", detail="Preparing transcription and speech")
+            self.progress(state="warming", detail="Preparing transcription and speech")
+            started = time.monotonic()
             if self.models is None:
-                models = await asyncio.to_thread(self.load_models or LocalModels, paths)
-                self.progress(
-                    state="warming", detail="Warming transcription and speech"
-                )
-                started = time.monotonic()
-                await asyncio.to_thread(models.warmup)
-                self.audio_warmup_seconds = time.monotonic() - started
-                self.models = models
+                self.models = await asyncio.to_thread(self.load_models or LocalModels, self.root)
             if self.speech is None:
-                self.speech = SpeechEngine(self.root, self.models.synthesize)
-            await asyncio.to_thread(
-                self.speech.configure, self.speech.status()["state"] == "error"
-            )
+                self.speech = SpeechEngine(
+                    self.root, self.models.synthesize, partial(self.models.prepare, "kokoro")
+                )
             if self.stt is None:
                 self.stt = TranscriptionEngine(
-                    self.root, lambda audio, names: self.models.transcribe(audio, names)
+                    self.root,
+                    lambda audio, names: self.models.transcribe(audio, names),
+                    partial(self.models.prepare, "whisper-base"),
                 )
             if self.stt_prepare_task is None or self.stt_prepare_task.done():
-                # Whisper transcribes while a slower engine prepares.
                 self.stt_prepare_task = asyncio.create_task(
-                    self.prepare_transcription(self.stt.status()["state"] == "error"),
-                    name="stt-prepare",
+                    asyncio.to_thread(self.stt.configure, self.stt.status()["state"] == "error"), name="stt-prepare"
                 )
+            # Hearing and speaking load at the same time, and voice is ready when both are (#3004).
+            await asyncio.gather(
+                self.stt_prepare_task,
+                asyncio.to_thread(self.speech.configure, self.speech.status()["state"] == "error"),
+            )
+            self.audio_warmup_seconds = time.monotonic() - started
             if self.transcript is None:
                 self.transcript = TranscriptLog(self.root, self.instance_id)
             for task in list(self.tasks):

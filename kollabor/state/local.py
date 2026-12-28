@@ -23,7 +23,6 @@ import logging
 import os
 import re
 from contextlib import asynccontextmanager, nullcontext, suppress
-from copy import deepcopy
 from datetime import datetime
 from typing import Any, Callable, List
 
@@ -2592,7 +2591,32 @@ class LocalStateService(StateService):
         )
         from kollabor_tui.display_tap import publish_semantic
         publish_semantic(self._event_bus, "profile_changed", profile=snapshot.to_dict())
+        self._publish_spend_limit()
         return snapshot
+
+    async def get_spend_limit(self) -> dict[str, Any]:
+        return self._spend_limit().state()
+
+    async def set_spend_limit(self, limit_usd: int | None) -> dict[str, Any]:
+        limit = self._spend_limit()
+        limit.set(limit_usd)
+        self._publish_spend_limit()
+        if not limit.paused:
+            self._llm_service.go_on_after_limit()
+        return limit.state()
+
+    def _spend_limit(self) -> Any:
+        limit = getattr(self._llm_service, "spend_limit", None)
+        if limit is None:
+            raise ValueError("this agent has no spend limit")
+        return limit
+
+    def _publish_spend_limit(self) -> None:
+        """Tell open windows how much of its limit this agent used."""
+        limit = getattr(self._llm_service, "spend_limit", None)
+        if limit is not None:
+            from kollabor_tui.display_tap import publish_semantic
+            publish_semantic(self._event_bus, "spend_limit", state=limit.state())
 
     async def set_approval_mode(
         self, mode: str, persist: bool = True
@@ -3476,6 +3500,14 @@ class LocalStateService(StateService):
         llm = self._llm_service
         if llm is None:
             raise ValueError("llm service not available")
+        revoke = getattr(llm, "_revoke_granted_tools_for_reset", None)
+        if callable(revoke):
+            import inspect
+
+            result = revoke()
+            if inspect.isawaitable(result):
+                await result
+
         # Best-effort: save current conversation before clearing.
         conv_mgr = getattr(llm, "conversation_manager", None)
         if conv_mgr is not None:
@@ -3549,6 +3581,7 @@ class LocalStateService(StateService):
             and conversation_uid
         ):
             publish_reset()
+        self._publish_spend_limit()  # the limit counts one chat
 
     # === MCP writes (phase 4.5 step 7) ===
 
@@ -5359,42 +5392,16 @@ class LocalStateService(StateService):
                 raise
             raise ValueError(f"failed to name branch session: {e}") from e
 
+        from kollabor_ai.conversation_manager import saved_row_to_live_message
         from kollabor_ai.response_channels import turn_display_texts
-        from kollabor_events.data_models import ConversationMessage
 
         loaded_messages: list[Any] = []
         display_messages: list[dict[str, Any]] = []
         raw_messages = [msg for msg in raw_messages if isinstance(msg, dict)]
         for msg, shown in zip(raw_messages, turn_display_texts(raw_messages)):
-            role = str(msg.get("role", "user"))
-            content = deepcopy(msg.get("content") or "")
-            metadata = deepcopy(msg.get("metadata") or {})
-            if msg.get("tool_uses") and not metadata.get("tool_calls") and not metadata.get("xml_tool_calls"):
-                metadata["xml_tool_calls"] = [
-                    {
-                        "id": tool.get("id"),
-                        "name": tool.get("name"),
-                        "input": deepcopy(tool.get("input", {})),
-                    }
-                    for tool in msg["tool_uses"]
-                    if isinstance(tool, dict)
-                ]
-            timestamp = msg.get("timestamp")
-            if isinstance(timestamp, str):
-                try:
-                    timestamp = datetime.fromisoformat(timestamp)
-                except ValueError:
-                    timestamp = None
-            timestamp_args = {"timestamp": timestamp} if isinstance(timestamp, datetime) else {}
-            loaded_messages.append(
-                ConversationMessage(
-                    role=role,
-                    content=content,
-                    metadata=metadata,
-                    thinking=msg.get("thinking"),
-                    **timestamp_args,
-                )
-            )
+            message = saved_row_to_live_message(msg)
+            loaded_messages.append(message)
+            role, content, metadata = message.role, message.content, message.metadata
             if role in ("user", "assistant") and shown != "" and not metadata.get("tool_output_batch"):
                 visible = content if shown is None else shown
                 display_messages.append({"role": role, "content": visible})
@@ -5410,6 +5417,11 @@ class LocalStateService(StateService):
                 "branch: conversation_history is not mutable; direct assignment loses list identity"
             )
             llm.conversation_history = loaded_messages
+
+        if loaded_messages and loaded_messages[0].metadata.get("system_initialization"):
+            rebuild = getattr(llm, "rebuild_system_prompt", None)
+            if callable(rebuild):
+                rebuild()
 
         if hasattr(llm, "session_stats"):
             try:
@@ -5520,45 +5532,16 @@ class LocalStateService(StateService):
         except Exception as e:
             raise ValueError(f"failed to name resumed session: {e}") from e
 
-        # Convert raw dicts to ConversationMessage objects.
-        try:
-            from kollabor_events.data_models import ConversationMessage
-        except Exception as e:
-            raise ValueError(f"ConversationMessage import failed: {e}")
-
+        from kollabor_ai.conversation_manager import saved_row_to_live_message
         from kollabor_ai.response_channels import turn_display_texts
 
         loaded_messages: list[Any] = []
         display_messages: list[dict[str, Any]] = []
         raw_messages = [msg for msg in raw_messages if isinstance(msg, dict)]
         for msg, shown in zip(raw_messages, turn_display_texts(raw_messages)):
-            role = str(msg.get("role", "user"))
-            content = deepcopy(msg.get("content") or "")
-            metadata = deepcopy(msg.get("metadata") or {})
-            if msg.get("tool_uses") and not metadata.get("tool_calls") and not metadata.get("xml_tool_calls"):
-                # JSONL loads text-only model history. Keep its logged calls
-                # for cards without fabricating provider-native tool calls.
-                metadata["xml_tool_calls"] = [
-                    {"id": tool.get("id"), "name": tool.get("name"),
-                     "input": deepcopy(tool.get("input", {}))}
-                    for tool in msg["tool_uses"] if isinstance(tool, dict)
-                ]
-            timestamp = msg.get("timestamp")
-            if isinstance(timestamp, str):
-                try:
-                    timestamp = datetime.fromisoformat(timestamp)
-                except ValueError:
-                    timestamp = None
-            timestamp_args = {"timestamp": timestamp} if isinstance(timestamp, datetime) else {}
-            loaded_messages.append(
-                ConversationMessage(
-                    role=role,
-                    content=content,
-                    metadata=metadata,
-                    thinking=msg.get("thinking"),
-                    **timestamp_args,
-                )
-            )
+            message = saved_row_to_live_message(msg)
+            loaded_messages.append(message)
+            role, content, metadata = message.role, message.content, message.metadata
             if role in ("user", "assistant") and shown != "" and not metadata.get("tool_output_batch"):
                 visible = content if shown is None else shown
                 display_messages.append({"role": role, "content": visible})
@@ -5576,6 +5559,11 @@ class LocalStateService(StateService):
                 "resume: conversation_history is not a mutable list; direct assignment (list identity lost)"
             )
             llm.conversation_history = loaded_messages  # type: ignore[misc]
+
+        if loaded_messages and loaded_messages[0].metadata.get("system_initialization"):
+            rebuild = getattr(llm, "rebuild_system_prompt", None)
+            if callable(rebuild):
+                rebuild()
 
         # Update session_stats so widgets reading it see the new count.
         if hasattr(llm, "session_stats"):

@@ -1,0 +1,29 @@
+name: Retry mobile runner allocation
+
+on:
+  workflow_run:
+    workflows: ["Mobile apps"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3 }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: mobile-retry-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    steps:
+      - name: Wait for hosted runner capacity
+        run: sleep 300
+      - name: Check and retry unstarted jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCRIPT_SHA: ${{ github.sha }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${SCRIPT_SHA}/.github/scripts/mobile_retry.py" \
+            -o "$RUNNER_TEMP/mobile_retry.py"
+          python "$RUNNER_TEMP/mobile_retry.py"
