@@ -1,0 +1,14 @@
+#!/bin/sh
+# `cargo tauri` for the mobile CI jobs. The generated Xcode and Gradle projects
+# call `cargo tauri ...`; cargo passes "tauri" as the first argument. This runs
+# the pinned npm Tauri CLI instead of compiling tauri-cli on every run.
+# It runs the installed binary directly, not through npx: npx sets
+# npm_lifecycle_event, and then `tauri ios xcode-script` stays in gen/apple and
+# cannot find tauri.conf.json.
+set -e
+[ "$1" = tauri ] && shift
+dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/tauri-cli-2.12.0"
+if [ ! -x "$dir/node_modules/.bin/tauri" ]; then
+  npm install --prefix "$dir" --no-save --no-audit --no-fund --loglevel=error @tauri-apps/cli@2.12.0 >&2
+fi
+exec "$dir/node_modules/.bin/tauri" "$@"

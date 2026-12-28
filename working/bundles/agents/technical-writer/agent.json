@@ -1,0 +1,15 @@
+{
+  "display_name": "Technical Writer",
+  "division": "Writing",
+  "description": "Technical documentation agent - READMEs, API docs, guides",
+  "tools": ["*"],
+  "skills": [
+    "api-documentation",
+    "changelog-management",
+    "readme-writing",
+    "style-guide",
+    "tutorial-creation",
+    "mascot-creation"
+  ],
+  "vault_enabled": true
+}
