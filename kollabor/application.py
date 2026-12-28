@@ -1466,6 +1466,7 @@ class TerminalLLMChat:
             audit["path"] = "timeout"
             return None
         except Exception:
+            audit["path"] = "cancelled"
             logger.exception("ACP permission confirmation failed")
             return None
         decision_details = getattr(decision, "confirmation_details", None) or {}
