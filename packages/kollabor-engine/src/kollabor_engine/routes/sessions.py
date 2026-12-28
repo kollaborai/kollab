@@ -1306,7 +1306,7 @@ def _last_activity(path: Path) -> Optional[float]:
         return None
 
 
-def _stamp_last_activity(rows: list[dict[str, Any]], offline: bool = False) -> None:
+def _stamp_last_activity(rows: list[dict[str, Any]]) -> None:
     from kollabor_config.config_utils import ProjectStateLocationError, get_project_data_dir_candidates
 
     from ..history_store import _jsonl_path
@@ -1329,7 +1329,7 @@ def _stamp_last_activity(rows: list[dict[str, Any]], offline: bool = False) -> N
                     value = _last_activity(_jsonl_path(directory, conversation_id))
             except (OSError, ValueError, ProjectStateLocationError):
                 pass
-        row["last_activity"] = value if value is not None else row.get("last_ran") if offline else None
+        row["last_activity"] = value
 
 
 @router.get("")
@@ -1380,7 +1380,7 @@ async def list_sessions():
     )
     offline = await asyncio.to_thread(_offline_agents, found, registry)
     await asyncio.gather(asyncio.to_thread(_stamp_last_activity, rows),
-                         asyncio.to_thread(_stamp_last_activity, offline, True))
+                         asyncio.to_thread(_stamp_last_activity, offline))
     return {
         "sessions": rows,
         "discovered": discovered,
