@@ -879,7 +879,9 @@ class QueueProcessor:
         """The limit ended a turn that still owed the model a call. Kept with the chat's counters."""
         return self.spend_limit is not None and bool(self.session_stats.get("cut_by_spend_limit"))
 
-    def _wait_for_limit(self) -> None:
+    def _wait_for_limit(self, *, cut: bool = False) -> None:
+        if self.voice_mode is not None:
+            self.voice_mode.paused(cut=cut)
         if self.on_spend_pause is not None:
             self.on_spend_pause()
 
@@ -916,7 +918,7 @@ class QueueProcessor:
         self._publish_turn_end(stop_reason="spend_limit")
         self.active_request_ids = ()
         self._stamp_turn(None)
-        self._wait_for_limit()
+        self._wait_for_limit(cut=True)
 
     @property
     def is_processing(self) -> bool:
@@ -2169,7 +2171,8 @@ class QueueProcessor:
         if self.cancel_processing:
             self.clear_stale_cancellation(self.cancel_generation)
         self._active_drain_cancellation = None
-        self._spoken_turn = None
+        if not self._goes_on:  # what is left of a cut turn keeps its model
+            self._spoken_turn = None
         self.is_processing = True
         self.current_processing_tokens = 0
         self.processing_start_time = time.time()

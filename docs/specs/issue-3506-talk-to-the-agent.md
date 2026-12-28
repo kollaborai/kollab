@@ -105,6 +105,10 @@ Voice mode is a state of the agent, not of a turn.
   the prompt cache holds. An agent CLI gets them in front of its next words (`LLMService._acp_voice_notes`), also when
   the words are steered into a running turn.
 - "Stop" and a goodbye (`kollabor_voice/responder.py`) are matched in code. No model is asked.
+- At its spend limit (#2168) the agent makes no model call, so a fixed line (`VoiceMode.paused`) says that it paused:
+  when the limit cuts its work, and after words the user says then. Messages of other agents do not bring it back. No
+  greeting waits in the queue meanwhile. After a raise a spoken turn goes on under the voice rules and with the
+  Profile picked for voice.
 - A browser cancels the agent's voice only once it has heard a few seconds of it. For the first 3 s of that voice on a
   page, noise does not cut a line (it may be the line itself), and an utterance that repeats the line's words is dropped.
   Any other words are heard and cut the line. LiveKit's own guard hands the transcriber silence for those 3 s, so it is

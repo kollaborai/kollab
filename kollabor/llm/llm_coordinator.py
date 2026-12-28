@@ -3999,6 +3999,9 @@ class LLMService:
                 heard=str(said.get("voice_heard") or ""),
                 missed=str(said.get("voice_missed") or ""),
             )
+            if said.get("voice_hidden") is True and self._active_acp() is None and self._queue_processor.spend_paused:
+                self.voice_mode.paused()  # no greeting waits for the limit, to be said long after
+                return {"status": "submitted"}
         return None
 
     def _spoken_stop(self, text: str, origin: Mapping[str, Any]) -> bool:
