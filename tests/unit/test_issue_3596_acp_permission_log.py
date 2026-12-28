@@ -70,3 +70,39 @@ async def test_permission_log_paths(path, caplog, monkeypatch, tmp_path):
     assert "private command secret" not in caplog.text
     assert "/secret/file" not in caplog.text
     assert str(tmp_path) not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_callback_exception_is_logged_as_cancelled(tmp_path, caplog):
+    async def callback(_details):
+        raise RuntimeError("confirmation failed")
+
+    app = TerminalLLMChat.__new__(TerminalLLMChat)
+    app.acp_orchestrator = None
+    app.permission_manager = SimpleNamespace(
+        approval_mode=ApprovalMode.DEFAULT,
+        _confirmation_callback=callback,
+        has_acp_grant=lambda *_: False,
+    )
+    bridge = ACPPermissionBridge(app._acp_permission_decider)
+    runner = ACPRunner(ACPProfile("fake", ("fake",), cwd=str(tmp_path)), bridge)
+    runner.session_id = "session"
+    runner.generation = runner._active_generation = 1
+    bridge.bind("session", 1)
+    runner._schedule_permission_cancel = lambda *_: None
+    caplog.set_level(logging.INFO)
+
+    response = await runner._request_permission(
+        "session",
+        ToolCallStart(sessionUpdate="tool_call", toolCallId="card-1", title="edit", kind="edit"),
+        [PermissionOption(optionId="yes", name="Allow", kind="allow_once")],
+    )
+
+    settled = next(
+        record.getMessage()
+        for record in caplog.records
+        if "ACP permission settled" in record.getMessage()
+    )
+    assert "path=cancelled" in settled
+    assert "option=none" in settled
+    assert response.outcome.outcome == "cancelled"
