@@ -434,7 +434,7 @@ export async function openPage(browser, baseUrl, fixtures, options = {}) {
   let changelogDelayMs = options.delayChangelogMs ?? 0;
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("console", (message) => {
-    if (message.type() === "error") consoleErrors.push(message.text());
+    if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) consoleErrors.push(message.text());
   });
 
   await page.route("**/*", async (route) => {

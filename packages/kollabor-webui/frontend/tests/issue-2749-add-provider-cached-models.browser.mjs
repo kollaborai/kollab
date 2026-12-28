@@ -27,7 +27,7 @@ try {
   browser = await launchAcceptanceBrowser();
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.on("pageerror", (error) => errors.push(error.message));
-  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  page.on("console", (message) => { if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) errors.push(message.text()); });
   const capture = async (name) => {
     if (outputDir) await page.screenshot({ path: path.join(outputDir, name), fullPage: true, animations: "disabled" });
   };

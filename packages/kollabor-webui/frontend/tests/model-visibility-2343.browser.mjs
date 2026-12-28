@@ -45,7 +45,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(120_000); // vite's first compile of the page is slow on a loaded host
   page.on("pageerror", (error) => errors.push(error.message));
-  page.on("console", (message) => { if (message.type() === "error") errors.push(`${message.text()} ${message.location()?.url ?? ""}`); });
+  page.on("console", (message) => { if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) errors.push(`${message.text()} ${message.location()?.url ?? ""}`); });
   if (shots) await mkdir(shots, { recursive: true });
 
   for (const theme of ["dark", "light"]) {

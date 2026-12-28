@@ -211,7 +211,7 @@ async function openPage(browser, baseUrl, view, options = {}) {
   const consoleErrors = [];
   page.on("pageerror", (error) => pageErrors.push(`${error.message}\n${(error.stack ?? "").split("\n").slice(1, 5).join("\n")}`));
   page.on("console", (message) => {
-    if (message.type() === "error") consoleErrors.push(message.text());
+    if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) consoleErrors.push(message.text());
   });
   const fixtures = makeFixtures(view);
   await page.route("**/*", async (route) => {

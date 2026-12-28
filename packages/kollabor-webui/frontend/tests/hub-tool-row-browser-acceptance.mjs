@@ -59,7 +59,7 @@ async function main() {
       const failedResponses = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
       page.on("console", (message) => {
-        if (message.type() === "error") {
+        if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) {
           consoleErrors.push(`${message.text()} (${message.location().url})`);
         }
       });

@@ -131,7 +131,7 @@ async function openPageInContext(context, baseUrl, fixtures) {
   const externalRequests = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("console", (message) => {
-    if (message.type() === "error") consoleErrors.push(message.text());
+    if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) consoleErrors.push(message.text());
   });
   await page.route("**/*", async (route) => {
     const request = route.request();

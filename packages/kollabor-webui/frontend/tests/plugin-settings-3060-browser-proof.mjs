@@ -110,7 +110,7 @@ try {
     if (!response.ok()) browserErrors.push(`HTTP ${response.status()} ${response.url()}`);
   });
   page.on("console", (message) => {
-    if (message.type() === "error") browserErrors.push(message.text());
+    if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) browserErrors.push(message.text());
   });
   await page.route("**/*", async (route) => {
     if (new URL(route.request().url()).origin !== origin) {

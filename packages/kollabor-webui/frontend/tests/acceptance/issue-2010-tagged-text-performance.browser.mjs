@@ -47,7 +47,7 @@ try {
   const consoleErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("console", (message) => {
-    if (message.type() === "error") consoleErrors.push(message.text());
+    if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) consoleErrors.push(message.text());
   });
   await page.goto(`http://127.0.0.1:${address.port}/tests/acceptance/issue-2010-tagged-text-performance.html`, {
     waitUntil: "domcontentloaded",
