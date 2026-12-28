@@ -158,10 +158,16 @@ def test_concurrent_installs_download_once(archive_server):
 
 def test_windows_archive_root_layout(monkeypatch, tmp_path):
     import zipfile
+    from types import SimpleNamespace
 
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     monkeypatch.setattr(platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(
+        runtime.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="v24.24.0"),
+    )
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
         archive.writestr("node.exe", "#!/bin/sh\necho v24.24.0\n")
