@@ -287,10 +287,12 @@ class ModelSetup(VoiceSetup):
             save_speech_preferences({self.used_as: self.model}, self.root)
 
     async def _get(self) -> None:
-        process = await asyncio.to_thread(self._client.bring, self.model)
+        starts = asyncio.ensure_future(asyncio.to_thread(self._client.bring, self.model))
         try:
+            process = await asyncio.shield(starts)
             said, _ = await asyncio.to_thread(process.communicate)
         finally:
+            process = await starts  # told to stop while it starts: it must not go on without the engine
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)  # its installer is in the same group
         if process.returncode:
