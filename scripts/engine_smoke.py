@@ -347,6 +347,8 @@ def _report(failure: SmokeFailure, home: Path, stderr_path: Path) -> None:
     for log in sorted(_state_dir(home).rglob("*.log")):
         print(f"--- {log.name}: last {REPORT_LINES} ERROR/CRITICAL/Traceback lines ---")
         print("\n".join(_tail(log, LOG_PATTERN)))
+        print(f"--- {log.name}: last {REPORT_LINES} lines ---")
+        print("\n".join(_tail(log)))
 
 
 def main() -> int:
