@@ -1211,7 +1211,12 @@ export function isAgentTooOld(error: unknown): boolean {
 
 /** A failure as a sentence for the page: no HTTP status, capitalized. */
 export function errorText(reason: unknown): string {
-  if (reason instanceof TypeError) return "Kollab is not answering. Try again in a moment.";
+  if (
+    reason instanceof TypeError &&
+    ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."].includes(reason.message)
+  ) {
+    return "Kollab is not answering. Try again in a moment.";
+  }
   const text = (reason instanceof Error ? reason.message : String(reason)).replace(/^\d{3}: /, "");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
