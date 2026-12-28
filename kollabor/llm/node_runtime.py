@@ -50,6 +50,8 @@ def _node_major(node: Path) -> int:
         )
     except (OSError, subprocess.SubprocessError):
         return 0
+    if result.returncode != 0:
+        return 0
     match = _VERSION.match(result.stdout.strip())
     return int(match.group(1)) if match else 0
 
