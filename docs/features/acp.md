@@ -155,3 +155,16 @@ For the implementation contract and qualification gates, see
 [`../specs/acp-bridge.md`](../specs/acp-bridge.md).
 The current evidence and open checks are recorded in
 [`../specs/acp-bridge-phase1.md`](../specs/acp-bridge-phase1.md).
+
+## Troubleshooting permission cards
+
+The session log records each ACP permission card at INFO level using these shapes:
+
+```text
+ACP permission arrived id=<request-id> profile=<profile> kind=<tool-kind> options=<ordered-option-kinds> mode=<approval-mode>
+ACP permission settled id=<request-id> path=<answer-path> option=<chosen-kind-or-none> waited_ms=<milliseconds>
+```
+
+The answer path identifies an existing grant, an automatic approval mode, a person,
+a timeout, cancellation, a missing callback, or a malformed card. The lines omit
+command text, file paths, file contents, and option labels.
