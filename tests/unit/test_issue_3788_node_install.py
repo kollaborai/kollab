@@ -62,19 +62,21 @@ def test_install_find_and_repeat(archive_server):
     assert runtime.find_node(search_path="", home=home, fixed_dirs=()) == node
 
 
-@pytest.mark.parametrize("script", ["#!/bin/sh\nexit 127\n", "#!/bin/sh\necho v16.0.0\n"])
-def test_existing_unusable_node_is_not_reported_installed(archive_server, script):
+@pytest.mark.parametrize("script", ["#!/bin/sh\nexit 127\n", "#!/bin/sh\necho v16.0.0\n", None])
+def test_a_damaged_copy_is_replaced(archive_server, script):
     home, requests, _ = archive_server
     node = home / ".local/share/kollab/node/v24.24.0/bin/node"
     node.parent.mkdir(parents=True)
-    node.write_text(script)
-    node.chmod(0o755)
+    if script:
+        node.write_text(script)
+        node.chmod(0o755)
 
-    with pytest.raises(runtime.NodeInstallError) as exc:
-        runtime.install_node()
+    assert runtime.install_node() == str(node)
 
-    assert exc.value.reason == "unsupported"
-    assert requests == []
+    assert runtime.find_node(search_path="", home=home, fixed_dirs=()) == str(node)
+    assert len(requests) == 1
+    left = sorted(entry.name for entry in (home / ".local/share/kollab/node").iterdir())
+    assert left == [".install.lock", "v24.24.0"]
 
 
 def test_system_node_wins(archive_server, tmp_path):
