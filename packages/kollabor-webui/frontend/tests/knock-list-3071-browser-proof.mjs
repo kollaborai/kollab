@@ -39,9 +39,9 @@ function panelData() {
       contact({ key: "ef".repeat(32), device: "studio-pc", route: "1122334455667788" }),
     ],
     recent: [
-      { id: "m1", device: "home-mac", agent: "lapis", text: whole.slice(0, 280), at: at - 40, outcome: state.answered ? "delivered" : "held" },
-      { id: "m2", device: "studio-pc", agent: "ruby", text: "Is the staging key still valid?", at: at - 5400, outcome: "refused" },
-      { id: "m3", device: "studio-pc", agent: "lapis", text: "Thanks, the notes look right.", at: at - 9000, outcome: "delivered" },
+      { id: "m1", key, device: "home-mac", agent: "lapis", text: whole.slice(0, 280), at: at - 40, outcome: state.answered ? "delivered" : "held" },
+      { id: "m2", key: "ef".repeat(32), device: "studio-pc", agent: "ruby", text: "Is the staging key still valid?", at: at - 5400, outcome: "refused" },
+      { id: "m3", key: "ef".repeat(32), device: "studio-pc", agent: "lapis", text: "Thanks, the notes look right.", at: at - 9000, outcome: "delivered" },
     ],
     recent_error: false,
   };

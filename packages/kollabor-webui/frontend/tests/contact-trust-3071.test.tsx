@@ -228,7 +228,7 @@ describe("what the first source review found (#3071, #3073, #3074)", () => {
   });
 
   it("says a held message waits for the owner, not for the agent", () => {
-    expect(recentOutcome({ id: "m1", device: "home-mac", agent: "lapis", text: "", at: 1, outcome: "held" })).toBe("Waiting for you");
+    expect(recentOutcome({ id: "m1", key: "cd".repeat(32), device: "home-mac", agent: "lapis", text: "", at: 1, outcome: "held" })).toBe("Waiting for you");
   });
 });
 
@@ -304,7 +304,7 @@ describe("what the second source review found (#3071, #3073)", () => {
   it("lets a keyboard open a cut message", async () => {
     const tall = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(99);
     const onRead = vi.fn();
-    const data = { ...card(contact()), recent: [{ id: "m1", device: "home-mac", agent: "lapis", text: long, at: 1_800_000_000, outcome: "delivered" }] };
+    const data = { ...card(contact()), recent: [{ id: "m1", key: "cd".repeat(32), device: "home-mac", agent: "lapis", text: long, at: 1_800_000_000, outcome: "delivered" }] };
     act(() =>
       root.render(
         <TooltipProvider>

@@ -26,6 +26,8 @@ async def test_recent_row_stays_after_contact_removal(bridges):
 
     (row,) = result["snapshot"]["recent"]
     assert (row["id"], row["device"]) == (payload["id"], device)
+    # The name may go to another device; the key says whose message it was.
+    assert row["key"] == peer
     assert await right._rpc_knocks(
         {"agent_id": right.identity.agent_id, "action": "message", "args": {"id": payload["id"]}}
     ) == {"message": {"id": payload["id"], "text": payload["content"]}}

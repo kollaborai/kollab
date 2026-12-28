@@ -28,8 +28,9 @@ const WHEN = new Date(AT * 1000).toLocaleString(undefined, {
 });
 const plain = (value: string) => value.replace(/\s+/g, " ");
 
-const row = (id: string, outcome: string, device = "home-mac", agent = "lapis", body = "Are you free Friday?") => ({
+const row = (id: string, outcome: string, device = "home-mac", agent = "lapis", body = "Are you free Friday?", key = device === "home-mac" ? KEY : "ef".repeat(32)) => ({
   id,
+  key,
   device,
   agent,
   text: body,
@@ -134,6 +135,13 @@ describe("the Recent list on the Knocks card (#3074)", () => {
     expect(t).toContain("Recent");
     expect(t).toContain("Refused: not allowed to message ruby");
     expect(t).not.toContain("Waiting for lapis");
+  });
+
+  it("keeps the messages of a removed device out of the view of a new one with its name", () => {
+    const removed = row("t4", "waiting", "home-mac", "lapis", "From the old one", "99".repeat(32));
+    const t = text(render({ name: "contact", key: KEY }, withRecent([removed])));
+    expect(t).toContain("No messages from contacts yet.");
+    expect(t).not.toContain("From the old one");
   });
 
   it("says no messages yet in a contact's view when none of its rows are kept", () => {

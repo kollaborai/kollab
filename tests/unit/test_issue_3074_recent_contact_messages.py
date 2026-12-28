@@ -276,7 +276,8 @@ async def test_a_refused_contact_message_is_listed_and_still_refused(bridges):
     snapshot = result["snapshot"]
     assert snapshot["recent_error"] is False
     (row,) = snapshot["recent"]
-    assert set(row) == {"id", "device", "agent", "text", "at", "outcome"}
+    assert set(row) == {"id", "key", "device", "agent", "text", "at", "outcome"}
+    assert row["key"] == left_key
     assert (row["id"], row["device"], row["agent"], row["text"], row["outcome"]) == (
         payload["id"],
         right._peer_name(left_key),
@@ -358,6 +359,7 @@ def _describe(hub: Hub) -> dict:
 def test_the_card_carries_the_recent_rows_and_their_outcome():
     row = {
         "id": MESSAGE,
+        "key": PEER,
         "device": "friend-desk",
         "agent": "sapphire",
         "text": "hi",
