@@ -158,10 +158,12 @@ export class VoiceSetup {
     this.hold(false);
   };
 
-  /** A card that came by itself waits while the pointer or the keyboard is on it. */
+  /** A card that came by itself waits while the pointer or the keyboard is on it, and comes back if they reach it as it fades. */
   hold = (on: boolean) => {
     clearTimeout(this.fold);
-    if (this.brief && !on) this.fold = setTimeout(() => this.set({ card: false }), CARD_MS);
+    if (!this.brief) return;
+    if (!on) this.fold = setTimeout(() => this.set({ card: false }), CARD_MS);
+    else if (!this.view.card) this.set({ card: true });
   };
 
   private stay() {

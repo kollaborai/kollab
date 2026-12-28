@@ -105,6 +105,7 @@ try {
     };
 
     try {
+      await page.clock.install();
       await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
       await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
       await button("Talk").waitFor();
@@ -140,11 +141,18 @@ try {
       await button("Voice setup").click();
       await page.getByText("2.2 of 5.0 GB").waitFor();
 
-      // Closed: the card shows where it went, and the microphone has the ring too.
+      // Closed: the card shows where it went, and the microphone has the ring too. It never closes under the pointer.
+      // The page's clock stands still meanwhile: on a busy computer the pointer can take longer than the card's time.
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
       await button("Close").last().click();
       await card.getByText("Setting Up Voice").waitFor();
       await inside(card, "the card");
-      await card.hover();
+      for (const [held, what] of [[ring, "the ring"], [card, "the card"]]) {
+        await held.hover();
+        await page.clock.fastForward(20_000);
+        assert.equal(await card.getAttribute("data-state"), "open", `${where}: the card stays while the pointer is on ${what}`);
+      }
+      await page.clock.resume();
       const at = await inside(ring, "the ring");
       assert.ok(at.y < 80 && at.x > size.width / 2, `${where}: the ring is at the top right`);
       const drawn = await ring.locator(".voice-ring").boundingBox();
