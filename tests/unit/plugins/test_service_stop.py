@@ -61,10 +61,14 @@ def test_stop_kills_group_after_leader_exits(tmp_path, monkeypatch):
     grandchild = None
     try:
         deadline = time.monotonic() + 5
-        while not child_pid_file.exists() and time.monotonic() < deadline:
+        pid = ""
+        while time.monotonic() < deadline:
+            pid = child_pid_file.read_text() if child_pid_file.exists() else ""
+            if pid:
+                break
             time.sleep(0.02)
-        assert child_pid_file.exists()
-        grandchild = psutil.Process(int(child_pid_file.read_text()))
+        assert pid, "grandchild PID file remained empty for 5 seconds"
+        grandchild = psutil.Process(int(pid))
         time.sleep(0.15)
         wrapper.send_signal(signal.SIGTERM)
         wrapper.wait(timeout=4)

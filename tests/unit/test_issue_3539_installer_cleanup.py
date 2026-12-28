@@ -34,9 +34,11 @@ def test_outer_timeout_cleans_version_process_group(tmp_path, monkeypatch):
         def communicate(self, *args, **kwargs):
             if kwargs.get("timeout") is not None:
                 deadline = time.monotonic() + 10
-                while not pid_file.exists() and time.monotonic() < deadline:
+                while time.monotonic() < deadline:
+                    if pid_file.exists() and pid_file.read_text():
+                        break
                     time.sleep(0.01)
-                assert pid_file.exists(), "version command did not start"
+                assert pid_file.exists() and pid_file.read_text(), "version command PID file remained empty"
                 raise subprocess.TimeoutExpired(self.args, kwargs["timeout"])
             return self.process.communicate(*args, **kwargs)
 
@@ -62,9 +64,9 @@ def test_outer_timeout_cleans_version_process_group(tmp_path, monkeypatch):
             time.sleep(0.01)
         assert not state or state.startswith("Z"), f"version command still running: {state}"
     finally:
-        if pid_file.exists():
-            pid = int(pid_file.read_text())
+        pid_text = pid_file.read_text() if pid_file.exists() else ""
+        if pid_text:
             try:
-                os.killpg(pid, signal.SIGKILL)
+                os.killpg(int(pid_text), signal.SIGKILL)
             except ProcessLookupError:
                 pass
