@@ -28,6 +28,12 @@ const row = (role, content) => ({ role, content, thinking: null, timestamp: "202
 async function openChat(browser, baseUrl, { width, height, isMobile = false }) {
   const fixtures = makeFixtures({ sessions: [SESSION], history: [row("user", "Where are we?"), row("assistant", MESSAGE)] });
   const view = await openPage(browser, baseUrl, fixtures, { viewport: { width, height }, isMobile });
+  // Drawing is slow here on purpose. The editor changes its width while it opens, and a scroll that is still running
+  // then ends where it began: the file stood at line 1 with the cursor on its line (#3697).
+  await view.page.addInitScript(() => {
+    const draw = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => draw(() => setTimeout(() => callback(performance.now()), 250));
+  });
   const asked = [];
   const gone = new Set();
   await view.page.route(/\/sessions\/files-demo\/code\//, async (route) => {

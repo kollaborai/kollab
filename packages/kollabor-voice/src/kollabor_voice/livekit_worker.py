@@ -12,7 +12,8 @@ turn is one POST /voice/sessions/{id}/turns whose NDJSON sentences stream into
 TTS as they arrive. Words spoken over the reply cancel the generation, which
 closes that stream, which the Engine treats as a barge-in; a cough only pauses it.
 
-Stdout carries one line, `WORKER_READY -`, once joined. SIGTERM stops it.
+Stdout carries `WORKER_WAITING` for each step of its models, then one line, `WORKER_READY -`, once joined. SIGTERM
+stops it.
 """
 
 from __future__ import annotations
@@ -61,7 +62,7 @@ STT_RATE = 16000
 STT_BATCH = 1600  # 100 ms, the KVA1 frame ceiling
 PLAY_RATE = 24000
 READINESS_POLL_S = 1.0
-READY_TIMEOUT_S = 1200
+READY_TIMEOUT_S = 1200  # without a new step; models that come closer may take hours
 PARENT_POLL_S = 1.0
 GREETING = "Greet the user briefly and ask what they want to talk about."
 # A reply quiet this long hands the floor back (#388): its turn runs on, the rest
@@ -695,7 +696,8 @@ class Worker:
                 raise AdapterError("models_not_ready", ready.detail, ready.retryable)
             key = (ready.state, ready.bytes_done, ready.detail)
             if key != last:
-                last = key
+                last, deadline = key, time.monotonic() + READY_TIMEOUT_S
+                print("WORKER_WAITING", flush=True)  # the engine waits on
                 if ready.state == "downloading":
                     self.state(
                         "downloading",
