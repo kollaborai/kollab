@@ -206,8 +206,9 @@ class VoiceClient:
                         )
                     # An earlier run's failure: this one has not written yet.
                     state = {"state": "starting", "detail": "Starting the voice service"}
-                if state != last:
-                    last, moved = state, time.time()
+                progress_state = {key: value for key, value in state.items() if key != "updated_at"}
+                if progress_state != last:
+                    last, moved = progress_state, time.time()
                 progress(state)
                 await asyncio.sleep(0.3)
         raise VoiceError("setup_timeout", "Voice setup timed out")

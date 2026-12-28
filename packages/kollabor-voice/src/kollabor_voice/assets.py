@@ -39,8 +39,8 @@ def partial_of(path: Path) -> Path:
 
 
 def kept(path: Path, item: dict) -> int:
-    """How many bytes of the file are here, by its size alone. ensure_models checks the content."""
-    if path.is_file() and path.stat().st_size == item["size"]:
+    """How many verified bytes are here, or how many bytes of the partial download."""
+    if verified(path, item):
         return item["size"]
     partial = partial_of(path)
     return min(partial.stat().st_size, item["size"]) if partial.is_file() else 0
@@ -130,7 +130,7 @@ def shared_copy(bundle: dict, item: dict) -> Path | None:
     if not bundle.get("hf_cache"):
         return None
     path = hub_folder() / bundle["hf_cache"] / item["name"]
-    return path if path.is_file() and path.stat().st_size == item["size"] else None
+    return path if verified(path, item) else None
 
 
 def reuse(source: Path, path: Path, item: dict) -> bool:
