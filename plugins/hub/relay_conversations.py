@@ -1988,20 +1988,22 @@ class ConversationStore:
                 "WHERE cm.id=tasks.id AND cm.room=tasks.room), '') AS device, "
                 f"substr(json_extract(payload, '$.content'), 1, {RECENT_CHARS}) "
                 "AS text, "
-                "created AS at, state, 'task' AS source, coalesce((SELECT rowid "
-                "FROM contact_messages cm WHERE cm.id=tasks.id AND cm.room=tasks.room), "
-                "tasks.rowid) AS seq FROM tasks "
+                "created AS at, state, 'task' AS source, (SELECT rowid "
+                "FROM contact_messages cm WHERE cm.id=tasks.id AND cm.room=tasks.room) "
+                "AS seq, rowid AS own FROM tasks "
                 f"WHERE tasks.room=? AND ({task_filter}) AND tasks.created>=? "
                 "AND json_extract(tasks.payload, '$.kind')='message' "
                 "UNION ALL "
                 "SELECT cr.id, cr.peer, cr.agent_name, coalesce(cm.device, ''), "
                 f"substr(cr.text, 1, {RECENT_CHARS}), cr.created, '', 'refusal', "
-                "coalesce(cm.rowid, cr.rowid) "
+                "cm.rowid, cr.rowid "
                 "FROM contact_refusals cr LEFT JOIN contact_messages cm "
                 "ON cm.id=cr.id AND cm.room=cr.room "
                 f"WHERE cr.room=? AND ({refusal_filter}) "
                 "AND cr.created>=? AND cr.id NOT IN (SELECT id FROM tasks) "
-                "ORDER BY at DESC, seq DESC LIMIT ?",
+                # contact_messages counts both kinds in the order they came; a row it no
+                # longer holds, or never held, is older and sorts last (NULL).
+                "ORDER BY at DESC, seq DESC, own DESC LIMIT ?",
                 (
                     room,
                     *peers,
