@@ -30,6 +30,11 @@ respects the safe areas on every screen edge. Pinch zoom stays enabled. The
 HTTP terminal fallback pauses its long poll while the page is hidden or its
 terminal view is not selected, then resumes when it is visible again.
 
+A photo that is attached in the phone app is redrawn before it is sent: at most 2048
+pixels on its long side, as JPEG. A picture of at most 2048 pixels and 1 MB goes as it
+is, and so does a GIF. A picture that is still above 6 MB is not added, and the message
+box says so. On a computer, pictures are sent unchanged.
+
 The computer and its engine must remain running and online. The selected
 `/connect` directory must serve the PhoneLink browser portal. Source support is
 not a claim that a public directory has been updated: the app checks its
@@ -260,6 +265,9 @@ served by the computer ([390](../screenshots/phone-access/phonelink-app-390.png)
   new invitation (a new room) is created.
 - The downgrade check is per phone: the signed serial must not go down. After
   reinstalling an older Kollab, link the phone again.
+- In the store app, **Settings > Security** keeps somebody who holds the phone out of the chats and the approvals.
+  Turning one of its two switches off needs Face ID, Touch ID, the fingerprint or the passcode, and so does a looser
+  approval mode while approvals ask. The terminal of an open, unlocked app is not covered: it runs what is typed.
 
 Verification: `tests/unit/test_phone_link_app.py` (signature, tampered bundle,
 wrong key, path confinement, last seen), `frontend/tests/phone-app-verify.test.ts`

@@ -74,7 +74,8 @@ def speech_defaults():
     return {
         # Voice in the web UI transcribes only with Parakeet (map_readiness).
         "stt_engine": "parakeet" if apple_silicon() else "whisper",
-        "tts_engine": "kokoro",
+        # VibeVoice needs a fast graphics chip to keep up with itself; Kokoro runs anywhere.
+        "tts_engine": "vibevoice" if apple_silicon() else "kokoro",
         "kokoro_voice": "af_heart",
         "kokoro_speed": 1.0,
         "vibevoice_voice": "Carter",
