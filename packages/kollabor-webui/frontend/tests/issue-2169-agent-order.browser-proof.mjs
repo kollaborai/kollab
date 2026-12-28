@@ -39,6 +39,7 @@ try {
       return url.origin === base ? route.continue() : route.abort();
     });
     await page.goto(`${base}/relay/v1/phone/`, { waitUntil: "commit" });
+    await page.waitForLoadState("domcontentloaded");
     if (width === 390) await page.getByRole("button", { name: /sidebar/i }).first().click();
     await page.getByText("Amber", { exact: true }).first().waitFor();
     const names = await page.locator(".dock-folder .dock-name").allTextContents();
