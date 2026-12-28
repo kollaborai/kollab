@@ -30,6 +30,29 @@ from kollabor_events.chat_stream import event_problems
 logger = logging.getLogger(__name__)
 
 
+def saved_row_to_live_message(row: dict[str, Any]):
+    """Restore a saved row for live model history without changing the record."""
+    from kollabor_events.data_models import ConversationMessage
+
+    metadata = deepcopy(row.get("metadata") or {})
+    if row.get("tool_uses") and not metadata.get("tool_calls") and not metadata.get("xml_tool_calls"):
+        metadata["xml_tool_calls"] = [
+            {"id": tool.get("id"), "name": tool.get("name"),
+             "input": deepcopy(tool.get("input", {}))}
+            for tool in row["tool_uses"] if isinstance(tool, dict)
+        ]
+    timestamp = row.get("timestamp")
+    if isinstance(timestamp, str):
+        try:
+            timestamp = datetime.fromisoformat(timestamp)
+        except ValueError:
+            timestamp = None
+    timestamp_args = {"timestamp": timestamp} if isinstance(timestamp, datetime) else {}
+    role = "system" if metadata.get("system_initialization") else str(row.get("role", "user"))
+    return ConversationMessage(role=role, content=deepcopy(row.get("content") or ""),
+                               metadata=metadata, thinking=row.get("thinking"), **timestamp_args)
+
+
 def _parse_record_stamp(value: Any) -> Optional[datetime]:
     """Parse a persisted record timestamp into an aware UTC datetime.
 

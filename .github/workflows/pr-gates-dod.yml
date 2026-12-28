@@ -30,7 +30,13 @@ permissions:
 
 jobs:
   dod:
-    if: github.event_name != 'issue_comment' || github.event.issue.pull_request != null
+    # pr-chain posts about 150 progress notes an hour. They hold no finding, and each one
+    # took a runner that merge groups waited for (#3762). The next run reads them anyway.
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request != null &&
+       !(contains(fromJSON('["maarco","kollaborai"]'), github.event.comment.user.login) &&
+         contains(github.event.comment.body, '<!-- pr-chain-event:')))
     name: definition-of-done
     runs-on: ubuntu-latest
     timeout-minutes: 10
