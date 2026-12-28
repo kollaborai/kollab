@@ -1334,7 +1334,10 @@ export class EngineApi {
       ...init,
       headers: this.headers(init.headers),
     }).catch((error: unknown) => {
-      if (error instanceof TypeError) throw new TypeError("Kollab is not answering. Try again in a moment.");
+      if (error instanceof TypeError) {
+        const message = errorText(error);
+        if (message === "Kollab is not answering. Try again in a moment.") throw new TypeError(message);
+      }
       throw error;
     });
     if (response.status === 401 && retry) {
