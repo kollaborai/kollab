@@ -4,7 +4,7 @@ import { useAui } from "@assistant-ui/react";
 import { QueuePanel } from "./QueuePanel";
 
 /** Connects the shared queue to the current thread's composer. */
-export function WebQueuePanelMount({ canSendNow = true }: { canSendNow?: boolean }) {
+export function WebQueuePanelMount() {
   const aui = useAui();
   const panel = useRef<HTMLDivElement>(null);
   const edit = (text: string) => {
@@ -17,5 +17,5 @@ export function WebQueuePanelMount({ canSendNow = true }: { canSendNow?: boolean
     input?.focus();
     input?.setSelectionRange(next.length, next.length);
   };
-  return <div ref={panel}><QueuePanel canSendNow={canSendNow} onEdit={edit} /></div>;
+  return <div ref={panel}><QueuePanel onEdit={edit} /></div>;
 }

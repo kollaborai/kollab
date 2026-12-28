@@ -25,6 +25,8 @@ export type Session = {
   halted?: string;
   harness?: string;
   provider?: string;
+  /** The negotiated ACP protocol for this live session, or unknown before initialization. */
+  protocol?: string | null;
   acp_waiting?: boolean;
   acp_usage?: { used?: number; size?: number; cost?: { amount?: string | number; currency?: string } };
   acp_plan?: { entries?: Array<{ content: string; priority?: string; status?: string }> };
@@ -2176,10 +2178,16 @@ export class EngineApi {
 
   /** What New Session may start in one folder (empty: the engine's own).
    * `available` / `active` are that folder's only: a gem running in another folder is free here. */
-  listLaunchPool(workspace = "", signal?: AbortSignal) {
-    const query = new URLSearchParams({ refresh: "true" });
+  listLaunchPool(workspace = "", signal?: AbortSignal, refresh = true) {
+    const query = new URLSearchParams(refresh ? { refresh: "true" } : {});
     if (workspace) query.set("workspace", workspace);
     return this.json<AgentPoolResponse>(`/agents?${query}`, signal ? { signal } : undefined);
+  }
+
+  /** Both lists for the background poll, as the engine has them: it reads the computer's agents again every few seconds.
+   * What a person does asks for new lists instead: with `refresh`, or with the two calls above. */
+  pollAgents(workspace = "", signal?: AbortSignal, refresh = false) {
+    return Promise.all([this.listAgentPool(refresh, signal), this.listLaunchPool(workspace, signal, refresh)]);
   }
 
   /** Every roster the folder can draw from (its own project rosters included), and files that failed to load. */
