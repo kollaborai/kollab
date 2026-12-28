@@ -146,6 +146,8 @@ def install_node() -> str:
         with locked_file(root / ".install.lock"):
             node = target / relative_node
             if _usable(node):
+                if _node_major(node) < MIN_NODE_MAJOR:
+                    raise NodeInstallError("unsupported")
                 return str(node)
             if target.exists():
                 raise NodeInstallError("failed")
