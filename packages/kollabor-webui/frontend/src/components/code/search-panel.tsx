@@ -96,9 +96,9 @@ export function SearchPanel({ workspace, onFileSelect }: SearchPanelProps) {
         ? result.path
         : `${workspace}/${result.path}`;
 
-      const opened = await openWorkspaceFile(workspace, fullPath, { pin: true });
+      const opened = await openWorkspaceFile(workspace, fullPath, { paneId: activePaneId, pin: true });
       // reveal the match once the file is open
-      if (opened) setPendingReveal({ path: fullPath, line: result.line, column: result.column });
+      if (opened) setPendingReveal({ paneId: activePaneId, path: fullPath, line: result.line, column: result.column });
     },
     [activePaneId, onFileSelect, workspace, setPendingReveal],
   );

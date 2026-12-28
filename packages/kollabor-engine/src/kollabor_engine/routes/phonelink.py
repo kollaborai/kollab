@@ -102,6 +102,21 @@ async def events(request: Request):
     return await _call(request, "event_history")
 
 
+@router.get("/notifications")
+async def notifications(request: Request):
+    return await _call(request, "notifications")
+
+
+@router.put("/notifications")
+async def turn_on_notifications(request: Request, body: dict = Body()):
+    return await _call(request, "set_notifications", body)
+
+
+@router.delete("/notifications")
+async def turn_off_notifications(request: Request):
+    return await _call(request, "set_notifications", None)
+
+
 @router.post("/refresh")
 async def refresh(request: Request):
     return await _call(

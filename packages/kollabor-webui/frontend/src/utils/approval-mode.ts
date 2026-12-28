@@ -31,6 +31,12 @@ export function normalizeApprovalMode(value: unknown): string {
   return MODE_BY_ORDINAL[raw] ?? raw.toLowerCase();
 }
 
+/** Whether an agent in the mode `next` asks a person less often than in `current`. The options go from strict to loose. */
+export function asksLessOften(next: string, current: string): boolean {
+  const rank = (mode: string) => APPROVAL_MODE_OPTIONS.findIndex(({ value }) => value === mode);
+  return rank(next) > rank(current);
+}
+
 export function formatApprovalMode(value: unknown): string {
   const normalized = normalizeApprovalMode(value);
   return (

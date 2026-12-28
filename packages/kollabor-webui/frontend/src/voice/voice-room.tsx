@@ -1,12 +1,13 @@
-import { ImportFilled, Microphone2Filled, MicrophoneSlashFilled, StopCircleFilled } from "@aliimam/icons";
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Button } from "@/components/ui/button";
 import type { EngineApi } from "../api";
-import type { VoiceMode } from "../voice-mode";
 import { createLiveKitRoom } from "./livekit-room";
+import {
+  microphoneLook, setupLine, setupShare, talkLine, voiceFace, voiceNotice, type Microphone,
+} from "./microphone";
 import { VoiceRoomController } from "./room-controller";
-import { isActive, isInterrupting, needsSpeechModel, remoteNotice, roomReachable, type VoiceRoomState } from "./room-state";
+import { isActive, roomReachable } from "./room-state";
 import { voiceApi } from "./voice-api";
+import { VoiceNoticeLine } from "./voice-buttons";
 import { createPhoneAudio, phoneCallTransport } from "./phone-audio";
 import type { PhoneTransport } from "../phonelink/phone-transport";
 import { inPhoneApp } from "../utils/page-route";
@@ -57,232 +58,93 @@ export function useVoiceRoom() {
   return { ctx, room };
 }
 
-const LABEL: Record<string, string> = {
-  starting: "Starting",
-  ready: "Ready",
-  requesting_permission: "Waiting For Mic",
-  connecting: "Connecting",
-  listening: "Listening",
-  hearing: "Hearing",
-  thinking: "Thinking",
-  speaking: "Speaking",
-  stopping: "Stopping",
-  disconnected: "Disconnected",
-  downloading_models: "Downloading Models",
-  resource_shortage: "Low On Resources",
-  degraded: "Degraded",
-  error: "Error",
-};
-
-/**
- * Select Parakeet v3 for this device (the same save as Settings → Voice), then
- * start voice again: that start downloads and installs it.
- */
-function InstallSpeechModelButton({ ctx }: { ctx: Ctx }) {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
-  const install = async () => {
-    setBusy(true);
-    setFailed(null);
-    try {
-      const saved = await ctx.api.panelAction(ctx.sessionId, "voice", "save", {
-        target: "device",
-        changes: { stt_engine: "parakeet" },
-      });
-      if (!saved.ok) throw new Error(saved.errors?.stt_engine ?? saved.message ?? "Could not select Parakeet v3.");
-      void ctx.controller.start(ctx.sessionId, null);
-    } catch (reason) {
-      setFailed(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <Button type="button" size="sm" disabled={busy} title="Parakeet v3" onClick={() => void install()}>
-        <ImportFilled aria-hidden="true" />
-        {busy ? "Installing…" : "Install speech model (2.5 GB, one time)"}
-      </Button>
-      {failed ? <span className="text-destructive">{failed}</span> : null}
-    </div>
-  );
-}
-
-const seconds = (ms: number | null) => (ms == null ? null : `${(ms / 1000).toFixed(1)}s`);
-
-export const mb = (bytes: number) => `${(bytes / 1_048_576).toFixed(0)} MB`;
-
-/** A visible and keyboard accessible local microphone control. */
-export function VoiceMicrophoneControl({
-  muted,
-  pending = false,
-  onToggle,
-}: {
-  muted: boolean;
-  pending?: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <div className="flex items-center gap-1">
-      <Button
-        type="button"
-        size="xs"
-        variant="ghost"
-        aria-label="Microphone"
-        aria-pressed={muted}
-        disabled={pending}
-        onClick={onToggle}
-      >
-        {muted ? <MicrophoneSlashFilled aria-hidden="true" /> : <Microphone2Filled aria-hidden="true" />}
-        {muted ? "Unmute microphone" : "Mute microphone"}
-      </Button>
-      <span role="status" aria-live="polite" className="text-foreground">
-        {muted ? "Microphone muted" : "Microphone on"}
-      </span>
-    </div>
-  );
-}
-
-/** Latency readout: only the stages the engine measured. */
-export function latencyText(room: VoiceRoomState): string {
-  const l = room.latency;
-  if (!l) return "";
-  const stages: [string, number | null][] = [
-    ["Hear", l.stt_ms],
-    ["Think", l.llm_first_token_ms],
-    ["Speak", l.first_audio_ms],
-    ["Total", l.total_turn_ms],
-  ];
-  return stages.flatMap(([name, ms]) => (ms == null ? [] : [`${name} ${seconds(ms)}`])).join(" · ");
-}
-
 /** The room is live in this browser, so the chat follows its turns to the bottom. */
 export function useVoiceRoomLive(): boolean {
   const { room } = useVoiceRoom();
   return REACHABLE && !!room && isActive(room);
 }
 
-/**
- * The room as the composer mic sees it: the mic starts the room in this browser
- * (the phone's mic on a phone), the listening mic stops it.
- */
-export function useRoomVoiceMode(): VoiceMode | null {
+/** What the agent's face does while it talks with you. */
+export function useVoiceFace(): "thinking" | "speaking" | null {
+  const ctx = useContext(VoiceRoomContext);
+  return useSyncExternalStore(ctx?.controller.subscribe ?? NO_SUBSCRIBE, () => {
+    const room = ctx?.controller.getState();
+    return room ? voiceFace(room) : null;
+  });
+}
+
+/** The microphone in the message box, for a page that can reach the voice room. It is this browser's, or the phone's. */
+export function useMicrophone(): Microphone | null {
   const { ctx, room } = useVoiceRoom();
   return useMemo(() => {
     if (!ctx || !room || !REACHABLE) return null;
-    const on = isActive(room);
+    const { controller, sessionId } = ctx;
+    const look = microphoneLook(room);
     return {
-      pending: room.state === "starting" || room.state === "stopping",
-      error: null,
-      on,
-      toggle: () => void (on ? ctx.controller.stop() : ctx.controller.start(ctx.sessionId, null)),
-      activity: null,
+      look,
+      share: setupShare(room),
+      talking: look === "on" && (room.userSpeaking || room.state === "hearing"),
+      press:
+        look === "starting" ? null
+        : look === "off" ? { does: "talk", run: () => void controller.start(sessionId, null) }
+        : { does: look === "on" ? "mute" : "unmute", run: () => void controller.toggleMicrophone() },
+      turnOff: look === "off" ? null : () => void controller.stop(),
+      level: controller.level,
+      about: talkLine(room.view, inPhoneApp(window.location.pathname)),
     };
   }, [ctx, room]);
 }
 
-/**
- * The voice room strip above the composer while a room is up: state, talk-over
- * indicator, model download, latency, the remote-LLM notice and a stop button.
- * The composer mic starts it.
- */
-export function VoiceRoomBar() {
+/** Pick Parakeet v3 for this computer, the same save as Settings > Voice. The start after it downloads the model. */
+async function pickSpeechModel({ api, sessionId }: Ctx) {
+  const saved = await api.panelAction(sessionId, "voice", "save", { target: "device", changes: { stt_engine: "parakeet" } });
+  if (!saved.ok) throw new Error(saved.errors?.stt_engine ?? saved.message ?? "Could not select Parakeet v3.");
+}
+
+/** Ask for the microphone once more. If the answer stays no, say where to change it. */
+async function allowMicrophone(controller: VoiceRoomController, again: () => Promise<unknown>) {
+  // Kollab.app has the Mac's own page for it; macOS never asks a second time.
+  const settings = (window as Window & { kollabDesktop?: { microphone?: string } }).kollabDesktop?.microphone;
+  if (settings) {
+    window.location.href = settings;
+    return;
+  }
+  const asked = await navigator.permissions?.query({ name: "microphone" as PermissionName }).catch(() => null);
+  if (asked?.state !== "denied") {
+    await again();
+    if (controller.getState().trouble !== "blocked") return;
+  }
+  controller.denied();
+}
+
+/** What went wrong, or what a first start is setting up: one line above the message. Whoever types on is done with it. */
+export function VoiceNotice({ typed }: { typed: string }) {
   const { ctx, room } = useVoiceRoom();
-  if (!ctx || !room || !REACHABLE) return null;
-  const active = isActive(room);
-  if (!active && !room.error) return null;
-  const notice = remoteNotice(room, inPhoneApp(window.location.pathname));
-  // A fixable setup step reads as a notice with a button, not as a red error.
-  const setupStep = !active && needsSpeechModel(room.error);
-  const interrupting = isInterrupting(room);
-  const dl = room.download;
-  const latency = latencyText(room);
+  const controller = ctx?.controller;
+  useEffect(() => {
+    if (typed) controller?.forget();
+  }, [typed, controller]);
+  if (!ctx || !controller || !room || !REACHABLE) return null;
+  if (microphoneLook(room) === "starting") {
+    const line = setupLine(room);
+    return line && <VoiceNoticeLine line={line} />;
+  }
+  const notice = voiceNotice(room, inPhoneApp(window.location.pathname));
+  if (!notice) return null;
+  const start = () => controller.start(ctx.sessionId, null);
+  const toggle = () => controller.toggleMicrophone();
+  const press = {
+    start,
+    toggle,
+    allow: () => allowMicrophone(controller, isActive(room) ? toggle : start),
+    install: () => controller.start(ctx.sessionId, null, () => pickSpeechModel(ctx)),
+  };
   return (
-    <div data-slot="aui_voice-room" className="flex min-w-0 flex-col gap-1 px-1 text-xs text-muted-foreground">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2">
-        {active ? (
-          <>
-            <VoiceMicrophoneControl
-              muted={room.micMuted}
-              pending={!room.micAvailable || room.micPending || room.state === "stopping"}
-              onToggle={() => void ctx.controller.toggleMicrophone()}
-            />
-            <button
-              type="button"
-              // Enabled while starting: a first start installs voice for minutes.
-              disabled={room.state === "stopping"}
-              aria-label={room.state === "starting" ? "Cancel voice setup" : "Stop voice room"}
-              title={room.state === "starting" ? "Cancel voice setup" : "Stop Voice"}
-              onClick={() => void ctx.controller.stop()}
-              className={
-                room.state === "starting"
-                  ? "flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-destructive hover:bg-muted disabled:opacity-50"
-                  : "flex size-7 shrink-0 items-center justify-center rounded-full text-destructive hover:bg-muted disabled:opacity-50"
-              }
-            >
-              <StopCircleFilled className="size-3.5 fill-current" />
-              {room.state === "starting" ? "Cancel" : null}
-            </button>
-          </>
-        ) : null}
-        {active || (room.error && !setupStep) ? (
-          <>
-            <span className="shrink-0 font-medium text-foreground" data-slot="aui_voice-room-state">
-              {interrupting ? "Interrupting" : (LABEL[room.state] ?? room.state)}
-            </span>
-            {room.bargedIn && !interrupting ? <span className="shrink-0">Interrupted</span> : null}
-            {dl ? (
-              <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap" data-slot="aui_voice-room-download">
-                {dl.model} {mb(dl.bytesDone)}
-                {dl.bytesTotal ? ` of ${mb(dl.bytesTotal)}` : ""}
-              </span>
-            ) : null}
-            {latency ? (
-              // Wraps between stages, never inside one, so a narrow composer shows them all.
-              <span className="flex min-w-0 flex-wrap gap-x-1" data-slot="aui_voice-room-latency">
-                {latency.split(" · ").map((stage, index) => (
-                  <span key={stage} className="whitespace-nowrap">
-                    {index ? `· ${stage}` : stage}
-                  </span>
-                ))}
-              </span>
-            ) : null}
-          </>
-        ) : null}
-      </div>
-      {active && room.detail && !dl ? (
-        // What a start is doing: on first use, installing voice support.
-        <div role="status" data-slot="aui_voice-room-detail">
-          {room.detail}
-        </div>
-      ) : null}
-      {active && room.state === "starting" ? (
-        <div role="note" data-slot="aui_voice-room-first-start">
-          First start can take several minutes while voice support installs.
-        </div>
-      ) : null}
-      {room.error ? (
-        setupStep ? (
-          <div role="note" data-slot="aui_voice-room-setup">
-            {room.error}
-          </div>
-        ) : (
-          <div role="alert" className="text-destructive">
-            {room.error}
-          </div>
-        )
-      ) : null}
-      {room.micError ? <div role="alert" className="text-destructive">{room.micError}</div> : null}
-      {setupStep ? (
-        inPhoneApp(window.location.pathname)
-          ? <div role="note">Install the speech model in Voice settings on your computer, then try again.</div>
-          : <InstallSpeechModelButton ctx={ctx} />
-      ) : null}
-      {active && notice ? (
-        <div role="note" data-slot="aui_voice-room-remote">
-          {notice}
-        </div>
-      ) : null}
-    </div>
+    <VoiceNoticeLine
+      line={notice.line}
+      button={notice.button}
+      why={notice.why}
+      onPress={notice.does ? () => void press[notice.does!]() : undefined}
+    />
   );
 }

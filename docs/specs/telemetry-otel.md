@@ -1103,7 +1103,7 @@ Default, `kollabor.telemetry.trace_scope: turn`:
   | Reason | Call site | What is emitted |
   | --- | --- | --- |
   | `new` | `KollaborConversationLogger.__init__` creating a `session_id` | anchor root for the new id |
-  | `clear` | `SessionManager.restart_session` (reached from `/clear` and the coordinator's `restart_session`; it calls `generate_session_name()`, then `conversation_logger.reset_session` and `conversation_manager.reset_session`) | anchor root for the new id |
+  | `clear` | `LocalStateService.restart_session` (reached from `/clear`; clears the conversation and moves history to the new session id) | anchor root for the new id |
   | `resume` | `local.resume_conversation`, after the fresh id is set, with `source_id` = the loaded session id | anchor root for the new id, with `kollab.conversation.resumed_from` = the source id and a span link to the source anchor's deterministic context (`kollab.link.type=resumed_from`) |
   | `branch` | `ConversationManager.branch_session`, with `source_id` = `source_session_id` | as `resume`, with `kollab.conversation.start_reason=branch` |
   | `restore` | paths that keep the id, such as a daemon restart that restores its own session through `load_session` without a new name (W3 lists them) | a `kollab.conversation.resume` span (random span ID) as a child of the existing anchor context; no new anchor |
@@ -1199,7 +1199,7 @@ Kollab conversation id as is (it is a generated name such as
 `2512111430-quantum-spark-7k2x`, not user content); `identity_mode: strict`
 hashes it (section 17).
 
-`/clear`, `LLMService.restart_session`, `/resume` and branching start a new
+`/clear`, `/resume` and branching start a new
 conversation id, so a new anchor (table above).
 
 ### 8.2 Span tree (one agent)

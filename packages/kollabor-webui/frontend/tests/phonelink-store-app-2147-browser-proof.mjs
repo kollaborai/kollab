@@ -105,7 +105,7 @@ try {
         localStorage.setItem("kollab.phonelink.identity.v1", JSON.stringify({
           id: "1".repeat(32),
           room: "2".repeat(64),
-          host: "3".repeat(64),
+          host: "6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1",
           seed: "4".repeat(64),
           expires: 4102444800,
           approved: true,
@@ -119,7 +119,7 @@ try {
       let offlineScreenRendered = true;
       try {
         await page.waitForFunction(
-          () => document.querySelector("#kollab-phone-shell")?.innerText.includes("Your computer is offline."),
+          () => document.querySelector("#kollab-phone-shell")?.innerText.includes("Can't reach 127.0.0.1."),
           null,
           { timeout: 30000 },
         );
@@ -140,7 +140,7 @@ try {
             text: element.innerText.trim(),
             bounds: element.getBoundingClientRect().toJSON(),
             visible: [...element.querySelectorAll("*")].some((child) => {
-              if (!child.textContent.includes("Your computer is offline.")) return false;
+              if (!child.textContent.includes("Can't reach 127.0.0.1.")) return false;
               const bounds = child.getBoundingClientRect();
               for (let current = child; current && current !== element.parentElement; current = current.parentElement) {
                 const style = getComputedStyle(current);

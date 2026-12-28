@@ -9,6 +9,7 @@ import math
 import re
 import sys
 import types
+from functools import lru_cache
 from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Sequence, Type
@@ -46,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 _INVENTORY_TEXT_LIMIT = 4096
 _DECLARATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
-_PLUGIN_CONTRIBUTION_KINDS = ("menu", "views", "pages", "modals", "slash", "renderers")
+_PLUGIN_CONTRIBUTION_KINDS = ("menu", "views", "pages", "modals", "slash", "renderers", "editorPanels")
 _INVENTORY_INVISIBLE_CONTROLS = re.compile(r"[\u00ad\u200b-\u200d\u202a-\u202e\u2060\u2066-\u2069\ufeff]")
 _PLUGIN_INVENTORY_STATES = {"ok", "error", "off", "stopping", "stop-failed", "changed-on-disk", "skipped"}
 _SERVICE_INVENTORY_STATES = {
@@ -518,6 +519,81 @@ def _web_entry(root: Path, manifest: dict) -> dict | None:
         return {"entry": web.get("entry"), "style": web.get("style"), "hash": files_sha256(dist)}
     except (OSError, ValueError):
         return None
+
+
+def _bundled_plugins_dir() -> Path | None:
+    """Locate plugin packages shipped with the installed Kollab distribution."""
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / "bundles" / "plugins"
+        if candidate.is_dir() and not candidate.is_symlink():
+            return candidate
+    return None
+
+
+def _bundled_plugin_packages() -> list[tuple[Path, dict]]:
+    """Load each valid, explicitly built-in package independently."""
+    directory = _bundled_plugins_dir()
+    if directory is None or directory.is_symlink():
+        return []
+    try:
+        root = directory.resolve(strict=True)
+    except OSError as exc:
+        logger.warning("Cannot inspect bundled plugin directory (%s)", type(exc).__name__)
+        return []
+
+    packages = []
+    for package_root, manifest in _cached_bundled_plugin_packages(str(directory)):
+        try:
+            if package_root.is_symlink() or package_root.resolve(strict=True).parent != root:
+                continue
+            packages.append((package_root, manifest))
+        except OSError as exc:
+            logger.warning("Skipping bundled plugin %s (%s)", manifest.get("id"), type(exc).__name__)
+    return packages
+
+
+@lru_cache(maxsize=8)
+def _cached_bundled_plugin_packages(directory: str) -> tuple[tuple[Path, dict], ...]:
+    path = Path(directory)
+    if path.is_symlink():
+        return ()
+    try:
+        root = path.resolve(strict=True)
+        candidates = sorted(root.iterdir(), key=lambda candidate: candidate.name)
+    except OSError as exc:
+        logger.warning("Cannot inspect bundled plugin directory (%s)", type(exc).__name__)
+        return ()
+
+    from kollabor.version import get_runtime_version
+
+    runtime_version = get_runtime_version()
+    packages = []
+    for candidate in candidates:
+        manifest_path = candidate / "kollab-plugin.json"
+        if candidate.is_symlink() or not candidate.is_dir() or manifest_path.is_symlink():
+            continue
+        if not manifest_path.is_file():
+            continue
+        try:
+            manifest = validate_manifest(candidate, runtime_version)
+            if manifest.get("builtin") is not True:
+                continue
+            if manifest.get("id") != candidate.name:
+                raise ValueError("Bundled package directory does not match its plugin id")
+            packages.append((candidate, manifest))
+        except Exception as exc:
+            logger.warning("Skipping bundled plugin %s (%s)", candidate.name, type(exc).__name__)
+    return tuple(packages)
+
+
+def bundled_plugin_package_root(plugin_id: str) -> Path | None:
+    """Return the validated package root for a built-in plugin, if shipped."""
+    if not isinstance(plugin_id, str) or not _ID.fullmatch(plugin_id):
+        return None
+    return next(
+        (root for root, manifest in _bundled_plugin_packages() if manifest.get("id") == plugin_id),
+        None,
+    )
 
 
 def _settings_fields(plugin_id: str, widgets: list[dict]) -> list[dict]:
@@ -1212,12 +1288,82 @@ def plugin_entries(plugins_dir: Path | None = None) -> list[dict]:
                 "granted": [],
             }
         )
+    builtin_ids = {entry["id"] for entry in entries if entry.get("kind") == "built-in"}
+    for package_root, manifest in _bundled_plugin_packages():
+        plugin_id = manifest["id"]
+        if plugin_id in builtin_ids:
+            logger.warning("Skipping bundled plugin %s because its id is already in use", plugin_id)
+            continue
+        builtin_ids.add(plugin_id)
+        enabled = config.get(f"plugins.{plugin_id}.enabled", True)
+        if type(enabled) is not bool:
+            enabled = True
+        widgets = []
+        settings = []
+        settings_section = None
+        state = "ok" if enabled else "off"
+        error = None
+        try:
+            from .settings import setting_widgets
+
+            widgets = setting_widgets(package_root, manifest)
+            settings = [
+                {**row, **_field(row, config, managed, global_settings)}
+                for row in widgets
+                if isinstance(row, dict)
+            ]
+            if widgets:
+                settings_section = {"title": manifest["name"], "widgets": widgets}
+        except (OSError, ValueError, TypeError) as exc:
+            logger.warning(
+                "Failed to load bundled plugin metadata for %s (%s)",
+                plugin_id,
+                type(exc).__name__,
+            )
+            state, error = "error", "Plugin metadata could not be loaded"
+        web = _web_entry(package_root, manifest)
+        if "web" in manifest and web is None and state != "error":
+            state, error = "error", "Plugin metadata could not be loaded"
+        entries.append(
+            {
+                "id": plugin_id,
+                "name": manifest["name"],
+                "version": manifest["version"],
+                "description": manifest["description"],
+                "surface": manifest.get("surface", "web" if web else "both"),
+                "kind": "built-in",
+                "source": "bundled",
+                "commit": None,
+                "enabled": enabled,
+                "enable_order": None,
+                "shadowed": False,
+                "state": state,
+                "error": error,
+                "settings": settings,
+                "settings_section": settings_section,
+                "web": web,
+                "contributes": manifest.get("contributes", {}),
+                "services": [],
+                "omitted": {"services": _omitted_service_count(manifest)},
+                "uses": manifest.get("uses", []),
+                "granted": [],
+            }
+        )
+
     home = Path.home() / ".kollab"
     try:
         data = _read_registry(home / "plugins.json")
     except ValueError as exc:
         logger.warning("Cannot list installed plugins: %s", redact_sensitive_text(str(exc)))
         return [normalized for entry in entries if (normalized := _normalize_plugin_entry(entry)) is not None]
+    bundled_package_ids = {
+        entry["id"]
+        for entry in entries
+        if entry.get("kind") == "built-in" and entry.get("source") == "bundled"
+    }
+    for entry in entries:
+        if entry.get("kind") == "built-in" and entry.get("source") == "bundled":
+            entry["shadowed"] = entry["id"] in data["dev"]
     enable_order = data.get("enable_order", {})
     if not isinstance(enable_order, dict):
         enable_order = {}
@@ -1272,7 +1418,7 @@ def plugin_entries(plugins_dir: Path | None = None) -> list[dict]:
                 "commit": record.get("commit"),
                 "enabled": record.get("enabled", False),
                 "enable_order": order_for(plugin_id),
-                "shadowed": plugin_id in data["dev"],
+                "shadowed": plugin_id in data["dev"] or plugin_id in bundled_package_ids,
                 "state": state,
                 "error": error,
                 "settings": _settings_fields(plugin_id, settings),

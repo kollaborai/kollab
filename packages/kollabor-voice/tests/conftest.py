@@ -9,3 +9,9 @@ def _not_apple_silicon(monkeypatch):
     A test about Parakeet sets apple_silicon itself.
     """
     monkeypatch.setattr(speech_settings, "apple_silicon", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def _no_internet(monkeypatch):
+    """A voice setup that a test starts, also in a process of its own, downloads nothing: nobody answers there."""
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")

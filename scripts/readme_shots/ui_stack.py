@@ -3,7 +3,7 @@
   ui_stack.py up   --wt <worktree> --dir <outdir> [--python <py>]   build dist, start engine + web UI, print the URL
   ui_stack.py down --dir <outdir>                                   stop what `up` started
 
-Isolation: its own HOME (never ~/.kollab), its own ports (engine 7500+, web 8200+; never 7433, 8080 or the dev server
+Isolation: its own HOME (never ~/.kollab), its own random ports (never 7433, 8080 or the dev server
 ports), KOLLAB_HUB_SOLO=1, BROWSER=true, KOLLAB_WEBUI_HOSTS unset, PYTHONSAFEPATH=1 so the worktree code is what runs,
 and the dist is built from the worktree (a stale bundle lies). The URL is written to <outdir>/stack.json.
 This keeps the stack's state apart from yours. It is not a sandbox: code in the worktree runs as you and can read your
@@ -71,17 +71,15 @@ def private_hub_cmd(d):
     return cmd
 
 
-def free_port(start):
-    for p in range(start, start + 200):
-        if p in FORBIDDEN:
-            continue
+def free_port():
+    """A random one, as the system picks it. A server listens on it up to minutes later on a busy host, and until then
+    it looks free to every other stack: with the first free port, two stacks that start together share it (#3651)."""
+    while True:
         with socket.socket() as s:
-            try:
-                s.bind(("127.0.0.1", p))
-                return p
-            except OSError:
-                continue
-    raise SystemExit("no free port")
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if port not in FORBIDDEN:
+            return port
 
 
 def node_folder():
@@ -253,7 +251,7 @@ def up(a):
         print("BUILD FAILED; tail of build.log:\n" + (b.stdout + b.stderr)[-800:])
         return 2
     skip_welcome(dist)
-    ep, wp = free_port(7500), free_port(8200)
+    ep, wp = free_port(), free_port()
     procs = {}
     web_env = {"KOLLAB_WEBUI_PORT": str(wp), "KOLLAB_ENGINE_URL": f"http://127.0.0.1:{ep}",
                "KOLLAB_FRONTEND_DIST": str(dist)}

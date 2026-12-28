@@ -25,7 +25,7 @@ def outcome_for_stop_reason(stop_reason: Any) -> str:
     reason = str(stop_reason or "").strip().lower()
     if reason in {"cancelled", "canceled", "interrupted", "stop"}:
         return "cancelled"
-    if reason == "end_turn":
+    if reason in {"end_turn", "spend_limit"}:
         return "completed"
     return "failed"
 

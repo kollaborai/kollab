@@ -312,8 +312,17 @@ def _repository_url(repo: str) -> str:
 
 
 def _git(folder: str, *args: str, stdin: str | None = None) -> str:
-    # No clean-up in the background: the folder is removed right afterwards.
-    config = ("-c", "core.quotePath=false", "-c", "maintenance.auto=false")
+    # maintenance.auto: no clean-up in the background, the folder is removed right
+    # afterwards. fetch.negotiationAlgorithm: do not tell the server which commits
+    # are here. It would leave out their files, and those were never fetched.
+    config = (
+        "-c",
+        "core.quotePath=false",
+        "-c",
+        "maintenance.auto=false",
+        "-c",
+        "fetch.negotiationAlgorithm=noop",
+    )
     try:
         proc = subprocess.run(
             ["git", "-C", folder, *config, *args],

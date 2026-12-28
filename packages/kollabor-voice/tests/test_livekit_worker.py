@@ -1038,6 +1038,7 @@ def test_the_production_turn_detector_runs_a_session_and_a_greeting():
 def test_ready_line_then_sigterm_stops_and_fences(capsys):
     async def scenario():
         async with Rig() as rig:
+            await until(lambda: rig.worker.greeting_task is not None)  # starts right after the line
             assert capsys.readouterr().out == "WORKER_READY -\n"
             assert rig.room.connected == ("ws://x", "jwt")
             assert (

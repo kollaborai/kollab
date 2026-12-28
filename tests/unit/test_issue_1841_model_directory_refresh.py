@@ -16,14 +16,14 @@ def test_bundled_model_catalog_contains_current_reviewed_values():
             "pricing_cached_in": 0.015,
         },
         "deepseek/deepseek-v4-pro": {
-            "pricing_in": 0.644,
-            "pricing_out": 1.5722,
-            "pricing_cached_in": 0.21,
+            "pricing_in": 0.89,
+            "pricing_out": 1.5069,
+            "pricing_cached_in": 0.2,
         },
         "deepseek/deepseek-v4-pro-0813": {
-            "pricing_in": 0.66,
-            "pricing_out": 1.98,
-            "pricing_cached_in": 0.022,
+            "pricing_in": 1.32,
+            "pricing_out": 3.96,
+            "pricing_cached_in": 0.044,
         },
         "qwen/qwen3.6-35b-a3b": {
             "pricing_in": 0.12,
@@ -31,9 +31,9 @@ def test_bundled_model_catalog_contains_current_reviewed_values():
             "pricing_cached_in": 0.108,
         },
         "~deepseek/deepseek-pro-latest": {
-            "pricing_in": 0.66,
-            "pricing_out": 1.98,
-            "pricing_cached_in": 0.022,
+            "pricing_in": 1.32,
+            "pricing_out": 3.96,
+            "pricing_cached_in": 0.044,
         },
         "reflection/beam-1.0-501b-a23b": {
             "max_output": 131072,

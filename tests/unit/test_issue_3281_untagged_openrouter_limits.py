@@ -33,7 +33,7 @@ INKLING_TEE = INKLING + ":tee"
 # caps on untagged ids, and the other limits of tagged ids from the catalog.
 SHIPPED_LIMITS = {
     "deepseek/deepseek-v4.1-flash-1017": (1048576, 393216),
-    "deepseek/deepseek-v4.1-flash-1017:tee": (1048576, 65536),
+    "deepseek/deepseek-v4.1-flash-1017:tee": (1048576, 393216),
     "deepseek/deepseek-v4.1-flash-1214": (1048576, 384000),
     "deepseek/deepseek-v4.1-flash-1214:tee": (1048576, 65536),
     "~deepseek/deepseek-flash-latest": (1048576, 384000),

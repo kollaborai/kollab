@@ -406,9 +406,7 @@ export const Thread: FC<{
   queuePanel?: ReactNode;
   /** A notice drawn just above the queue and the composer, such as a ringing knock (#3037). */
   composerNotice?: ReactNode;
-  /** A harness session takes no Send Now: it steers a message into its running turn. */
-  harness?: boolean;
-}> = ({ agents = [], bundles = [], commands = [], commandCatalogStatus = "ready", onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled = true, identity, sessionId, activity, onOpenGem, remoteAgents = [], workspace = "", device = "", locked = "", queuePanel, composerNotice, harness = false }) => (
+}> = ({ agents = [], bundles = [], commands = [], commandCatalogStatus = "ready", onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled = true, identity, sessionId, activity, onOpenGem, remoteAgents = [], workspace = "", device = "", locked = "", queuePanel, composerNotice }) => (
   <PoolContext.Provider value={agents}>
   <WhereContext.Provider value={device || workspace}>
   <ComputerLinkContext.Provider value={!!device}>
@@ -447,7 +445,6 @@ export const Thread: FC<{
             draftKey={composerDraftStorageKey(identity, sessionId)}
             queuePanel={queuePanel}
             composerNotice={composerNotice}
-            harness={harness}
           />
         </ComposerLockContext.Provider>
       </ComposerPlaceholderContext.Provider>

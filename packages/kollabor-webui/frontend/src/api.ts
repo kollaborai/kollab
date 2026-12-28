@@ -9,12 +9,26 @@ export type PhoneLinkState = {
 };
 export type PhoneLinkOffer = { id: string; name: string; expires_at: number; fingerprint: string; link: string; qr_svg: string };
 
+/** What the paired phone that asks is told, and the kinds of phone its relay can reach. */
+export type PhoneNotifications = {
+  platforms: string[];
+  on: boolean;
+  finished: boolean;
+  approval: boolean;
+  show_text: boolean;
+};
+
 const phoneLinkHeaders = (confirmationShown = false) => ({
   "X-Kollab-Client": "webui",
   ...(confirmationShown ? { "X-Kollab-Confirmation-Shown": "true" } : {}),
 });
 
+/** An agent's spend limit (#2168): whole dollars or null for none, and what its chat used of it. */
+export type SpendLimit = { limit_usd: number | null; used_usd: number; price_known: boolean; paused: boolean };
+
 export type Session = {
+  /** Missing or null: an older agent, or one that brings its own harness. */
+  spend_limit?: SpendLimit | null;
   /** A start that asked for the agent's last pick (#2312): the pick, and `error` when it did not apply. */
   /** Set by a pick that applied but could not be saved, so a restart would lose it (#2312). */
   pick_save_warning?: string;
@@ -25,10 +39,13 @@ export type Session = {
   halted?: string;
   harness?: string;
   provider?: string;
+  /** The negotiated ACP protocol for this live session, or unknown before initialization. */
+  protocol?: string | null;
   acp_waiting?: boolean;
   acp_usage?: { used?: number; size?: number; cost?: { amount?: string | number; currency?: string } };
   acp_plan?: { entries?: Array<{ content: string; priority?: string; status?: string }> };
   session_id: string;
+  last_activity?: number | null;
   conversation_id?: string;
   name?: string;
   profile?: string;
@@ -693,6 +710,7 @@ export type OfflineAgent = Pick<AgentPoolEntry, "display_name" | "avatar" | "col
   identity: string;
   workspace: string;
   last_ran: number;
+  last_activity?: number | null;
   conversation_id?: string;
 };
 
@@ -1490,6 +1508,25 @@ export class EngineApi {
     );
   }
 
+  phoneNotifications() {
+    return this.json<PhoneNotifications>("/phonelink/notifications", {
+      headers: phoneLinkHeaders(),
+      cache: "no-store",
+    });
+  }
+
+  /** Tell this phone from now on; null stops it. */
+  savePhoneNotifications(
+    entry: (Omit<PhoneNotifications, "platforms" | "on"> & { platform: string; token: string; key: string }) | null,
+  ) {
+    return this.json<{ on: boolean }>("/phonelink/notifications", {
+      method: entry ? "PUT" : "DELETE",
+      headers: phoneLinkHeaders(),
+      body: entry && JSON.stringify(entry),
+      cache: "no-store",
+    });
+  }
+
   /** Hide a sidebar row for every client of this engine; resolves to the rows hidden now. */
   hideAgent(entry: HiddenAgent) {
     return this.json<{ hidden: HiddenAgent[] }>("/sidebar/hide", { method: "POST", body: JSON.stringify(entry) });
@@ -2027,6 +2064,13 @@ export class EngineApi {
     );
   }
 
+  setSpendLimit(sessionId: string, limitUsd: number | null) {
+    return this.json<SpendLimit>(`/sessions/${encodeURIComponent(sessionId)}/spend-limit`, {
+      method: "PUT",
+      body: JSON.stringify({ limit_usd: limitUsd }),
+    });
+  }
+
   setApprovalMode(sessionId: string, mode: string) {
     return this.json<{ ok: boolean; mode?: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/permissions/mode`,
@@ -2176,10 +2220,16 @@ export class EngineApi {
 
   /** What New Session may start in one folder (empty: the engine's own).
    * `available` / `active` are that folder's only: a gem running in another folder is free here. */
-  listLaunchPool(workspace = "", signal?: AbortSignal) {
-    const query = new URLSearchParams({ refresh: "true" });
+  listLaunchPool(workspace = "", signal?: AbortSignal, refresh = true) {
+    const query = new URLSearchParams(refresh ? { refresh: "true" } : {});
     if (workspace) query.set("workspace", workspace);
     return this.json<AgentPoolResponse>(`/agents?${query}`, signal ? { signal } : undefined);
+  }
+
+  /** Both lists for the background poll, as the engine has them: it reads the computer's agents again every few seconds.
+   * What a person does asks for new lists instead: with `refresh`, or with the two calls above. */
+  pollAgents(workspace = "", signal?: AbortSignal, refresh = false) {
+    return Promise.all([this.listAgentPool(refresh, signal), this.listLaunchPool(workspace, signal, refresh)]);
   }
 
   /** Every roster the folder can draw from (its own project rosters included), and files that failed to load. */

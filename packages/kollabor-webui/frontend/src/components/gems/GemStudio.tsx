@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { HoverHelp } from "@/components/ui/hover-help";
 import { Slider } from "@/components/ui/slider";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { moveFocusAtOnce, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentName } from "@/utils/session-display";
@@ -411,6 +411,7 @@ function StudioBody({
                 aria-label="Preview activity"
                 value={selectedActivity?.key ?? "idle"}
                 onValueChange={setActivity}
+                onKeyDownCapture={moveFocusAtOnce}
                 onFocus={revealFocused}
                 orientation="horizontal"
                 tabIndex={-1}

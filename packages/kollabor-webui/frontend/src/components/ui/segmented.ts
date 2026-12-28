@@ -15,10 +15,3 @@ export function segmentedItem(active: boolean, className?: string) {
     className,
   );
 }
-
-/** The same look for Radix tabs (TabsList gets segmentedTrack, each TabsTrigger gets this). */
-export const segmentedTab = cn(
-  segmentedItem(false),
-  "flex-none font-normal data-[state=active]:bg-background data-[state=active]:font-medium data-[state=active]:text-foreground data-[state=active]:shadow-sm",
-  "dark:data-[state=active]:bg-foreground/[0.12] dark:data-[state=active]:shadow-none",
-);

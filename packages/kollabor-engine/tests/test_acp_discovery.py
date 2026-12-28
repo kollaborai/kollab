@@ -102,7 +102,12 @@ for line in sys.stdin:
     assert outcome.status == "ready", outcome.message
     assert outcome.options["efforts_by_model"] == {"alpha": ["low", "high"], "beta": ["medium"]}
     requests = [json.loads(line) for line in log.read_text().splitlines()]
-    assert [r["method"] for r in requests] == ["initialize", "session/new", "session/set_config_option"]
+    # A v1 adapter gets the v2 offer in a first process, then a fresh one on v1 (#3429).
+    assert [r["method"] for r in requests] == [
+        "initialize", "initialize", "session/new", "session/set_config_option"
+    ]
+    assert [r["params"]["protocolVersion"] for r in requests[:2]] == [2, 1]
+    requests = requests[1:]
     new_session = requests[1]["params"]
     assert new_session["mcpServers"] == []
     assert new_session["cwd"] != str(tmp_path)

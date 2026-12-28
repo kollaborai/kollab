@@ -1,4 +1,4 @@
-import type { VoiceEventEnvelope, VoiceLatency, VoiceSessionState, VoiceSessionView, VoiceTranscriptChunk } from "./types";
+import type { VoiceEventEnvelope, VoiceSessionState, VoiceSessionView, VoiceTranscriptChunk } from "./types";
 
 export type VoiceLine = {
   turnId: string;
@@ -19,9 +19,6 @@ export type VoiceRoomState = {
   view: VoiceSessionView | null;
   lines: VoiceLine[];
   download: VoiceDownload | null;
-  latency: VoiceLatency | null;
-  /** The user talked over the assistant; the worker cut playback. */
-  bargedIn: boolean;
   /** The user is speaking right now (LiveKit active speaker). */
   userSpeaking: boolean;
   /** The local microphone is disabled while the voice session remains live. */
@@ -29,6 +26,8 @@ export type VoiceRoomState = {
   micMuted: boolean;
   micPending: boolean;
   micError: string | null;
+  /** Why there is no microphone: it is blocked, the browser will not ask again (denied), or there is none. */
+  trouble: "blocked" | "denied" | "missing" | null;
   error: string | null;
   /** Last applied (generation, sequence), for resuming the event stream. */
   cursor: { generation: number; sequence: number } | null;
@@ -44,13 +43,12 @@ export const initialRoomState: VoiceRoomState = {
   view: null,
   lines: [],
   download: null,
-  latency: null,
-  bargedIn: false,
   userSpeaking: false,
   micAvailable: false,
   micMuted: false,
   micPending: false,
   micError: null,
+  trouble: null,
   error: null,
   cursor: null,
   voiceSessionId: null,
@@ -68,14 +66,7 @@ export const isActive = (s: VoiceRoomState) =>
  */
 export const roomReachable = (hostname: string) => ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
 
-/** Talking while the assistant speaks: the "interrupt by talking" indicator. */
-export const isInterrupting = (s: VoiceRoomState) => s.userSpeaking && s.state === "speaking";
-
-/** The assistant's reply goes to a remote LLM URL: show the notice. */
-export const remoteNotice = (s: VoiceRoomState, phone = false): string | null =>
-  s.view?.remote_llm
-    ? `Remote LLM is listening${s.view.remote_llm_host ? ` (${s.view.remote_llm_host})` : ""}. Your transcript and session context are sent to it. ${phone ? "Audio is sent to your computer through PhoneLink." : "Audio stays on this machine."}`
-    : null;
+const TALKING = new Set<VoiceSessionState>(["hearing", "thinking", "speaking"]);
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -143,9 +134,10 @@ export function reduceVoiceEvent(s: VoiceRoomState, e: VoiceEventEnvelope): Voic
         detail: str(p.detail),
         retryable: p.retryable === true,
         download,
-        bargedIn: p.barge_in === true ? true : next === "speaking" ? false : s.bargedIn,
-        // A model out of memory ends the session too: its reason shows like an error's.
-        error: next === "error" || next === "resource_shortage" ? (str(p.detail) ?? "Voice failed.") : s.error,
+        // A model out of memory ends the session too: its reason shows like an error's. The error that came just
+        // before the end is the reason; the end itself only says that the worker stopped.
+        error: next === "error" || next === "resource_shortage" ? (s.error ?? str(p.detail) ?? "Voice failed.")
+          : TALKING.has(next) ? null : s.error, // a hiccup is over once the talk goes on
       };
     }
     case "voice.transcript": {
@@ -164,19 +156,17 @@ export function reduceVoiceEvent(s: VoiceRoomState, e: VoiceEventEnvelope): Voic
         pendingTranscripts: folded.pending,
       };
     }
-    case "voice.metrics":
+    case "voice.error": {
+      // Another chat has voice: this talk is over, though its worker takes seconds to close the room.
+      const over = p.code === "not_owner";
       return {
         ...s,
         cursor,
-        latency: {
-          stt_ms: num(p.stt_ms),
-          llm_first_token_ms: num(p.llm_first_token_ms),
-          first_audio_ms: num(p.first_audio_ms),
-          total_turn_ms: num(p.total_turn_ms),
-        },
+        state: over ? "error" : s.state,
+        error: str(p.message) ?? "Voice failed.",
+        retryable: over || p.retryable === true,
       };
-    case "voice.error":
-      return { ...s, cursor, error: str(p.message) ?? "Voice failed.", retryable: p.retryable === true };
+    }
     case "voice.cursor_reset": {
       const snap = p.snapshot as VoiceSessionView | undefined;
       const fresh = p.reason === "generation_changed";

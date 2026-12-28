@@ -163,14 +163,21 @@ class ModelPanel:
             service = getattr(ctx, "_event_bus", None)
             service = service.get_service("acp_orchestrator") if service is not None else None
             getter = getattr(service, "advertised_config_options", None)
+            protocol = getattr(service, "protocol_status", None)
+            if not isinstance(protocol, str):
+                protocol = "ACP protocol: unknown"
             if getattr(service, "config_outcome_unknown", False) is True:
-                base["notice"] = "ACP configuration is unknown. Restart the harness session."
+                base["notice"] = f"ACP configuration is unknown. Restart the harness session. {protocol}"
+                base["scope_note"] = protocol
                 return base
             options = getter() if callable(getter) else []
             model = _acp_option(options, "model")
             effort = _acp_option(options, "thought_level") or _acp_option(options, "effort")
             base["title"] = "Harness Models"
-            base["scope_note"] = "Applies to this harness session; saved for this project and profile when possible."
+            base["scope_note"] = (
+                "Applies to this harness session; saved for this project and profile when possible. "
+                f"{protocol}"
+            )
             base["notice"] = "Choose values advertised by the active ACP harness."
             if model is not None:
                 values = _acp_option_values(model)
@@ -193,6 +200,7 @@ class ModelPanel:
                 )]
             if not base["rows"] and not base["controls"]:
                 base["notice"] = "The active ACP harness advertises no model or effort options."
+            base["notice"] = f"{base['notice']} {protocol}"
             return base
         current = active.get_model() or ""
         handler = model_handler(ctx)

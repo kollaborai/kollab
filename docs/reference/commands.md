@@ -100,6 +100,11 @@ The built-in harness profiles are `claude-code` and `codex-cli`.
 Their model and effort are managed by the harness. `/llm` changes harnesses;
 `/clear` opens fresh context and `/resume` attempts the stored harness session.
 
+Kollab offers ACP protocol v2 to a harness first. A harness that answers with v1
+is restarted and spoken to in v1 while the transition lasts. The session-ready
+line in the terminal and the Harness Models panel show `ACP protocol: v2`, `ACP protocol: v1 (transition)` or
+`ACP protocol: unknown`.
+
 `kollab acp` reserves stdout for ACP v1 messages. An owned session stops its
 daemon when stdin closes; `--attach` detaches from the existing agent. Client
 prompts and cancels are scoped to their own queued or active requests.
