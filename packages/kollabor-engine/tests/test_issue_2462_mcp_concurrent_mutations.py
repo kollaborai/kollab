@@ -56,12 +56,12 @@ async def test_mutations_do_not_block_event_loop_during_config_io(
         canary_ran.set()
         canary_release.set()
 
-    def delayed_io(*args):
+    def delayed_io(*args, **kwargs):
         io_active.set()
         loop.call_soon_threadsafe(record_canary)
         canary_release.wait(timeout=5)
         io_active.clear()
-        return original_io(*args)
+        return original_io(*args, **kwargs)
 
     monkeypatch.setattr(mcp, f"_{io_method}_mcp_config", delayed_io)
 
