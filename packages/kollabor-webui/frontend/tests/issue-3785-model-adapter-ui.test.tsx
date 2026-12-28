@@ -11,7 +11,7 @@ const choice: ModelChoice = { profile: "Codex", provider: "acp", model: "test-mo
 vi.mock("@/components/shell/ModelPicker", () => ({ ModelPicker: ({ onPick }: { onPick: (choice: ModelChoice) => void }) => <button onClick={() => onPick({ profile: "Codex", provider: "acp", model: "test-model", effort: "high" })}>Pick Codex</button> }));
 vi.mock("@/hooks/use-role-bundles", () => ({ useRoleBundles: () => [] }));
 vi.mock("@/components/panels/VersionsSection", () => ({ VersionsSection: () => null }));
-vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false, SIDEBAR_BREAKPOINT: 768 }));
 const session = { session_id: "s1", profile: "old", workspace: "/work" } as Session;
 let host: HTMLDivElement;
 let root: Root;
