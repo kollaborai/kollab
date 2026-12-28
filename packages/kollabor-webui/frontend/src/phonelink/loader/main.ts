@@ -225,6 +225,7 @@ async function writeStored(value: Stored) {
 async function download(transport: PhoneTransport, path: string, limit: number, progress?: (size: number) => void) {
   const bytes = new Uint8Array(limit);
   let offset = 0;
+  // Cap failures across the whole file, including responses that made progress.
   let failures = 0;
   for (;;) {
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -257,10 +258,7 @@ async function download(transport: PhoneTransport, path: string, limit: number, 
         bytes.set(fresh, offset);
         offset += fresh.byteLength;
         replayed += fresh.byteLength;
-        if (fresh.byteLength) {
-          failures = 0;
-          progress?.(offset);
-        }
+        if (fresh.byteLength) progress?.(offset);
       }
     } catch (error) {
       if (error instanceof AppRefused || ++failures > 3) throw error;
