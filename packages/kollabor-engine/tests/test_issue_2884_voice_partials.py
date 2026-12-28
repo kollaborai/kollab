@@ -1,7 +1,6 @@
 """Voice turns tolerate repeated timed interim transcripts."""
 
 from kollabor_engine import voice_control
-
 from test_voice_livekit_runtime import rig as rig
 from test_voice_livekit_runtime import test_full_voice_turn as full_voice_turn
 
