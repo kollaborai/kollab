@@ -31,6 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web UI's Apps page has a Plugins section: each installed plugin with what it does, where it works and an on/off switch, plus Add Plugin and a link to Settings for the built-in plugins (#3070)
 
 ### Changed
+- The microphone in the message box is now the whole voice screen of the web UI: white is off, a ring shows the start and
+  the first download, green listens and glows with your voice, and grey with a line through it is muted. A press mutes,
+  the X beside it turns voice off, and the agent's face shows when it thinks and talks. The strip with status words and
+  timings above the message box is gone. When something goes wrong, one line says so with the button that fixes it, such
+  as Start Again, Use It Here or Allow Microphone (#3627).
+- Photos from the phone app are made smaller before they are sent, so a large photo arrives in seconds. A picture that is still too
+  large is refused with a clear message, and the text stays (#2167)
 - Voice sets itself up much faster, and speaks with VibeVoice from the start on a Mac with Apple silicon. Everything it
   needs is downloaded at the same time and counted together, only for the engines you use: Whisper Base and Kokoro are
   no longer downloaded for everybody. A connection that drops goes on by itself, a slow one is never cut off, models
@@ -53,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reduce encrypted relay message overhead by reusing peer key agreement and avoiding redundant JSON parsing (#2062).
 
 ### Fixed
+- On a phone or tablet, an agent's chat opens also when your finger rests a little longer on the agent in the list.
+  Before, such a tap did nothing (#3693).
 - VibeVoice no longer reads out a piece of an audiobook in place of the answer. When it leaves its sentence, it notices in
   less than a second, says "Sorry," and starts the sentence again (#3702).
 - A file opened at a line from the chat no longer stays at line 1 now and then, which happened mostly on a phone-sized
