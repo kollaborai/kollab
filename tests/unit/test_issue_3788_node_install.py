@@ -156,7 +156,7 @@ def test_concurrent_installs_download_once(archive_server):
     assert len(requests) == 1
 
 
-def test_windows_archive_root_layout(monkeypatch, tmp_path):
+def test_windows_archive_layout(monkeypatch, tmp_path):
     import zipfile
     from types import SimpleNamespace
 
@@ -170,8 +170,9 @@ def test_windows_archive_root_layout(monkeypatch, tmp_path):
     )
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
-        archive.writestr("node.exe", "#!/bin/sh\necho v24.24.0\n")
-        archive.writestr("npm.cmd", "@echo off\n")
+        # The official node-v24.24.0-win-x64.zip has 2,460 entries, all below this one folder, like the tar.gz files.
+        archive.writestr("node-v24.24.0-win-x64/node.exe", "#!/bin/sh\necho v24.24.0\n")
+        archive.writestr("node-v24.24.0-win-x64/npm.cmd", "@echo off\n")
     body = data.getvalue()
     requests = []
 
