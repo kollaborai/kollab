@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { HoverCard as HoverCardPrimitive } from "radix-ui";
 
+import { useHoverCardOpenChange } from "@/components/shell/useHoverCardOpenChange";
 import { KnockFilled } from "@/components/shell/KnockIcon";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +15,7 @@ export function ClampText({ text, title, lines = 3, className }: { text: string;
   const [cut, setCut] = useState(false);
   const [open, setOpen] = useState(false);
   const [hover, setHover] = useState(false);
+  const onHoverChange = useHoverCardOpenChange(setHover);
   // The hover card always wraps the text and only opening it depends on the cut: wrapping it once something is cut
   // would remount the text, and the old observer would then measure the detached copy and unwrap it again.
   useLayoutEffect(() => {
@@ -41,7 +43,7 @@ export function ClampText({ text, title, lines = 3, className }: { text: string;
     </div>
   );
   return (
-    <HoverCardPrimitive.Root openDelay={220} closeDelay={120} open={cut && !open && hover} onOpenChange={setHover}>
+    <HoverCardPrimitive.Root openDelay={220} closeDelay={120} open={cut && !open && hover} onOpenChange={onHoverChange}>
       <HoverCardPrimitive.Trigger asChild>{body}</HoverCardPrimitive.Trigger>
       <HoverCardPrimitive.Portal>
         <HoverCardPrimitive.Content
