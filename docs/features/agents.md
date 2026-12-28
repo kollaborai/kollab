@@ -660,3 +660,7 @@ button beside Remove. Edit removes it from the queue and puts its text in the
 message box, below any existing draft. Messages with images cannot be edited
 this way. If the message has already started, the draft stays unchanged and the
 queue shows an error.
+
+When a saved conversation is resumed or branched, Kollab rebuilds the agent's
+system instructions from its current configuration. The restored instructions
+remain part of the model context through compaction and stay hidden from chat.
