@@ -2592,7 +2592,32 @@ class LocalStateService(StateService):
         )
         from kollabor_tui.display_tap import publish_semantic
         publish_semantic(self._event_bus, "profile_changed", profile=snapshot.to_dict())
+        self._publish_spend_limit()
         return snapshot
+
+    async def get_spend_limit(self) -> dict[str, Any]:
+        return self._spend_limit().state()
+
+    async def set_spend_limit(self, limit_usd: int | None) -> dict[str, Any]:
+        limit = self._spend_limit()
+        limit.set(limit_usd)
+        self._publish_spend_limit()
+        if not limit.paused:
+            self._llm_service.go_on_after_limit()
+        return limit.state()
+
+    def _spend_limit(self) -> Any:
+        limit = getattr(self._llm_service, "spend_limit", None)
+        if limit is None:
+            raise ValueError("this agent has no spend limit")
+        return limit
+
+    def _publish_spend_limit(self) -> None:
+        """Tell open windows how much of its limit this agent used."""
+        limit = getattr(self._llm_service, "spend_limit", None)
+        if limit is not None:
+            from kollabor_tui.display_tap import publish_semantic
+            publish_semantic(self._event_bus, "spend_limit", state=limit.state())
 
     async def set_approval_mode(
         self, mode: str, persist: bool = True
@@ -3549,6 +3574,7 @@ class LocalStateService(StateService):
             and conversation_uid
         ):
             publish_reset()
+        self._publish_spend_limit()  # the limit counts one chat
 
     # === MCP writes (phase 4.5 step 7) ===
 
