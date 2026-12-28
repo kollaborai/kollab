@@ -42,6 +42,7 @@ from .context_registry import ContextRegistry
 from .interface import (
     ACP_CONVERSATION_BUSY,
     ACP_HARNESS_UNAVAILABLE,
+    AdapterNotFoundError,
     ProfileActivationError,
     StateService,
     enrollment_result,
@@ -2409,6 +2410,8 @@ class LocalStateService(StateService):
                         name,
                         type(exc).__name__,
                     )
+                    if getattr(exc, "error_class", None) == AdapterNotFoundError.ERROR_CODE:
+                        raise AdapterNotFoundError(adapter=exc.adapter, profile=name, restored=restored) from None
                     detail = str(exc) or type(exc).__name__
                     raise ValueError(
                         f"ACP profile {name!r} could not be activated ({detail}); verify its "

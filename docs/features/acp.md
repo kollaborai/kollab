@@ -7,6 +7,10 @@ commands and pinned adapter install guidance are defined in
 configured command, but their support and qualification depend on that command
 and version.
 
+If a built-in adapter is missing when selecting a model, the current model stays
+active. Open Settings > Providers, choose the provider, and press Check Connection,
+then Install to download its adapter.
+
 ## Qualification status (2026-10-18)
 
 Qualification applies to the adapter and harness versions that were exercised.

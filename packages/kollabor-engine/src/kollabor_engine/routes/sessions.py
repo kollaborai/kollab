@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not
 from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
 from pydantic import BaseModel
 
+from kollabor.state.interface import AdapterNotFoundError
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
 from kollabor_config.atomic_write import write_text_atomic
@@ -1645,6 +1646,10 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
             )
     except HTTPException:
         raise
+    except AdapterNotFoundError as exc:
+        return JSONResponse(status_code=400, content={
+            "detail": str(exc), "code": exc.ERROR_CODE, "adapter": exc.adapter,
+        })
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
