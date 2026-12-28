@@ -2,21 +2,26 @@
 // Uses the real Web UI with a synthetic engine API; no model provider or agent is needed.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { build, preview } from "vite";
 
 import {
   launchAcceptanceBrowser,
   makeFixtures,
   openPage,
-  openVite,
+  streamSnapshot,
 } from "./learn-browser-acceptance.mjs";
 
+const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const screenshotDir = path.resolve(process.argv[2] ?? ".slash-command-catalog-screenshots");
 
 async function openChat(page, baseUrl) {
-  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Start Session", exact: true }).click();
+  await page.goto(baseUrl, { waitUntil: "commit" });
+  const startSession = page.getByRole("button", { name: "Start Session", exact: true });
+  await startSession.waitFor({ state: "visible", timeout: 30_000 });
+  await startSession.click();
   const input = page.getByRole("textbox", { name: "Message input" });
   await input.waitFor({ state: "visible" });
   return input;
@@ -71,6 +76,60 @@ async function runFailureRecovery(browser, baseUrl, screenshots, failureMode = "
     assert.deepEqual(view.pageErrors, []);
     assert.deepEqual(view.consoleErrors.filter((error) => !error.includes("status of 502") && !error.includes("net::ERR_TIMED_OUT")), []);
     console.log(`PASS: isolated ${failureMode}, visible retry, session command recovery, typed draft preserved`);
+  } finally {
+    await view.context.close();
+  }
+}
+
+async function runReconnectRecovery(browser, baseUrl, screenshots) {
+  const fixtures = makeFixtures();
+  const view = await openPage(browser, baseUrl, fixtures);
+  let failCatalog = true;
+  let catalogRequests = 0;
+  let streamRequests = 0;
+  await view.page.route("**/sessions/learn-regression-session/commands", async (route) => {
+    catalogRequests += 1;
+    if (failCatalog) {
+      failCatalog = false;
+      await route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ detail: "synthetic daemon unavailable" }) });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        session_id: "learn-regression-session",
+        commands: [{ name: "voice", description: "Start and stop voice mode" }],
+      }),
+    });
+  });
+  await view.page.route("**/sessions/learn-regression-session/stream**", async (route) => {
+    streamRequests += 1;
+    if (streamRequests === 1) {
+      await route.abort("connectionrefused");
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: `data: ${JSON.stringify(streamSnapshot("learn-regression-session", []))}\n\n`,
+    });
+  });
+  try {
+    const input = await openChat(view.page, baseUrl);
+    await input.fill("");
+    await view.page.getByRole("button", { name: "Start voice mode", exact: true })
+      .waitFor({ state: "visible", timeout: 10_000 });
+    assert.equal(catalogRequests, 2, "the command catalog must reload automatically after the stream reconnects");
+    assert.ok(streamRequests >= 2, "the browser must stage a failed stream and its successful reconnect");
+    fs.mkdirSync(screenshots, { recursive: true });
+    await view.page.screenshot({ path: path.join(screenshots, "slash-command-catalog-reconnected-voice.png"), animations: "disabled" });
+
+    await input.fill("/");
+    await view.page.getByText("Start and stop voice mode", { exact: true }).waitFor({ state: "visible" });
+    await view.page.screenshot({ path: path.join(screenshots, "slash-command-catalog-reconnected-command.png"), animations: "disabled" });
+    assert.deepEqual(view.pageErrors, []);
+    console.log("PASS: a failed command catalog reloads after the chat stream reconnects");
   } finally {
     await view.context.close();
   }
@@ -249,11 +308,32 @@ async function runSessionSwitchStaleResponse(browser, baseUrl) {
 }
 
 async function main() {
-  const { server, baseUrl } = await openVite();
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "kollab-slash-command-catalog-"));
+  const buildDir = path.join(tempDir, "dist");
+  let server;
   let browser;
   try {
+    const configFile = path.join(frontendRoot, "vite.config.ts");
+    await build({
+      root: frontendRoot,
+      configFile,
+      configLoader: "native",
+      logLevel: "error",
+      build: { outDir: buildDir, emptyOutDir: true },
+    });
+    server = await preview({
+      root: frontendRoot,
+      configFile,
+      configLoader: "native",
+      build: { outDir: buildDir },
+      preview: { host: "127.0.0.1", port: 0, strictPort: false },
+    });
+    const address = server.httpServer.address();
+    if (!address || typeof address === "string") throw new Error("Vite preview did not expose a local listener.");
+    const baseUrl = `http://127.0.0.1:${address.port}`;
     browser = await launchAcceptanceBrowser();
     await runFailureRecovery(browser, baseUrl, screenshotDir);
+    await runReconnectRecovery(browser, baseUrl, screenshotDir);
     await runFailureRecovery(browser, baseUrl, screenshotDir, "timeout");
     await runHealthySession(browser, baseUrl);
     await runEmptyCatalog(browser, baseUrl);
@@ -263,7 +343,8 @@ async function main() {
     await runSessionSwitchStaleResponse(browser, baseUrl);
   } finally {
     await browser?.close();
-    await server.close();
+    await server?.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
 }
 

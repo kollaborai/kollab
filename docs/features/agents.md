@@ -539,6 +539,8 @@ agent launcher. The page keeps the existing session open while the agent
 reconnects.
 
 `/restart` no longer clears the conversation. `/new` (alias `/clear`) does that.
+Starting a new chat also removes tools granted during the previous chat, while
+keeping the tools allowed by the active agent type.
 A window started with `--no-daemon` has no daemon to replace: `/restart` there
 says so and changes nothing; quit and start Kollab again. An agent started
 before `/restart` existed answers that it is too old to restart itself. The web
