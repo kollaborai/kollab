@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The Android back button closes what is open on the page, one layer for each press (#3401).
-import { act, useState } from "react";
+import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -42,7 +42,11 @@ afterEach(async () => {
 
 function Settings({ onUp }: { onUp?: () => void }) {
   const [open, setOpen] = useState(true);
-  const [menu, setMenu] = useState(!onUp);
+  const [menu, setMenu] = useState(false);
+  // A person opens the menu after its dialog is on the page, never in the same commit.
+  useEffect(() => {
+    if (!onUp) requestAnimationFrame(() => setMenu(true));
+  }, [onUp]);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent aria-describedby={undefined}>
@@ -57,8 +61,13 @@ function Settings({ onUp }: { onUp?: () => void }) {
   );
 }
 
+async function show(node: React.ReactNode) {
+  await act(async () => root.render(node));
+  await act(async () => new Promise((done) => requestAnimationFrame(done)));
+}
+
 it("closes the top layer, then the one below, then asks the view", async () => {
-  await act(async () => root.render(<Settings />));
+  await show(<Settings />);
   expect(layers()).toEqual(["dialog", "menu"]);
 
   expect(await press()).toBe(true);
@@ -104,7 +113,7 @@ it("closes a dialog that listens for Escape by itself, and skips one that is hid
 
 it("never opens a locked app or changes what is under the lock screen", async () => {
   const unlock = vi.fn();
-  await act(async () => root.render(<><Settings /><BiometricLockScreen onUnlock={unlock} /></>));
+  await show(<><Settings /><BiometricLockScreen onUnlock={unlock} /></>);
   leaveView.mockReturnValue(true);
   expect(await press()).toBe(false);
   expect(layers()).toEqual(["dialog", "menu"]);
