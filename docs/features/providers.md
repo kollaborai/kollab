@@ -146,3 +146,6 @@ configured-command marker and environment variable names.
 When a running detached agent is restarted, its current Profile, model, and
 effort carry into the new process. This does not change the saved startup
 selection.
+
+OpenAI, Anthropic, Gemini, OpenRouter and Azure OpenAI connections support SOCKS
+proxies configured through standard proxy environment variables such as `ALL_PROXY`.
