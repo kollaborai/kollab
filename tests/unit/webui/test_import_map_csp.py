@@ -27,17 +27,18 @@ def test_entry_page_csp_allows_its_import_map_by_hash(monkeypatch, tmp_path):
         # The root and every SPA route serve the same page, so each carries the hash.
         for path in ("/", "/plugin", "/learn"):
             policy = client.get(path).headers["content-security-policy"]
-            assert policy == f"script-src 'self' 'sha256-{digest}'", path
+            assert policy == f"script-src 'self' 'sha256-{digest}'; worker-src 'self' blob:", path
         # Assets keep the plain policy: only the page holds the import map.
-        assert client.get("/assets/app.js").headers["content-security-policy"] == "script-src 'self'"
+        policy = client.get("/assets/app.js").headers["content-security-policy"]
+        assert policy == "script-src 'self'; worker-src 'self' blob:"
 
 
 def test_entry_page_without_import_map_keeps_plain_policy(monkeypatch, tmp_path):
     with serve(monkeypatch, tmp_path, "<html><head></head><body></body></html>") as client:
-        assert client.get("/").headers["content-security-policy"] == "script-src 'self'"
+        assert client.get("/").headers["content-security-policy"] == "script-src 'self'; worker-src 'self' blob:"
 
 
 def test_other_inline_scripts_never_gain_a_hash(monkeypatch, tmp_path):
     index = '<html><head><script>alert(1)</script><script type="module">import "x"</script></head></html>'
     with serve(monkeypatch, tmp_path, index) as client:
-        assert client.get("/").headers["content-security-policy"] == "script-src 'self'"
+        assert client.get("/").headers["content-security-policy"] == "script-src 'self'; worker-src 'self' blob:"
