@@ -27,15 +27,13 @@ function RoomForm({ ready, images, leading, onStop }: RoomFormProps) {
   const disabled = !ready || !!warning || !(text || count);
   return <ComposerPrimitive.Root
     className="aui-composer-root group/composer relative flex min-w-0 flex-1 flex-col"
-    data-mode={onStop ? "stop" : "send"} style={composerStyle}
+    style={composerStyle}
     onSubmit={(event) => { if (disabled) event.preventDefault(); }}
   >
     <ComposerDock leading={leading} label="Message Both Agents" placeholder="Message both agents…"
       attachmentsEnabled={images}
       notice={warning && <p role="status" className="text-muted-foreground px-1 text-xs">{warning}</p>}>
-      <div className="aui-composer-slot relative size-9 shrink-0 pointer-coarse:size-11">
-        {onStop ? <ComposerStop room onStop={onStop} /> : <ComposerSend label="Send" disabled={disabled} />}
-      </div>
+      {onStop ? <ComposerStop room onStop={onStop} /> : <ComposerSend label="Send" disabled={disabled} />}
     </ComposerDock>
   </ComposerPrimitive.Root>;
 }
