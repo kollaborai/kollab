@@ -4,6 +4,8 @@ import { createRoot } from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { REDACTED_ROOT_ERROR_OPTIONS } from "@/plugins/plugin-errors";
 import App from "@/App";
+import { engineApi } from "@/api";
+import { renewNotifications } from "@/phonelink/notifications";
 import "@/styles.css";
 
 document.documentElement.classList.add("dark");
@@ -15,3 +17,4 @@ createRoot(document.getElementById("root")!, REDACTED_ROOT_ERROR_OPTIONS).render
     </div>
   </TooltipProvider>,
 );
+void renewNotifications(engineApi).catch(() => undefined); // the next start tries again

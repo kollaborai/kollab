@@ -2377,22 +2377,6 @@ class LLMService:
         if parent_uuid is not None:
             self.current_parent_uuid = parent_uuid
 
-    async def restart_session(self) -> dict:
-        """Restart the conversation session - save current, start fresh."""
-        self.current_parent_uuid = None
-        # Issue #203: a session reset is the one path where tools granted
-        # mid-session (tool-load, plugin grants) should not survive. Revoke
-        # them — notifications render, the scope narrows, and the native
-        # schema list refreshes via inject_tool_revoke.
-        await self._revoke_granted_tools_for_reset()
-        return cast(
-            dict,
-            await self._session.restart_session(
-                conversation_history=self.conversation_history,
-                add_message_fn=self._add_conversation_message,
-            ),
-        )
-
     async def _revoke_granted_tools_for_reset(self) -> None:
         """Revoke dynamically granted tools on session reset (issue #203).
 
@@ -2416,7 +2400,9 @@ class LLMService:
         if current_scope is None:
             # No dynamic grants to unwind when no scope is active.
             return
-        declared = set(declared_scope) if declared_scope is not None else set()
+        if declared_scope is None:
+            return
+        declared = set(declared_scope)
         granted = [t for t in current_scope if t not in declared]
         for tool_name in granted:
             try:

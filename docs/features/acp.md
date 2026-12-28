@@ -108,17 +108,19 @@ folder; EOF detaches and leaves that agent running. A client's cancel targets
 its own request, including while queued, rather than whichever turn the mesh
 happens to be running.
 Attached handles belong to one connection: a fresh connection opens a new
-attached session instead of resuming the old handle. Attached sessions advertise
-close only; load and resume remain available for owned sessions.
+attached session instead of resuming the old handle. Owned sessions support
+`session/resume`; attached sessions cannot be resumed by a different connection.
 
-Owned sessions accept client stdio MCP servers and process-scoped approval
-modes. Attached sessions ignore those MCP servers and refuse mode changes.
-ACP v1 does not show turns started by the mesh outside the client's prompt;
-Kollab's own windows continue to show them. Prompts currently accept text.
+Owned sessions accept client stdio MCP servers and expose approval modes through
+`session/set_config_option`. Attached sessions ignore those MCP servers and do
+not expose a mode option. ACP v2 does not show turns started by the mesh outside
+the client's prompt; Kollab's own windows continue to show them. Prompts
+currently accept text.
 
-`session/load` replays saved text, thoughts and tool cards; `session/resume`
-restores context without replay. Native file edits include diff cards for UTF-8
-text files up to 256 KiB; larger and binary files show their tool result.
+`session/resume` with `replayFrom: {"type": "start"}` replays saved text,
+thoughts and tool cards; ordinary `session/resume` restores context without
+replay. Native file edits include diff cards for UTF-8 text files up to 256 KiB;
+larger and binary files show their tool result.
 
 ## Model and effort picks
 
@@ -155,3 +157,16 @@ For the implementation contract and qualification gates, see
 [`../specs/acp-bridge.md`](../specs/acp-bridge.md).
 The current evidence and open checks are recorded in
 [`../specs/acp-bridge-phase1.md`](../specs/acp-bridge-phase1.md).
+
+## Troubleshooting permission cards
+
+The session log records each ACP permission card at INFO level using these shapes:
+
+```text
+ACP permission arrived id=<request-id> profile=<profile> kind=<tool-kind> options=<ordered-option-kinds> mode=<approval-mode>
+ACP permission settled id=<request-id> path=<answer-path> option=<chosen-kind-or-none> waited_ms=<milliseconds>
+```
+
+The answer path identifies an existing grant, an automatic approval mode, a person,
+a timeout, cancellation, a missing callback, or a malformed card. The lines omit
+command text, file paths, file contents, and option labels.

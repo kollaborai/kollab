@@ -19,7 +19,7 @@ describe("store app offline at launch (#2156)", () => {
   });
 
   it("offers Unpair This Phone on the offline screen with the offline erase copy", () => {
-    expect(storeMain).toMatch(/screen\(STORE_OFFLINE_MESSAGE, \{ retry: true, unpair: true \}\)/);
+    expect(storeMain).toMatch(/screen\(connectionText\(transport\), \{ retry: true, unpair: true, /);
     expect(loader).toMatch(/OFFLINE_UNPAIR_MESSAGE/);
     expect(loader).toMatch(/erasePhoneData\(false\)/);
   });

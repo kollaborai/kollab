@@ -1357,6 +1357,7 @@ class TerminalLLMChat:
         """
         manager = getattr(self, "permission_manager", None)
         options = list(request.options or ())
+        audit = getattr(request, "audit", {})
 
         def offered(kind: str) -> str | None:
             for option in options:
@@ -1371,6 +1372,7 @@ class TerminalLLMChat:
         if valid_operation and len(allow_once) == 1 and callable(has_grant) and has_grant(
             request.operation, request.workspace, request.profile
         ):
+            audit["path"] = "grant"
             return str(allow_once[0].get("optionId"))
 
 
@@ -1387,6 +1389,7 @@ class TerminalLLMChat:
             and request.operation.get("kind") == "edit"
         )
         if auto_once and allow_once:
+            audit["path"] = f"auto:{mode_name}"
             return str(allow_once[0].get("optionId"))
 
         def schedule_cancel() -> None:
@@ -1421,6 +1424,7 @@ class TerminalLLMChat:
             return None
         callback = getattr(manager, "_confirmation_callback", None)
         if callback is None:
+            audit["path"] = "no-callback"
             schedule_cancel()
             return None
         details = {
@@ -1452,16 +1456,23 @@ class TerminalLLMChat:
             details["turn_id"] = active.turn_id
             details["input_source"] = active.source
             details["thread_id"] = active.thread_id
+        audit["path"] = "person"
         try:
             decision = await callback(details)
-        except (asyncio.CancelledError, TimeoutError):
+        except asyncio.CancelledError:
+            audit["path"] = "cancelled"
+            return None
+        except TimeoutError:
+            audit["path"] = "timeout"
             return None
         except Exception:
+            audit["path"] = "cancelled"
             logger.exception("ACP permission confirmation failed")
             return None
         decision_details = getattr(decision, "confirmation_details", None) or {}
 
         if decision_details.get("acp_choice") == "cancel":
+            audit["path"] = "cancelled"
             schedule_cancel()
             return None
         allowed = bool(getattr(decision, "allowed", False))

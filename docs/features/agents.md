@@ -539,6 +539,8 @@ agent launcher. The page keeps the existing session open while the agent
 reconnects.
 
 `/restart` no longer clears the conversation. `/new` (alias `/clear`) does that.
+Starting a new chat also removes tools granted during the previous chat, while
+keeping the tools allowed by the active agent type.
 A window started with `--no-daemon` has no daemon to replace: `/restart` there
 says so and changes nothing; quit and start Kollab again. An agent started
 before `/restart` existed answers that it is too old to restart itself. The web
@@ -658,3 +660,7 @@ button beside Remove. Edit removes it from the queue and puts its text in the
 message box, below any existing draft. Messages with images cannot be edited
 this way. If the message has already started, the draft stays unchanged and the
 queue shows an error.
+
+When a saved conversation is resumed or branched, Kollab rebuilds the agent's
+system instructions from its current configuration. The restored instructions
+remain part of the model context through compaction and stay hidden from chat.

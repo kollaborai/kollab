@@ -103,20 +103,17 @@ import { MobileDrawerHandles } from "@/components/shell/MobileDrawerHandles";
 import {
   engineApi,
   type EngineApi,
-  ApiError,
   type AgentBundleEntry,
   type AgentNetwork,
   type OfflineAgent,
   type AgentPoolEntry,
   type LiveAgent,
   type NetworkAgent,
-  DEFAULT_SLASH_COMMANDS,
   errorText,
   isAgentTooOld,
   type Loadout,
   type ModelChoice,
   type Profile,
-  type SlashCommand,
   type Session,
 } from "./api";
 import { applyModelChoice, pickLabel, runningKey, stateAfterPick } from "@/components/shell/model-choice";
@@ -131,11 +128,12 @@ import {
   pluginViewAvailable,
   pluginViewGone,
 } from "@/plugins/surfaces";
-import { VoiceRoomProvider } from "./voice/voice-room";
+import { useVoiceFace, VoiceRoomProvider } from "./voice/voice-room";
 import { agentName, sessionHeading } from "@/utils/session-display";
 import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
 import { startBackgroundPoll } from "@/hooks/background-poll";
+import { useCommandCatalog } from "@/hooks/use-command-catalog";
 import { useHiddenAgents } from "@/hooks/use-hidden-agents";
 import { useSidebarOrder } from "@/hooks/use-sidebar-order";
 import { useSharedDock } from "@/hooks/use-shared-dock";
@@ -460,64 +458,17 @@ function RuntimeShell({
   ) : composerNotice;
   // The agent's latest todo list, for the card under the session panel: the last block of the agent's own text.
   const todo = useMemo(() => latestTodoBlock(store.rows), [store.rows]);
-  const [commandCatalog, setCommandCatalog] = useState<{
-    sessionId: string;
-    status: "loading" | "ready" | "empty" | "unavailable" | "fallback";
-    commands: SlashCommand[];
-  }>({ sessionId: "", status: "loading", commands: [] });
-  const [commandCatalogRetry, setCommandCatalogRetry] = useState(0);
-  const catalogIsCurrent = commandCatalog.sessionId === session.session_id;
-  const commandCatalogStatus = catalogIsCurrent ? commandCatalog.status : "loading";
-  const welcomeCommand = DEFAULT_SLASH_COMMANDS.find((command) => command.name === "welcome");
-  const catalogIsAuthoritative = catalogIsCurrent &&
-    (commandCatalog.status === "ready" || commandCatalog.status === "fallback");
-  const commands = catalogIsAuthoritative
-    ? commandCatalog.commands
-    : welcomeCommand ? [welcomeCommand] : [];
-  const activity = threadActivityOf(store.rows, store.inputs, store.running, store.connection === "failed") ?? eventActivity;
+  const { status: commandCatalogStatus, commands, retry: retryCommands } = useCommandCatalog(api, session.session_id, store.connection);
+  const talks = useVoiceFace();
+  // The voice goes on after the text is done: until it ends the agent is talking.
+  const activity = talks === "speaking" ? talks
+    : threadActivityOf(store.rows, store.inputs, store.running, store.connection === "failed") ?? eventActivity ?? talks;
   const usageLabel = session.harness && session.acp_usage?.size !== undefined
     ? `${formatContextTokens(session.acp_usage.used ?? 0)}/${formatContextTokens(session.acp_usage.size)} Tokens${session.acp_usage.cost?.amount !== undefined ? ` · ${formatCost(session.acp_usage.cost)}` : ""}`
     : null;
 
   useEffect(() => onActivity(activity), [activity, onActivity]);
   useEffect(() => () => onActivity(null), [onActivity]);
-
-  useEffect(() => {
-    let mounted = true;
-    setCommandCatalog({ sessionId: session.session_id, status: "loading", commands: [] });
-    void api
-      .listCommands(session.session_id)
-      .then((result) => {
-        if (!mounted) return;
-        const source = result.commands ?? [];
-        const hasCommands = source.length > 0;
-        setCommandCatalog({
-          sessionId: session.session_id,
-          status: hasCommands ? "ready" : "empty",
-          commands: hasCommands
-            ? [
-                ...source.filter((command) => command.name.toLowerCase() !== "welcome"),
-                ...(welcomeCommand ? [welcomeCommand] : []),
-              ]
-            : [],
-        });
-      })
-      .catch((error: unknown) => {
-        if (!mounted) return;
-        if (error instanceof ApiError && error.status === 404 && error.message === "Not Found") {
-          setCommandCatalog({
-            sessionId: session.session_id,
-            status: "fallback",
-            commands: DEFAULT_SLASH_COMMANDS,
-          });
-          return;
-        }
-        setCommandCatalog({ sessionId: session.session_id, status: "unavailable", commands: [] });
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [session.session_id, commandCatalogRetry]);
 
   return (
     <MediaSessionProvider api={api} sessionId={session.session_id}>
@@ -556,7 +507,7 @@ function RuntimeShell({
                 bundles={roleBundles}
                 commands={commands}
                 commandCatalogStatus={commandCatalogStatus}
-                onRetryCommands={() => setCommandCatalogRetry((retry) => retry + 1)}
+                onRetryCommands={retryCommands}
                 onOpenPanel={onOpenSettings}
                 onOpenWelcome={onOpenWelcome}
                 attachmentsEnabled={

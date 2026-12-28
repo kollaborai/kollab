@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.36.0] - 2026-12-26
+## [0.36.0] - 2026-12-27
 
 ### Added
+- The paperclip in the phone app has **Take Photo** on phones whose picker comes without a camera (#3533)
+- Kollab now speaks ACP protocol v2 with adapters that support it, falls back to v1 for those that do not, and shows the negotiated version when a session is ready and in the Harness Models panel (#3429).
+- Web UI: a file an agent names in chat is now a link when it exists in the agent's folder. Clicking it opens the file
+  in the Code Editor, at the line when the message gives one (`src/app.ts:42`) (#3304).
+- Set a spend limit for an agent and see its chat cost in Session Controls (#2168)
+- Edit waiting text messages from the web and phone chat without losing an existing draft (#2166).
+- Kollab can ship built-in plugins with their own web screens. The build packages their web files, they can be
+  turned off like any other plugin, and another plugin cannot take a built-in plugin's name (#1673).
 - The relay can pass sealed notifications on to push services (#3535).
 - The Help menu has Support and Privacy Policy, and the phone app's first screen links to the privacy policy. Both open in
   your browser. (#3380)
@@ -23,6 +31,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web UI's Apps page has a Plugins section: each installed plugin with what it does, where it works and an on/off switch, plus Add Plugin and a link to Settings for the built-in plugins (#3070)
 
 ### Changed
+- The microphone in the message box is now the whole voice screen of the web UI: white is off, a ring shows the start and
+  the first download, green listens and glows with your voice, and grey with a line through it is muted. A press mutes,
+  the X beside it turns voice off, and the agent's face shows when it thinks and talks. The strip with status words and
+  timings above the message box is gone. When something goes wrong, one line says so with the button that fixes it, such
+  as Start Again, Use It Here or Allow Microphone (#3627).
+- Photos from the phone app are made smaller before they are sent, so a large photo arrives in seconds. A picture that is still too
+  large is refused with a clear message, and the text stays (#2167)
+- Voice sets itself up much faster, and speaks with VibeVoice from the start on a Mac with Apple silicon. Everything it
+  needs is downloaded at the same time and counted together, only for the engines you use: Whisper Base and Kokoro are
+  no longer downloaded for everybody. A connection that drops goes on by itself, a slow one is never cut off, models
+  you already have from Hugging Face are used, and voice says when the disk has too little space before it starts.
+  VibeVoice takes half the memory it did, and starts without the internet (#3004).
+- Refreshed the overview media for seven Learn topics (#2305).
 - Voice in the web UI waits longer while you think. A pause now ends your turn after 0.7 to 4 seconds instead of 0.5 to
   3, and voice learns from how you talk where in that range to wait. A sentence with a pause in it stays one message,
   also when the computer is busy (#3501).
@@ -39,6 +60,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reduce encrypted relay message overhead by reusing peer key agreement and avoiding redundant JSON parsing (#2062).
 
 ### Fixed
+- On a phone or tablet, an agent's chat opens also when your finger rests a little longer on the agent in the list.
+  Before, such a tap did nothing (#3693).
+- VibeVoice no longer reads out a piece of an audiobook in place of the answer. When it leaves its sentence, it notices in
+  less than a second, says "Sorry," and starts the sentence again (#3702).
+- A file opened at a line from the chat no longer stays at line 1 now and then, which happened mostly on a phone-sized
+  screen (#3697).
+- A file opened at a line, from the chat or from the search in the Code Editor, shows that line again when the
+  editor was already used. It opened at line 1 (#3690).
+- With the computer offline, the question before you unpair a phone now stays until you answer it. Before, it closed by itself after a few seconds (#3684).
+- In the phone app, the switches under **Settings > Security** turn off only after Face ID, Touch ID or the passcode.
+  While approvals ask for Face ID, so does a change to an approval mode that asks less often, such as Trust All (#3667).
+- Android no longer restores phone pairing data from backups or phone transfers; pair again after reinstalling or moving to a new phone (#3654).
+- On a phone or tablet, the keyboard stays closed when a chat, the model list or the folder list opens. It comes up when
+  you touch the text field (#3653).
+- Voice that you turn off and right back on stays on. The new talk was handed the one that was just ending, and ended with
+  it a moment later (#3642).
+- When the phone app locks, the lock now also covers the agent list, the settings and any other page that was open (#3630).
+- On a touch screen, the button that removes a picture no longer covers the picture above the message box (#3533)
+- In the web UI, a provider or a ChatGPT sign-in that was saved while the agent could not switch to it no longer ends in
+  an error. The form starts over and says what is still open, so nobody adds the same provider twice (#3490).
+- The model chosen while signing in with ChatGPT is saved with the sign-in. Before, the default one took its place. When a
+  project's own settings or the environment name another model for it, the form says which one runs. When only the model
+  cannot be saved, the sign-in still counts, and the form or `/login` says so (#3490).
+- A background agent with nothing to do uses much less of the processor: it no longer draws a screen nobody sees or looks for a keyboard it does not have (#3364).
+- Keep ChatGPT sign-in waiting through temporary connection failures and allow expired sign-ins to restart. (#3325)
+- Arrow keys on tabs and on Gem Studio's activity row no longer get lost when you press them quickly or the computer is
+  busy (#2709).
+- Tabs in the web UI are plain words with a highlighted line under the active one, in place of a gray capsule with a
+  raised pill (#2423).
+- A new chat starts without the cost and the size of the chat before it (#2168)
+- In the background, the web UI takes the list of agents that your computer already has when it is less than 5 seconds
+  old. Before, every open page asked for two new lists every 3 seconds, or every 15 on a phone. What you do yourself,
+  such as opening New Session or starting an agent, still gets a new list at once (#2161).
+- A message sent from the web UI while an ACP agent works now reaches it during the job. If the agent refuses the message, the job is stopped and the message starts next. Slash commands still wait for the job to end (#1653).
+- Chats with an ACP agent such as Claude Code or Codex now have Send Now. It passes the message into the running job, or stops the job and starts the message next when the agent takes no messages mid-job (#1102).
 - A chat started with New Chat is still there after its agent restarts, and an agent you open again shows its
   latest messages (#3592)
 - App Review phones now wait for the sample chat before connecting after a clean start (#3581).
