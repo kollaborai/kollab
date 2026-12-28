@@ -290,7 +290,7 @@ async def test_a_download_that_just_starts_ends_with_the_engine_too(web, page, c
     monkeypatch.setattr(voice_setup.VoiceClient, "bring", slow_start)
     await web.post("/voice/models/kokoro", json={})
     await computer.started("kokoro")
-    ending = asyncio.create_task(page.close())
+    ending = asyncio.create_task(page.computers.close())
     await asyncio.sleep(0)  # the download is told to stop before the engine holds its process
     told.set()
     await ending
