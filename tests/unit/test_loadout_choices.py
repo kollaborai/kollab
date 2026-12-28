@@ -374,12 +374,14 @@ async def test_switching_to_a_harness_answers_with_its_own_model_and_effort(monk
     harness = SimpleNamespace(active=True, advertised_config_options=lambda: options,
                               close=AsyncMock(), start=AsyncMock())
     profile = SimpleNamespace(name="codex-cli", get_provider=lambda: "acp")
+    selected = []
     state = LocalStateService.__new__(LocalStateService)
     state._event_bus = SimpleNamespace(get_service=lambda name: harness if name == "acp_orchestrator" else None)
     state._llm_service = None
     state._profile_activation_generation = 0
     state._profile_manager = SimpleNamespace(
-        get_profile=lambda name: profile, get_active_profile=lambda: profile, set_active_profile=lambda name: True)
+        get_profile=lambda name: profile, get_active_profile=lambda: profile,
+        set_active_profile=lambda name, persist=True: selected.append((name, persist)) or True)
 
     class Snapshot(SimpleNamespace):
         def to_dict(self):
@@ -389,6 +391,7 @@ async def test_switching_to_a_harness_answers_with_its_own_model_and_effort(monk
                         lambda p, is_active=False: Snapshot(model="saved-model", effort=""))
     snapshot = await state.set_active_profile("codex-cli")
     assert (snapshot.model, snapshot.effort) == ("live-model", "max")
+    assert selected == [("codex-cli", False)]
     harness.start.assert_awaited_once_with(profile)
 
 
