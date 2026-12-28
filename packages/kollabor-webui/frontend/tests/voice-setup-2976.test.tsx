@@ -244,6 +244,31 @@ describe("the ring at the top right", () => {
     expect(app.text()).not.toContain("Setting Up Voice");
   });
 
+  it("does not close under the pointer: on the ring it stays, and reached while it goes it comes back", async () => {
+    const app = await open(needed());
+    await act(async () => { app.setup.open(); });
+    await app.closeSettings();
+    const pointer = (type: string) => act(async () => {
+      app.ring()?.dispatchEvent(new MouseEvent(type, { bubbles: true, relatedTarget: document.body }));
+    });
+    await pointer("pointerover");
+    await after(3 * CARD_MS);
+    expect(app.text()).toContain("Setting Up Voice");
+    await pointer("pointerout");
+    await after(CARD_MS);
+    expect(app.text()).not.toContain("Setting Up Voice");
+    // The ring alone does not bring it back: that takes a press.
+    await pointer("pointerover");
+    expect(app.text()).not.toContain("Setting Up Voice");
+    // It fades for a moment, and the pointer can still get to it then.
+    await act(async () => { app.setup.hold(true); });
+    expect(app.text()).toContain("Setting Up Voice");
+    // Closed by the person, it stays closed.
+    await act(async () => { app.setup.setCard(false); });
+    await act(async () => { app.setup.hold(true); });
+    expect(app.text()).not.toContain("Setting Up Voice");
+  });
+
   it("stays when the person opened it", async () => {
     const app = await open(status());
     await press(app.ring());
