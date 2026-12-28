@@ -160,22 +160,53 @@ describe("hands taken by a tool (#2326)", () => {
 describe("Super Mode's second laptop (#2326)", () => {
   it("slides in beside the laptop already there, which stays solid", async () => {
     const { drawProps } = await import("../src/components/gems/gem-props");
-    const alphas: number[] = [];
-    const ctx = new Proxy({ globalAlpha: 1 } as Record<string | symbol, unknown>, {
-      get: (s, k) => (k in s ? s[k] : () => ({ addColorStop() {} })),
-      set: (s, k, v) => {
-        if (k === "globalAlpha") alphas.push(v as number);
-        s[k] = v;
-        return true;
+    const laptops: { x: number; alpha: number }[] = [];
+    let mirrored = false;
+    const stack: { mirrored: boolean; alpha: number }[] = [];
+    const state: Record<string | symbol, unknown> = { globalAlpha: 1 };
+    const ctx = new Proxy(state, {
+      get: (s, k) => {
+        if (k in s) return s[k];
+        if (k === "save") return () => stack.push({ mirrored, alpha: s.globalAlpha as number });
+        if (k === "restore") return () => {
+          const previous = stack.pop()!;
+          mirrored = previous.mirrored;
+          s.globalAlpha = previous.alpha;
+        };
+        if (k === "scale") return (x: number) => { if (x === -1) mirrored = !mirrored; };
+        if (k === "roundRect") return (x: number, _y: number, width: number, height: number) => {
+          // The laptop base is the only rounded rectangle with these dimensions.
+          if (width === 60 && Math.abs(height - 4.08) < 1e-9) {
+            const center = x + width / 2;
+            laptops.push({ x: mirrored ? 120 - center : center, alpha: s.globalAlpha as number });
+          }
+        };
+        return () => ({ addColorStop() {} });
       },
+      set: (s, k, v) => ((s[k] = v), true),
     });
-    const peak = (dual: number) => {
-      alphas.length = 0;
-      drawProps({ ctx, t: 5, since: 2, seed: 1, box: { x: 0, y: 0, s: 120 }, rgb: [120, 80, 200], desk: 1, deskSide: 1, dual, activity: "typing", still: false } as never);
-      return Math.max(...alphas);
+    const frame = (dual: number, laptopSide: number) => {
+      laptops.length = 0;
+      drawProps({ ctx, t: 5, since: 2, seed: 1, box: { x: 0, y: 0, s: 120 }, rgb: [120, 80, 200], desk: 1, deskSide: laptopSide, laptopSide, dual, activity: "typing", still: false } as never);
+      return [...laptops].sort((a, b) => a.x - b.x);
     };
-    expect(peak(0.019)).toBeCloseTo(1);
-    expect(peak(0.021)).toBeCloseTo(1);
+    for (const side of [1, -1]) {
+      for (const dual of [0.019, 0.021, 0.5, 1]) {
+        const drawn = frame(dual, side);
+        expect(drawn).toHaveLength(dual < 0.02 ? 1 : 2);
+        const offset = dual < 0.02 ? 0 : dual * 120 * 0.12;
+        const right = drawn[drawn.length - 1];
+        const left = drawn[0];
+        const first = side === 1 ? right : left;
+        expect(first.x).toBeCloseTo(side === 1 ? 104.4 + offset : 15.6 - offset);
+        expect(first.alpha).toBeCloseTo(1);
+        if (dual >= 0.02) {
+          const second = side === 1 ? left : right;
+          expect(second.x).toBeCloseTo(side === 1 ? 15.6 - offset : 104.4 + offset);
+          expect(second.alpha).toBeCloseTo(Math.min(1, dual * 1.5));
+        }
+      }
+    }
   });
 });
 
