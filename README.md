@@ -805,6 +805,7 @@ architecture guidance, see [AGENTS.md](https://github.com/kollaborai/kollab/blob
 - [Providers and Profiles](https://github.com/kollaborai/kollab/blob/main/docs/features/providers.md)
 - [Provider Reference](https://github.com/kollaborai/kollab/blob/main/docs/providers.md)
 - [Reasoning Effort](https://github.com/kollaborai/kollab/blob/main/docs/features/reasoning-effort.md)
+- [Spend Limit](https://github.com/kollaborai/kollab/blob/main/docs/features/spend-limit.md)
 - [Agent System](https://github.com/kollaborai/kollab/blob/main/docs/features/agents.md)
 - [ACP Agents](https://github.com/kollaborai/kollab/blob/main/docs/features/acp.md) — Claude Code and Codex as agents, Kollab inside Zed and other ACP clients
 - [Apps](https://github.com/kollaborai/kollab/blob/main/docs/features/apps.md)

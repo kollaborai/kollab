@@ -1,10 +1,9 @@
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import type { PanelAction, PanelField, PanelPicker, PanelRow } from "@/api";
-import { segmentedItem, segmentedTab, segmentedTrack } from "@/components/ui/segmented";
+import { segmentedItem, segmentedTrack } from "@/components/ui/segmented";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { cn } from "@/lib/utils";
 import { FieldRenderer, fieldValue, nextDraft, type Draft } from "./FieldRenderer";
 import { PanelSummary } from "./PanelSummary";
 import { PickerList } from "./PickerList";
@@ -146,13 +145,17 @@ export function NetworkPanel({
   onToolbarAction: (action: PanelAction) => void;
   onControlChange: (field: PanelField, value: unknown, resetDraft?: boolean) => void;
 }) {
+  const [openingKnocks, setOpeningKnocks] = useState(false);
+  useEffect(() => {
+    if (section === "knocks" || !busy) setOpeningKnocks(false);
+  }, [busy, section]);
   const controls = rootPanel.controls ?? [];
   const toolbar = rootPanel.toolbar_actions ?? [];
   const trust = controls.find((field) => field.path === "level" && field.type === "dropdown");
   const deviceName = controls.find((field) => field.path === "name" && field.type === "text_input");
   const canAccess = Boolean(controls.length || rootPanel.rows.length || toolbar.some((action) => action.id === "new_code"));
   const canKnock = panel.panel === "connect-knocks" || toolbar.some((action) => action.id === "knocks");
-  const activeSection = section === "access" && !canAccess ? "overview" : section;
+  const activeSection = openingKnocks ? "knocks" : section === "access" && !canAccess ? "overview" : section;
   const accessPanel: PanelPicker = {
     ...rootPanel,
     summary: undefined,
@@ -161,12 +164,19 @@ export function NetworkPanel({
     toolbar_actions: toolbar.filter((action) => action.id === "new_code"),
   };
   return (
-    <Tabs value={activeSection} onValueChange={(next) => onSectionChange(next as NetworkSection)} className="min-w-0 gap-4">
-      <TabsList aria-label="Network sections" className={cn(segmentedTrack, "h-auto justify-start")}>
-        <TabsTrigger className={segmentedTab} value="overview" disabled={busy}>Overview</TabsTrigger>
-        <TabsTrigger className={segmentedTab} value="access" disabled={busy || !canAccess}>Access</TabsTrigger>
-        {devices ? <TabsTrigger className={segmentedTab} value="devices" disabled={busy}>Devices</TabsTrigger> : null}
-        <TabsTrigger className={segmentedTab} value="knocks" disabled={busy || !canKnock}>Knocks</TabsTrigger>
+    <Tabs
+      value={activeSection}
+      onValueChange={(next) => {
+        if (next === "knocks" && section !== "knocks") setOpeningKnocks(true);
+        onSectionChange(next as NetworkSection);
+      }}
+      className="min-w-0 gap-4"
+    >
+      <TabsList aria-label="Network sections" className="h-auto max-w-full justify-start overflow-x-auto">
+        <TabsTrigger value="overview" disabled={busy && activeSection !== "overview"}>Overview</TabsTrigger>
+        <TabsTrigger value="access" disabled={busy && activeSection !== "access" || !canAccess}>Access</TabsTrigger>
+        {devices ? <TabsTrigger value="devices" disabled={busy && activeSection !== "devices"}>Devices</TabsTrigger> : null}
+        <TabsTrigger value="knocks" disabled={busy && activeSection !== "knocks" || !canKnock}>Knocks</TabsTrigger>
       </TabsList>
       <TabsContent value="overview" className="min-w-0 space-y-4">
         {rootPanel.notice ? <p className="rounded-xl bg-foreground/[0.035] px-3.5 py-2.5 text-sm break-words">{rootPanel.notice}</p> : null}

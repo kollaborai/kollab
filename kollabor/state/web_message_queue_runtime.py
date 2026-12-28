@@ -96,6 +96,27 @@ def _attachment_resolver(
     return resolve
 
 
+def _joins_turn(batch: Any) -> bool:
+    """Whether every message of a batch may join a running turn.
+
+    Commands, room posts and goal replies each need a turn of their own.
+    """
+    for item in batch.items:
+        try:
+            envelope = json.loads(item.payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return False
+        if (
+            not isinstance(envelope, dict)
+            or not isinstance(envelope.get("text"), str)
+            or envelope["text"].lstrip().startswith("/")
+            or "room_prompt" in envelope
+            or "goal_reply_id" in envelope
+        ):
+            return False
+    return True
+
+
 @dataclass(slots=True)
 class WebMessageQueueRuntime:
     """Daemon-lifetime queue state and one bounded dispatcher supervisor.
@@ -819,6 +840,18 @@ class WebMessageQueueRuntime:
             )
         return value is True
 
+    def _can_handle_plain_input_during_turn(self) -> bool:
+        """Whether an ACP turn can steer or stop for a direct plain input (#1653)."""
+        can_handle = getattr(
+            getattr(self.state_service, "_llm_service", None),
+            "can_handle_plain_queue_input_during_active_turn",
+            None,
+        )
+        return callable(can_handle) and can_handle() is True
+
+    def _must_wait_for_turn(self) -> bool:
+        return self._is_processing() and not self._can_handle_plain_input_during_turn()
+
     async def _current_identity(self) -> ConversationIdentity | None:
         reader = getattr(self.state_service, "get_conversation_identity", None)
         if not callable(reader):
@@ -842,10 +875,10 @@ class WebMessageQueueRuntime:
                 logger.exception("WebUI queue supervisor pass failed closed")
 
     async def _dispatch_known_scopes(self) -> None:
-        if not self.dispatch_available or self._is_processing():
+        if not self.dispatch_available or self._must_wait_for_turn():
             return
         for binding in await self.registry.known_scopes():
-            if self._closing or self._is_processing():
+            if self._closing or self._must_wait_for_turn():
                 return
             await self._dispatch_scope(binding, batch_id=None, send_now=False)
 
@@ -864,7 +897,7 @@ class WebMessageQueueRuntime:
             identity = await self._current_identity()
             if identity is None or identity.uid != binding.conversation_uid:
                 return {"status": WorkerStatus.NOT_SENT.value, "accepted": False}
-            if not send_now and self._is_processing():
+            if not send_now and self._must_wait_for_turn():
                 return {"status": WorkerStatus.BUSY.value, "accepted": False}
             async with self.registry.acquire_existing_scope(binding) as queue:
                 if queue is None:
@@ -912,7 +945,14 @@ class WebMessageQueueRuntime:
                 try:
                     last_result: WorkerBatchResult | None = None
                     for batch in batches:
-                        if not send_now and self._is_processing():
+                        if (
+                            not send_now
+                            and self._is_processing()
+                            and not (
+                                self._can_handle_plain_input_during_turn()
+                                and _joins_turn(batch)
+                            )
+                        ):
                             break
                         bus = getattr(self.state_service, "_event_bus", None)
                         get_service = getattr(bus, "get_service", None)

@@ -220,7 +220,8 @@ def test_a_missing_program_is_logged_with_the_places_searched(internet, tmp_path
 def test_a_failed_package_install_never_shows_the_command(internet, tmp_path, monkeypatch):
     internet.served["/uv"] = body = archive({"uv": '#!/bin/sh\n[ "$1" = --version ]\n'})
     internet.pins["uv"]["builds"][tools.system()].update(size=len(body), sha256=hashlib.sha256(body).hexdigest())
-    monkeypatch.setattr(bootstrap, "manifest", lambda: {"runtime": ["speech==1"]})
+    packages = {"runtime": ["speech==1"], "runtime_imports": "", "runtime_size": {"download": 1, "installed": 1}}
+    monkeypatch.setattr(bootstrap, "setup_parts", lambda preferences: {"support": (packages, {})})
     monkeypatch.setattr(sys, "argv", ["bootstrap", "--root", str(tmp_path / "voice")])
     with contextlib.suppress(subprocess.SubprocessError):
         bootstrap.main()

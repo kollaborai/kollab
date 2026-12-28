@@ -1,7 +1,7 @@
 ---
 title: "PhoneLink"
 created: 2026-10-20
-modified: 2026-12-12
+modified: 2026-12-25
 status: active
 ---
 # PhoneLink
@@ -30,10 +30,23 @@ respects the safe areas on every screen edge. Pinch zoom stays enabled. The
 HTTP terminal fallback pauses its long poll while the page is hidden or its
 terminal view is not selected, then resumes when it is visible again.
 
+A photo that is attached in the phone app is redrawn before it is sent: at most 2048
+pixels on its long side, as JPEG. A picture of at most 2048 pixels and 1 MB goes as it
+is, and so does a GIF. A picture that is still above 6 MB is not added, and the message
+box says so. On a computer, pictures are sent unchanged.
+
 The computer and its engine must remain running and online. The selected
 `/connect` directory must serve the PhoneLink browser portal. Source support is
 not a claim that a public directory has been updated: the app checks its
 capability endpoint before offering a QR code.
+
+Without a connection, the native phone app says what is missing: `No internet on this phone.`,
+`Can't reach kollabor.ai. Trying again…` with the name of the relay in use, or `Your computer is
+offline or asleep.` It keeps trying the same relay, never another one. Saved chats stay readable,
+and the line goes away when the connection is back.
+
+The text about kollabor.ai links to https://kollaborai.github.io/status/, which runs on GitHub (repository
+`kollaborai/status`) and stays up when kollabor.ai does not. A relay of your own has no such link.
 
 The native phone app checks the status endpoint for a fresh online invite. A
 saved directory opens the bundled loader directly, so its signature-verified
@@ -41,6 +54,8 @@ cached app can start without a network connection. The status response allows
 cross-origin reads and is never cached. The portal sends the loader compressed
 when the browser supports it. A matching content revision lets the browser cache
 the loader immutably; the portal page itself is never cached.
+
+In the phone app, pinned agents appear first and each project lists the most recently active agent first. The order stays still while the list is open and updates the next time it opens, or when an always-open tablet app returns to the foreground.
 
 ## PhoneLink contract
 
@@ -260,6 +275,9 @@ served by the computer ([390](../screenshots/phone-access/phonelink-app-390.png)
   new invitation (a new room) is created.
 - The downgrade check is per phone: the signed serial must not go down. After
   reinstalling an older Kollab, link the phone again.
+- In the store app, **Settings > Security** keeps somebody who holds the phone out of the chats and the approvals.
+  Turning one of its two switches off needs Face ID, Touch ID, the fingerprint or the passcode, and so does a looser
+  approval mode while approvals ask. The terminal of an open, unlocked app is not covered: it runs what is typed.
 
 Verification: `tests/unit/test_phone_link_app.py` (signature, tampered bundle,
 wrong key, path confinement, last seen), `frontend/tests/phone-app-verify.test.ts`
@@ -313,6 +331,48 @@ bundle, not the browser WebUI build.
 Store builds do not load web plugin parts (#1203), since those are executable
 code served by the computer. Data available through the existing engine API
 continues to work.
+
+### Notifications
+
+**Settings > Notifications** in the phone app asks the paired computer to tell
+this phone what its agents do while Kollab is closed (#3534). Only an app version
+that can receive notifications shows the page. No released version can yet: the
+iPhone part is #3536, the Android part is #3537. The relay must be able to reach
+Apple or Google (#3535); with any other relay the page says so.
+
+A notification comes in two cases:
+
+- An agent finished a turn that a person started on a phone. A turn that a person
+  started at the computer counts when nobody sent, approved or stopped anything
+  at the computer in the last two minutes. A turn that another agent, a goal, a
+  schedule or a voice call started never counts, and neither does one that was
+  stopped or ended with an error.
+- An agent asked for approval and nobody answered for ten seconds.
+
+A chat sends at most one in 30 seconds, and a newer one replaces one that still
+waits. With **Show What It Says** off, a notification has only the agent's name
+and `Finished` or `Needs approval`. Every paired phone has its own switches.
+
+The computer follows the chats its engine has open, which are all chats opened in
+the web UI or on a phone. It does not follow an agent that only runs in a
+terminal, and it says nothing about a turn that was running while the engine
+restarted.
+
+The page sends the phone's push token and a key of 32 random bytes to the computer
+inside the encrypted PhoneLink session (`PUT /phonelink/notifications`). The
+computer keeps them with the phone's pairing and deletes them with it. It seals
+each notification with that key, so the relay, Apple and Google cannot read it, and
+hands it to the relay on the connection it keeps for this phone. Without that
+connection a notification waits, for at most five minutes.
+
+The sealed text is AES-256-GCM without associated data: base64 of the 12-byte nonce,
+the ciphertext and its tag. An example for the two apps to test against, with the
+key `00` to `1f`, the nonce `00` to `0b` and the compact JSON
+`{"v":1,"title":"Lapis","body":"Finished: Fixed the login test.","session":"sess_1","kind":"finished"}`:
+
+```text
+AAECAwQFBgcICQoLPCCgOf/U7jn5KOPn1MtCT8+3912DWXNeWgiB/D9TIvRofsePx6R2olTiFpXt4whMhjxA4TWxyrQf409qbM3XwtJPowmguEkPPm6IHYr8fbcJqOVAHQo9DN/HvKoRntD+o509xNl7/vr94umPKRWDtKiNEVH9
+```
 
 ## Make the WebUI reachable on the home network
 

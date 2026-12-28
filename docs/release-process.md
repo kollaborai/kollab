@@ -176,6 +176,9 @@ unsigned compilation rehearsals. Rehearsal and release artifacts are retained
 for three days. Android currently targets API 37 and uses NDK 29.0.14206865;
 the job checks every bundled native library's ELF `PT_LOAD` alignment and fails
 below 16 KB.
+If iOS cannot acquire a hosted runner, the mobile retry workflow waits five
+minutes and retries unstarted failed jobs, up to three attempts. It does not
+retry started jobs or pull requests that have closed or changed head.
 
 ### GitHub Actions secrets
 

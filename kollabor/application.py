@@ -1257,13 +1257,7 @@ class TerminalLLMChat:
             self.event_bus.register_service("startup_ready", self._startup_ready)
 
             # Create event-driven render loop EARLY (before heavy init)
-            self.render_loop = EventDrivenRenderLoop(
-                render_callback=self._render_callback,
-                input_callback=self._input_callback,
-                target_fps=20.0,  # Periodic renders for animations
-                input_poll_rate=100.0,  # 100Hz input polling
-                name="MainRenderLoop",
-            )
+            self.render_loop = self._create_render_loop()
             logger.info("Event-driven render loop created")
 
             # Wire render loop to renderer for script widget refresh triggers
@@ -1363,6 +1357,7 @@ class TerminalLLMChat:
         """
         manager = getattr(self, "permission_manager", None)
         options = list(request.options or ())
+        audit = getattr(request, "audit", {})
 
         def offered(kind: str) -> str | None:
             for option in options:
@@ -1377,6 +1372,7 @@ class TerminalLLMChat:
         if valid_operation and len(allow_once) == 1 and callable(has_grant) and has_grant(
             request.operation, request.workspace, request.profile
         ):
+            audit["path"] = "grant"
             return str(allow_once[0].get("optionId"))
 
 
@@ -1393,6 +1389,7 @@ class TerminalLLMChat:
             and request.operation.get("kind") == "edit"
         )
         if auto_once and allow_once:
+            audit["path"] = f"auto:{mode_name}"
             return str(allow_once[0].get("optionId"))
 
         def schedule_cancel() -> None:
@@ -1427,6 +1424,7 @@ class TerminalLLMChat:
             return None
         callback = getattr(manager, "_confirmation_callback", None)
         if callback is None:
+            audit["path"] = "no-callback"
             schedule_cancel()
             return None
         details = {
@@ -1458,16 +1456,23 @@ class TerminalLLMChat:
             details["turn_id"] = active.turn_id
             details["input_source"] = active.source
             details["thread_id"] = active.thread_id
+        audit["path"] = "person"
         try:
             decision = await callback(details)
-        except (asyncio.CancelledError, TimeoutError):
+        except asyncio.CancelledError:
+            audit["path"] = "cancelled"
+            return None
+        except TimeoutError:
+            audit["path"] = "timeout"
             return None
         except Exception:
+            audit["path"] = "cancelled"
             logger.exception("ACP permission confirmation failed")
             return None
         decision_details = getattr(decision, "confirmation_details", None) or {}
 
         if decision_details.get("acp_choice") == "cancel":
+            audit["path"] = "cancelled"
             schedule_cancel()
             return None
         allowed = bool(getattr(decision, "allowed", False))
@@ -4061,6 +4066,22 @@ class TerminalLLMChat:
             import traceback
 
             logger.error(f"AltView commands traceback: {traceback.format_exc()}")
+
+    def _create_render_loop(self) -> EventDrivenRenderLoop:
+        """Create the main render loop.
+
+        A detached process has no screen: it draws when something changes, not on a
+        timer, and it only looks five times a second whether it should stop (#3364).
+        """
+        detached = bool(getattr(self.args, "detached", False))
+        return EventDrivenRenderLoop(
+            render_callback=self._render_callback,
+            input_callback=self._input_callback,
+            target_fps=20.0,  # Periodic renders for animations
+            input_poll_rate=5.0 if detached else 100.0,
+            render_on_timer=not detached,
+            name="MainRenderLoop",
+        )
 
     async def _render_callback(self, delta_time: float, trigger) -> bool:
         """Render callback for event-driven loop.

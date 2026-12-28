@@ -36,6 +36,7 @@ export const browserSuites = Object.freeze([
   { name: "turn-settle", script: "tests/acceptance/turn-settle.browser.mjs" },
   { name: "composer-clear", script: "tests/acceptance/composer-clear-1617.browser.mjs" },
   { name: "composer-touch-slot", script: "tests/acceptance/composer-touch-slot-1908.browser.mjs" },
+  { name: "chat-file-links", script: "tests/acceptance/chat-file-links-3304.browser.mjs" },
   { name: "chat-follow", script: "tests/acceptance/chat-follow-2035.browser.mjs" },
   { name: "failed-turn-label", script: "tests/acceptance/failed-turn-label-2043.browser.mjs" },
   { name: "failed-turn-error", script: "tests/acceptance/failed-turn-error-2040.browser.mjs" },
@@ -44,6 +45,7 @@ export const browserSuites = Object.freeze([
   { name: "issue-2410-hats", script: "tests/issue-2410-hats.browser.mjs" },
   { name: "empty-chat-3043", script: "tests/issue-3043-empty-chat.browser.mjs" },
   { name: "code-phone-3427", script: "tests/acceptance/code-phone-3427.browser.mjs" },
+  { name: "voice-microphone-3627", script: "tests/acceptance/voice-microphone-3627.browser.mjs" },
 ]);
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -334,6 +336,7 @@ export async function runBrowserSuites({
     };
     try {
       await writeFile(path.join(suiteArtifacts, "output.log"), output.toString("utf8"));
+      if (result.ok) await rm(path.join(suiteArtifacts, "open-pages"), { recursive: true, force: true });
     } finally {
       await cleanupWorkerHome(home);
     }

@@ -3,9 +3,11 @@ import { HoverCard as HoverCardPrimitive } from "radix-ui";
 import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile";
 import {
   CategoryFilled,
+  CloseCircleFilled,
   Code1Filled,
   CodeFilled,
   CpuFilled,
+  DollarCircleFilled,
   ElectricityFilled,
   EyeSlashFilled,
   GalleryFilled,
@@ -15,6 +17,7 @@ import {
   MessageTextFilled,
   EraserFilled,
   Microphone2Filled,
+  MicrophoneSlashFilled,
   PeopleFilled,
   Profile2userFilled,
   RoutingFilled,
@@ -91,6 +94,12 @@ export const MENU_CARDS = {
     icon: ShieldSlashFilled,
     color: "#f59e0b",
   },
+  spendLimit: {
+    title: "Spend Limit",
+    description: "The most this agent may spend in one chat. It pauses there until you raise the limit.",
+    icon: DollarCircleFilled,
+    color: MENU_COLORS.session,
+  },
   mcp: {
     title: "MCP Servers",
     description: "The MCP servers this agent can use and whether each one is connected. The count is connected out of total.",
@@ -158,17 +167,29 @@ export const MENU_CARDS = {
     icon: MessageQuestionFilled,
     color: MENU_COLORS.view,
   },
-  // The composer's mic, in its two states.
-  voiceStart: {
-    title: "Start Voice",
-    description: "Talk to this agent instead of typing. The microphone on the computer running Kollab listens and sends what you say to this chat.",
+  // The composer's microphone and its X: what a press does now. The Talk card also says where the voice goes.
+  voiceTalk: {
+    title: "Talk",
+    description: "Talk instead of typing.",
     icon: Microphone2Filled,
     color: MENU_COLORS.session,
   },
-  voiceStop: {
-    title: "Stop Listening",
-    description: "Turns voice off for this chat and lets go of the microphone. Typing works the whole time.",
+  voiceMute: {
+    title: "Mute",
+    description: "Kollab hears you now.",
     icon: Microphone2Filled,
+    color: MENU_COLORS.session,
+  },
+  voiceUnmute: {
+    title: "Unmute",
+    description: "Kollab cannot hear you now.",
+    icon: MicrophoneSlashFilled,
+    color: MENU_COLORS.session,
+  },
+  voiceOff: {
+    title: "Turn Voice Off",
+    description: "You can keep typing.",
+    icon: CloseCircleFilled,
     color: MENU_COLORS.session,
   },
 } as const satisfies Record<string, MenuCard>;
