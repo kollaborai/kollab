@@ -58,7 +58,6 @@ MessageHandler (kollabor/llm/message_handler.py)
 SessionManager (kollabor/llm/session_manager.py, ~204 lines)
   Session lifecycle:
     - initialize_conversation()  build system prompt, log first message
-    - restart_session()          end current, start fresh
     - set_conversation_context() set version/plugins/provider on logger
 
 QueueProcessor (packages/kollabor-agent/src/kollabor_agent/queue_processor.py, ~1286 lines)
@@ -293,29 +292,13 @@ Pipeline Flow: Session Restart
 
 Triggered by /clear or programmatic restart.
 
-  SessionManager.restart_session()
+  LocalStateService.restart_session()
     |
-    +-- logger.log_conversation_end()
-    |     writes JSONL: type="conversation_end" with summary
-    |
-    +-- conversation_manager.save_conversation() (if enabled)
-    |
-    +-- generate new session_id
-    |
-    +-- logger.reset_session(new_session_id)
-    |     clears: message_count, start_time, thread_uuid
-    |     creates new session file path
-    |
-    +-- conversation_manager.reset_session(new_session_id)
-    |
-    +-- api_service.set_session_id(new_session_id)
-    |
-    +-- conversation_history.clear()
-    |   prompt_builder.build() -> new system prompt
-    |   conversation_history.append(system_message)
-    |
+    +-- revoke tools granted outside the active agent scope
+    +-- conversation_manager.clear_conversation()
+    +-- move history to the new session id
+    +-- LLMService._initialize_conversation()
     +-- logger.log_conversation_start()
-    |     writes JSONL: type="conversation_metadata" (new session file)
     |
     v
   Fresh session ready.
@@ -416,13 +399,11 @@ Complete Flow Diagram
   [session restart (/clear)]
          |
          v
-  SessionManager.restart_session()
+  LocalStateService.restart_session()
          |
-         +-- JSONL: conversation_end
-         +-- reset logger (new session file)
-         +-- clear history
-         +-- JSONL: user (new system prompt)
-         +-- JSONL: conversation_metadata
+         +-- revoke chat-specific tool grants
+         +-- clear conversation and move history to new session
+         +-- initialize prompt and log conversation start
          |
          v
   [fresh session ready]
@@ -467,13 +448,6 @@ Gaps and Inconsistencies
       log_system_message(). This means XML tool results cannot be
       linked back to specific tool invocations in the JSONL.
 
-  [7] Duplicate conversation_end entries possible
-      If shutdown() is called after restart_session() has already
-      logged a conversation_end, and the new session also gets a
-      conversation_end on its own shutdown, the file contains two
-      conversation_end entries. The session_parser handles this by
-      taking the last one, but it's not clean.
-
   [8] file_interactions tracking is incomplete
       The conversation_logger tracks file_interactions but nothing
       in the pipeline actually populates it. The conversation_end
@@ -497,7 +471,6 @@ Source File Index
   kollabor/llm/session_manager.py (~204 lines)
     Session lifecycle management
     initialize_conversation() at line ~56
-    restart_session() at line ~105
 
   packages/kollabor-agent/src/kollabor_agent/queue_processor.py (~1286 lines)
     LLM turn execution and tool processing
