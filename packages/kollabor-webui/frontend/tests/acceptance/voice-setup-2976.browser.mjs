@@ -105,6 +105,7 @@ try {
     };
 
     try {
+      await page.clock.install();
       await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
       await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
       await button("Talk").waitFor();
@@ -136,15 +137,23 @@ try {
       const corner = await button("Close").evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ x, y }) => ({ x, y })));
       await button("Close").nth(corner.indexOf([...corner].sort((a, b) => a.y - b.y)[0])).click();
       await card.getByText("Setting Up Voice").waitFor();
+      await page.mouse.move(1, size.height / 2); // on a phone the ring is where the X was
       await card.waitFor({ state: "detached", timeout: 15_000 });
       await button("Voice setup").click();
       await page.getByText("2.2 of 5.0 GB").waitFor();
 
-      // Closed: the card shows where it went, and the microphone has the ring too.
-      await page.getByRole("contentinfo").getByRole("button", { name: "Close" }).click().catch(() => button("Close").last().click());
+      // Closed: the card shows where it went, and the microphone has the ring too. It never closes under the pointer.
+      // The page's clock stands still meanwhile: on a busy computer the pointer can take longer than the card's time.
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1));
+      await button("Close").last().click();
       await card.getByText("Setting Up Voice").waitFor();
       await inside(card, "the card");
-      await card.hover();
+      for (const [held, what] of [[ring, "the ring"], [card, "the card"]]) {
+        await held.hover();
+        await page.clock.fastForward(20_000);
+        assert.equal(await card.getAttribute("data-state"), "open", `${where}: the card stays while the pointer is on ${what}`);
+      }
+      await page.clock.resume();
       const at = await inside(ring, "the ring");
       assert.ok(at.y < 80 && at.x > size.width / 2, `${where}: the ring is at the top right`);
       const drawn = await ring.locator(".voice-ring").boundingBox();
