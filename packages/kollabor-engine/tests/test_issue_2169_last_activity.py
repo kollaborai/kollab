@@ -105,11 +105,15 @@ async def test_list_sessions_stamps_local_discovered_and_offline(tmp_path, monke
     monkeypatch.setattr(sessions, "_network_view", lambda network: {})
     monkeypatch.setattr(sessions, "merge_view_and_memberships", lambda network: network)
     monkeypatch.setattr(sessions, "_mark_local_network_agents", lambda network, registry, pool: network)
-    monkeypatch.setattr(sessions, "_offline_agents", lambda found, registry: [{"identity": "away", "last_ran": 42}])
+    monkeypatch.setattr(
+        sessions,
+        "_offline_agents",
+        lambda found, registry: [{"identity": "away", "workspace": str(tmp_path), "last_ran": 42}],
+    )
     result = await sessions.list_sessions()
     assert [r["last_activity"] for r in result["sessions"]] == [1767225600, 1767225600]
     assert result["discovered"][0]["last_activity"] == 1767225600
-    assert result["offline"][0]["last_activity"] == 42
+    assert result["offline"][0]["last_activity"] is None
 
     async def history():
         return {"history": await read_history_from_disk_async(folder, "conversation")}
