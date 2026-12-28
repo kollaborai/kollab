@@ -21,6 +21,9 @@ Open **Settings > Providers** to see saved Providers. The list groups them under
 including its connection type, model catalog or ACP information, and available
 edit, connection-check, and remove actions. Removing a Provider also removes
 Profiles that use it after confirmation.
+Removal also clears the saved provider and its stored key from personal settings
+and the current project's provider settings. If a settings file cannot be
+updated, removal reports a failure.
 
 Select **Add Provider** to open the three steps:
 
