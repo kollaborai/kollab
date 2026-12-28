@@ -19,13 +19,14 @@ from kollabor_config import hub_paths, local_ipc
 @pytest.mark.parametrize("platform", ["nt", "posix"])
 def test_socket_root_uses_the_platform(monkeypatch, tmp_path, platform):
     profile = tmp_path / "profile [test]"
-    monkeypatch.setattr(hub_paths, "os", SimpleNamespace(name=platform))
+    getuid = getattr(os, "getuid", lambda: 1000)
+    monkeypatch.setattr(hub_paths, "os", SimpleNamespace(name=platform, getuid=getuid))
     monkeypatch.setattr(Path, "home", lambda: profile)
 
     expected = (
         profile / ".kollab" / "hub-sockets"
         if platform == "nt"
-        else Path("/tmp/kollabor-hub")
+        else Path(f"/tmp/kollabor-hub-{getuid()}")
     )
     assert hub_paths.hub_socket_root() == expected
     assert not profile.exists()
