@@ -16,7 +16,7 @@
 # E2E_KEEP=1 leaves them up for a look. Never run with bash -x (join codes).
 set -uo pipefail
 : "${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY}"
-export OPENROUTER_MODEL="${OPENROUTER_MODEL:-deepseek/deepseek-v4.1-flash-1017}"
+export OPENROUTER_MODEL="${OPENROUTER_MODEL:-deepseek/deepseek-v4.1-flash-1214}"
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 KS="$REPO/tests/docker/kill_switch"
 IMG=kollab-killswitch:dev NET=e2e-net SUBNET=10.231.79.0/24
