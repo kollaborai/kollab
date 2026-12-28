@@ -16,7 +16,10 @@ def test_sandbox_denies_only_listing_both_hub_roots():
     cmd = ui_stack.sandbox_cmd()
     assert cmd[:2] == ["/usr/bin/sandbox-exec", "-p"]
     rule = cmd[2]
-    for root in ("/private/tmp/kollabor-hub", "/private/tmp/kollabor-hub-dev"):
+    uid = getattr(os, "getuid", lambda: 1000)()
+    for root in ("/private/tmp/kollabor-hub", "/private/tmp/kollabor-hub-dev",
+                 f"/private/tmp/kollabor-hub-{uid}",
+                 f"/private/tmp/kollabor-hub-dev-{uid}"):
         assert f'(deny file-read-data (literal "{root}"))' in rule
     assert "(subpath " not in rule
 
