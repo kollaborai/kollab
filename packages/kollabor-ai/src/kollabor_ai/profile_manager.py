@@ -2842,7 +2842,8 @@ class ProfileManager:
             # Hold both locks across the collision check and writes. Otherwise a
             # project collision could leave a new shared profile behind.
             with ExitStack() as locks:
-                for path in (global_path, local_path) if use_local else (global_path,):
+                paths = (global_path, local_path) if use_local else (global_path,)
+                for path in sorted(paths, key=lambda item: str(item.resolve())):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     locks.enter_context(locked_file(path.with_name(f"{path.name}.lock"), private=True))
                 if new and use_local:
