@@ -448,9 +448,6 @@ Gaps and Inconsistencies
       log_system_message(). This means XML tool results cannot be
       linked back to specific tool invocations in the JSONL.
 
-  [7] Duplicate conversation_end entries possible
-      Shutdown logs a conversation_end for the active session.
-
   [8] file_interactions tracking is incomplete
       The conversation_logger tracks file_interactions but nothing
       in the pipeline actually populates it. The conversation_end
