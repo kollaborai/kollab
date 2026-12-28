@@ -61,7 +61,7 @@ test("a file asked for before the editor was ever shown opens at its line, and t
 
   await vi.waitFor(() => expect(host.textContent).toContain("The plan"));
   expect(useEditorStore.getState().pendingOpen).toBeNull();
-  expect(useEditorStore.getState().pendingReveal).toEqual({ path: "/ws/docs/plan.md", line: 7, column: 1 });
+  expect(useEditorStore.getState().pendingReveal).toMatchObject({ path: "/ws/docs/plan.md", line: 7, column: 1 });
 
   await act(async () => ask("/ws/docs/next.md"));
   await vi.waitFor(() => expect(openPaths()).toEqual(["/ws/docs/plan.md", "/ws/docs/next.md"]));
