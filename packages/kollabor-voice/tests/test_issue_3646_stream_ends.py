@@ -93,9 +93,9 @@ def test_room_can_read_final_frame_after_further_audio(ending):
         asyncio.run(exercise_ending(ending))
 
 
-def test_stream_drain_is_bounded_and_service_shutdown_cancels_it():
+def test_stream_drain_is_bounded_and_service_shutdown_cancels_it(tmp_path):
     async def scenario(cancel):
-        ipc = AudioIPC(SimpleNamespace())
+        ipc = AudioIPC(SimpleNamespace(root=tmp_path))
         server_sock, client_sock = socket.socketpair()
         reader, writer = await asyncio.open_connection(sock=server_sock)
         task = asyncio.create_task(ipc.handle(reader, writer))
