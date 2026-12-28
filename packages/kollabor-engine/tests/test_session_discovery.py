@@ -344,6 +344,8 @@ async def test_list_sessions_merges_discovered_without_duplicates(monkeypatch):
         result = await sessions_route.list_sessions()
         assert [item["session_id"] for item in result["sessions"]] == ["local", "remote"]
         assert result["active_count"] == 2
-        assert result["discovered"] == [{"session_id": "remote", "discovered": True, "instance": "remote"}]
+        assert result["discovered"] == [
+            {"session_id": "remote", "discovered": True, "instance": "remote", "last_activity": None}
+        ]
     finally:
         registry.pop("local", None)
