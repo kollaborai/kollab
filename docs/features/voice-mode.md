@@ -16,7 +16,7 @@ controls, status or decisions.
 
 ## In the web UI
 
-The mic in the message box starts voice in the browser, with the browser's
+The microphone in the message box starts voice in the browser, with the browser's
 microphone. The agent greets you and hears you through Parakeet. You talk to the agent
 itself: it knows that you listen, and it says out loud, with the selected speech engine
 (Kokoro or VibeVoice), only what it chooses to say. The chat shows what it said and
@@ -34,12 +34,29 @@ TV, it stays silent and nothing shows up in the chat.
 At its [spend limit](spend-limit.md) the agent says that it paused, and says it again when you
 talk to it. Raise the limit on the screen and it goes on with what you asked.
 
-The strip above the message box shows what voice is doing (Listening, Hearing,
-Thinking, Speaking), model downloads and how long each step took
-(Hear, Think, Speak, Total). Use **Mute microphone** to pause local microphone
-input while keeping the voice session active; the control changes to **Unmute
-microphone** and shows **Microphone muted** until input resumes. The pulsing
-composer mic or the stop button ends the voice session.
+The buttons at the end of the message box are the whole voice screen. The
+microphone stays in its place and shows what voice does:
+
+| The microphone | What it means | A press |
+|---|---|---|
+| White | Voice is off | starts voice |
+| Grey with a ring | Voice starts. In the first setup the ring fills with what is downloaded | does nothing; the X stops the start |
+| Green, breathing | Kollab hears you | mutes the microphone, voice stays on |
+| Green, the glow follows your voice | You are talking | mutes the microphone |
+| Grey with a line through it | The microphone is muted | turns the microphone on again |
+
+The X beside it turns voice off. The square button stops the agent while it works.
+The agent's face shows the rest: it thinks while the agent works, and its mouth
+moves while you hear it. When you type while voice is on, the send button joins
+them. When voice is off, it takes the place of the microphone while there is text.
+Rest the pointer on a button to read what a press does.
+
+When something goes wrong, one line above the message says so, with the button that
+fixes it: **Start Again** after voice stopped, **Use It Here** when another chat took
+voice (one chat at a time has it), **Allow Microphone** when the microphone is
+blocked. In Kollab.app that button opens the Mac's microphone settings. The line goes
+away when you start to type. While the first start installs and downloads, a line says so
+too.
 
 Voice waits while you think: a pause ends your turn after 0.7 to 4 seconds, and it learns
 from how you talk where in that range to wait.
@@ -56,7 +73,7 @@ is in the LiveKit room, even if its event stream reconnects.
 The first start sets voice up. The packages and the models of the selected engines
 come at the same time, and the strip counts them together ("Downloading voice, 2.2 of
 5.0 GB"). On a connection of 220 Mbit/s that takes a bit more than three minutes. Then hearing
-and speaking load at the same time, which is all that a later start does. Cancel works at any
+and speaking load at the same time, which is all that a later start does. The X works at any
 point: the installation and the downloads end within about ten seconds, unless another
 chat waits for the same setup. The next start goes on where they stopped. A connection
 that drops for a minute ends nothing: the download goes on from the same byte. When the
@@ -92,8 +109,9 @@ model warmup, transcription, speech playback and errors. The transcript file use
 UTC timestamps. The compact status row shows a three-bar input level and what voice
 is doing (`starting`, `listening`, `hearing`, `transcribing`, `speaking`),
 `sending` or `stopped` with how many lines wait, and, when space permits, the
-latest transcript. The web UI shows the same line above the message box while
-`/voice` is on.
+latest transcript. A browser on another computer cannot reach the voice room. There
+the microphone in the message box turns `/voice` on and off on the computer that
+runs Kollab, and shows green while it listens.
 
 - `/voice` toggles voice for this chat.
 - `/voice on` makes this chat the responding conversation.

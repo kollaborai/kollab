@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type { EngineApi } from "./api";
+import type { Microphone } from "./voice/microphone";
 import { newInputId, type InputInfo } from "./chat-stream";
 import { WEB_INPUT_PREFIX, type LiveStore } from "./chat-store";
 
@@ -49,6 +50,22 @@ const VoiceModeContext = createContext<VoiceMode>(IDLE);
 type VoiceInputStore = Pick<LiveStore, "inputs" | "subscribe">;
 
 export const useVoiceMode = () => useContext(VoiceModeContext);
+
+/**
+ * The microphone of a page that cannot reach the voice room (another computer's browser): a switch for /voice on the
+ * computer running Kollab. /voice is a chat turn, so it waits for the running one.
+ */
+export function terminalMicrophone(voice: VoiceMode, running: boolean): Microphone {
+  return {
+    look: voice.on ? "on" : voice.pending ? "starting" : "off",
+    share: null,
+    talking: voice.on && voice.activity?.stage === "hearing",
+    press: voice.pending || running ? null : { does: voice.on ? "off" : "talk", run: voice.toggle },
+    turnOff: null,
+    level: () => voice.activity?.level ?? 0,
+    about: "Talk instead of typing. The microphone on the computer running Kollab listens.",
+  };
+}
 
 /**
  * The composer mic is a /voice toggle. The command goes out through
@@ -124,7 +141,7 @@ export function VoiceModeProvider({
         if (activeInput.current?.id !== inputId) return;
         activeInput.current = null;
         setPending((current) => current === action ? null : current);
-        setError("Could not change voice mode. Try again.");
+        setError("Could not change voice mode.");
       });
   }, [on, pending, running, sendCommand]);
 
