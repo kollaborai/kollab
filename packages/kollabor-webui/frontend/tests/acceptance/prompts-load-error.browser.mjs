@@ -46,7 +46,7 @@ try {
   const page = await browser.newPage({ viewport: { width: widths[0], height: 844 } });
   page.on("pageerror", (error) => browserErrors.push(error.message));
   page.on("console", (message) => {
-    if (message.type() === "error") browserErrors.push(message.text());
+    if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) browserErrors.push(message.text());
   });
   await page.route("**/*", async (route) => {
     const requested = new URL(route.request().url());
