@@ -64,3 +64,16 @@ async def test_quoted_arguments_and_total_output_limit(executor):
     assert "limit" in outcome.error
     assert executor.shell_executor.run_argv.await_count == 1
     assert executor.shell_executor.run_argv.await_args.args[0][1:] == ("two words", ".")
+
+
+@pytest.mark.asyncio
+async def test_quoted_sequence_operator_is_preserved_as_argument(executor):
+    executor.shell_executor.run_argv.return_value = result(stdout="match\n")
+    outcome = await executor._execute_read_only_terminal_command(
+        {"command": "grep 'alpha&&beta' sample.txt"}
+    )
+    assert outcome.success and outcome.output == "match\n"
+    assert executor.shell_executor.run_argv.await_args.args[0][1:] == (
+        "alpha&&beta",
+        "sample.txt",
+    )
