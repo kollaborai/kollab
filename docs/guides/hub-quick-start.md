@@ -240,7 +240,7 @@ with three tiers:
 
 - **stream.jsonl** -- raw append-only log of everything (ground truth)
 - **working_memory.md** -- rolling context injected into the system prompt
-- **crystallized.md** -- distilled long-term knowledge
+- **crystallized.md** -- distilled long-term knowledge, stored as UTF-8 text
 
 When an agent is launched with the same identity, it gets its
 vault hydrated back. It remembers previous sessions.
