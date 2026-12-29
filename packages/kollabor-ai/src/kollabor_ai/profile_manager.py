@@ -3584,6 +3584,12 @@ class ProfileManager:
                     return False
                 profile.session_choice = {}
             else:
+                renamed_key = (
+                    profile.get_api_key()
+                    if new_name and new_name != original_name
+                    and (profile.api_key or "").startswith(KEYRING_SENTINEL_PREFIX)
+                    else None
+                )
                 if not self.save_profile_values_to_config(profile):
                     if new_name and new_name != original_name:
                         self._profiles.pop(new_name, None)
@@ -3593,6 +3599,15 @@ class ProfileManager:
                     if original_active_profile_name is not None:
                         self._active_profile_name = original_active_profile_name
                     return False
+                if new_name and new_name != original_name:
+                    if not self._delete_profile_from_config(original_name):
+                        self._profiles.pop(new_name, None)
+                        self._profiles[original_name] = original_profile
+                        if original_active_profile_name is not None:
+                            self._active_profile_name = original_active_profile_name
+                        return False
+                    if renamed_key:
+                        profile.api_key = renamed_key
 
         logger.info(f"Updated profile: {profile.name}")
         return True
@@ -3637,10 +3652,7 @@ class ProfileManager:
 
     def _delete_profile_from_config(self, name: str) -> bool:
         """
-        Delete a profile from global config.json.
-
-        Profiles are user-wide settings, so they're deleted from global config
-        (~/.kollab/config.json).
+        Delete a profile from the global and selected project config files.
 
         Args:
             name: Profile name to delete
@@ -3649,35 +3661,36 @@ class ProfileManager:
             True if deleted successfully from config
         """
         try:
-            # Profiles are user-wide, always use global config
-            config_path = next(
+            global_path = next(
                 (path for path in get_global_config_path_candidates() if path.exists()),
                 get_global_config_path(),
             )
-            lock_path = config_path.with_name(f"{config_path.name}.lock")
-            with locked_file(lock_path, private=True):
+            local_path = next(
+                (path for path in get_local_config_path_candidates(
+                    getattr(self, "_local_folder", None)
+                ) if path.exists()),
+                None,
+            )
+            paths = []
+            if local_path is not None and local_path.resolve() != global_path.resolve():
+                paths.append((local_path, _project_secret_name(name, local_path)))
+            paths.append((global_path, name))
+
+            for config_path, secret_name in paths:
                 if not config_path.exists():
-                    logger.warning(f"Config file not found: {config_path}")
-                    return True  # No config file, nothing to delete
-
-                # Load current config
-                config_data = json.loads(config_path.read_text(encoding="utf-8"))
-
-                # Check if profile exists in config
-                profiles = (
-                    config_data.get("kollabor", {}).get("llm", {}).get("profiles", {})
-                )
-                if name not in profiles:
-                    logger.debug(f"Profile '{name}' not in config file")
-                    return True  # Not in config, nothing to delete
-
-                # Remove profile from config
-                del config_data["kollabor"]["llm"]["profiles"][name]
-
-                # Write back
-                write_text_atomic(
-                    config_path, json.dumps(config_data, indent=2, ensure_ascii=False)
-                )
+                    continue
+                lock_path = config_path.with_name(f"{config_path.name}.lock")
+                with locked_file(lock_path, private=True):
+                    config_data = json.loads(config_path.read_text(encoding="utf-8"))
+                    profiles = (
+                        config_data.get("kollabor", {}).get("llm", {}).get("profiles", {})
+                    )
+                    if name in profiles:
+                        del profiles[name]
+                        write_text_atomic(
+                            config_path, json.dumps(config_data, indent=2, ensure_ascii=False)
+                        )
+                _delete_keyring_entry(secret_name)
 
             logger.info(f"Deleted profile from config: {name}")
             return True

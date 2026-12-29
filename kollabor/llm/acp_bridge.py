@@ -60,10 +60,12 @@ class ACPError(RuntimeError):
         code: int | None = None,
         error_class: str | None = None,
         cause: str | None = None,
+        adapter: str | None = None,
     ):
         super().__init__(message)
         self.code = code
         self.error_class = error_class
+        self.adapter = adapter
         # Safe cause floor: the original exception's TYPE NAME only, never
         # its message (#720 — the same floor as StructuredErrorInfo.cause).
         self.cause = cause
@@ -357,7 +359,13 @@ class ACPProfile:
         cache = self._read_cache()
         executable = self._find_program(cache)
         if not executable:
-            raise ACPError(f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}")
+            adapter = self.builtin_key("", self.command)
+            install = self.BUILTIN_PROFILES.get(adapter, {}).get("install")
+            raise ACPError(
+                f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}",
+                error_class="adapter_not_found" if install else None,
+                adapter=adapter if install else None,
+            )
         executable = os.path.abspath(executable)
         cwd = str(Path(self.cwd or self.workspace or os.getcwd()).expanduser().resolve())
         if not Path(cwd).is_dir():

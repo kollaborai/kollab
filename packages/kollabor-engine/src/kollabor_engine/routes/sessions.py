@@ -9,6 +9,7 @@ import socket
 import threading
 import time
 from contextlib import aclosing
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
@@ -16,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not
 from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
 from pydantic import BaseModel
 
+from kollabor.state.interface import AdapterNotFoundError
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
 from kollabor_config.atomic_write import write_text_atomic
@@ -1245,6 +1247,92 @@ def _offline_agents(
     return rows
 
 
+# Per file: its size, its change time and the answer. The list is asked for every few seconds.
+_activity_cache: dict[Path, tuple[int, int, Optional[float]]] = {}
+
+
+def _counts_as_activity(record: dict[str, Any]) -> bool:
+    """A message a person sees or a tool call; not a setting, a restart or context that Kollab added."""
+    from kollabor_ai.conversation_manager import is_system_initialization_record
+
+    inner = record.get("message")
+    metadata = inner.get("metadata") if isinstance(inner, dict) else None
+    marks = metadata if isinstance(metadata, dict) else {}
+    if record.get("isMeta") or record.get("hidden") or marks.get("hidden") or marks.get("injected"):
+        return False
+    if is_system_initialization_record(record):
+        return False
+    kind = record.get("type")
+    return kind in ("user", "assistant", "tool_use", "tool_result") or (
+        kind == "system" and bool(record.get("toolUseID") or "tool_result" in record)
+    )
+
+
+def _last_activity(path: Path) -> Optional[float]:
+    """When the newest message or tool call in a conversation's log was written, in seconds since 1970."""
+    try:
+        stat = path.stat()
+        key = (stat.st_size, stat.st_mtime_ns)
+        cached = _activity_cache.get(path)
+        if cached and cached[:2] == key:
+            return cached[2]
+        result = None
+        with path.open("rb") as stream:
+            position = stat.st_size
+            pending = b""
+            while position:
+                start = max(0, position - (1 << 16))
+                stream.seek(start)
+                lines = (stream.read(position - start) + pending).splitlines()
+                position = start
+                if start:
+                    pending = lines.pop(0) if lines else b""
+                else:
+                    pending = b""
+                for line in reversed(lines):
+                    try:
+                        record = json.loads(line)
+                        if isinstance(record, dict) and _counts_as_activity(record):
+                            # A time without a zone is local: the log once wrote them that way.
+                            result = datetime.fromisoformat(record["timestamp"]).timestamp()
+                            break
+                    except (ValueError, TypeError, KeyError):
+                        continue
+                if result is not None:
+                    break
+        _activity_cache[path] = (*key, result)
+        return result
+    except OSError:
+        _activity_cache.pop(path, None)
+        return None
+
+
+def _stamp_last_activity(rows: list[dict[str, Any]]) -> None:
+    from kollabor_config.config_utils import ProjectStateLocationError, get_project_data_dir_candidates
+
+    from ..history_store import _jsonl_path
+
+    for row in rows:
+        value = None
+        workspace = row.get("workspace")
+        conversation_id = row.get("conversation_id")
+        if not row.get("device") and workspace:
+            try:
+                state = get_project_data_dir_candidates(Path(workspace), create_new=False)[0]
+                directory = state / "conversations"
+                log = row.get("session_log")
+                if log:
+                    candidate = Path(log).expanduser()
+                    if directory.resolve() in candidate.resolve().parents:
+                        value = _last_activity(candidate)
+                elif (isinstance(conversation_id, str) and conversation_id
+                      and Path(conversation_id).name == conversation_id and conversation_id not in {".", ".."}):
+                    value = _last_activity(_jsonl_path(directory, conversation_id))
+            except (OSError, ValueError, ProjectStateLocationError):
+                pass
+        row["last_activity"] = value
+
+
 @router.get("")
 async def list_sessions():
     """List this engine's sessions plus every other live agent on this computer.
@@ -1291,11 +1379,14 @@ async def list_sessions():
     network = merge_view_and_memberships(
         await asyncio.to_thread(_network_view, live_network)
     )
+    offline = await asyncio.to_thread(_offline_agents, found, registry)
+    await asyncio.gather(asyncio.to_thread(_stamp_last_activity, rows),
+                         asyncio.to_thread(_stamp_last_activity, offline))
     return {
         "sessions": rows,
         "discovered": discovered,
         "active_count": len(sessions) + len(discovered),
-        "offline": await asyncio.to_thread(_offline_agents, found, registry),
+        "offline": offline,
         # The rows the user hid, for every client of this engine (hidden_agents.py).
         "hidden": hidden_agents.visible({row["instance"] for row in rows}),
         "order": order_state.order,
@@ -1645,6 +1736,10 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
             )
     except HTTPException:
         raise
+    except AdapterNotFoundError as exc:
+        return JSONResponse(status_code=400, content={
+            "detail": exc.guidance, "code": exc.ERROR_CODE, "adapter": exc.adapter,
+        })
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:

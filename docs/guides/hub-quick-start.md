@@ -11,7 +11,7 @@ agents discover each other, exchange messages, persist memory across
 sessions, and coordinate work -- all automatically. Launch agents in
 separate terminals and they find each other through presence files and
 unix sockets. No server, no broker, no setup. On POSIX, presence files share
-the project-hashed socket directory under `/tmp/kollabor-hub`, independent of
+the project-hashed socket directory under `/tmp/kollabor-hub-<uid>` (or `/tmp/kollabor-hub-dev-<uid>` for the dev runtime), independent of
 `$HOME`, so a different HOME in a tmux or SSH shell does not hide same-project
 agents.
 

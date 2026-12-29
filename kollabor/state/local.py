@@ -41,6 +41,7 @@ from .context_registry import ContextRegistry
 from .interface import (
     ACP_CONVERSATION_BUSY,
     ACP_HARNESS_UNAVAILABLE,
+    AdapterNotFoundError,
     ProfileActivationError,
     StateService,
     enrollment_result,
@@ -2057,8 +2058,8 @@ class LocalStateService(StateService):
             effort: Optional reasoning effort from `--effort`, same.
             loadout: The preset to run on ``name``, when the caller has it. Else
                 ``name`` itself may be the name of one.
-            remember: Whether the next start runs on ``name`` too, as after a
-                person's pick.
+            remember: Whether this activation may save the selection when
+                persistence is requested.
 
         Raises ValueError if the profile name is not registered.
         Returns a ProfileSnapshot of the new active profile on success.
@@ -2066,9 +2067,8 @@ class LocalStateService(StateService):
         if self._profile_manager is None:
             raise ValueError("profile manager not available")
 
-        def select(profile_name: str) -> Any:
-            options = {} if remember else {"persist": False}
-            return self._profile_manager.set_active_profile(profile_name, **options)
+        def select(profile_name: str, *, save: bool = persist and remember) -> Any:
+            return self._profile_manager.set_active_profile(profile_name, persist=save)
 
         # Without a usable provider the target is read again below. What was
         # chosen for this session only outlives that (#3353).
@@ -2223,7 +2223,9 @@ class LocalStateService(StateService):
                     return False
                 if held_profile is not None:
                     self._profile_manager.hold_profile(held_profile)
-                restored_active = select(previous_profile_name)
+                restored_active = select(
+                    previous_profile_name, save=persist and remember
+                )
                 if restored_active is False:
                     return False
                 # The restoration now owns the selected profile too.
@@ -2355,6 +2357,8 @@ class LocalStateService(StateService):
                         name,
                         type(exc).__name__,
                     )
+                    if getattr(exc, "error_class", None) == AdapterNotFoundError.ERROR_CODE:
+                        raise AdapterNotFoundError(adapter=exc.adapter, profile=name, restored=restored) from None
                     detail = str(exc) or type(exc).__name__
                     raise ValueError(
                         f"ACP profile {name!r} could not be activated ({detail}); verify its "

@@ -176,7 +176,7 @@ export function dockRow(agent: DockAgent, index: number, pin: boolean, actions: 
   prepare: ReturnType<typeof useMascotHop>["prepare"];
   setPin: (key: string, index: number | null) => void;
   newRoom: (key: string) => void; settings: () => void; close: () => void;
-}, summary?: string, pinWidth?: number) {
+}, summary?: string, pinWidth?: number, disableDrag = false) {
   const { options, pins, primary, setPin, busy } = actions;
   const pinned = pins.includes(agent.key);
   const lead = primary === agent.key;
@@ -186,7 +186,7 @@ export function dockRow(agent: DockAgent, index: number, pin: boolean, actions: 
     agent.waiting ? "Waiting for Approval" : agent.unread && "New Activity",
   ].filter(Boolean).join(" · ");
   return (
-    <AgentSidebarRow key={agent.key} name={agent.name} drag={{ id: dockId(agent, pin), index, disabled: busy }}
+    <AgentSidebarRow key={agent.key} name={agent.name} drag={{ id: dockId(agent, pin), index, disabled: busy || disableDrag }}
       pinWidth={pinWidth} pinPreview={<AgentFace agent={agent} options={options} pin primary={false} />}
       onHide={agent.hide} onProperties={agent.properties ? () => agent.properties?.("chat") : undefined}
       onDelete={agent.remove} busy={busy} pin={pin} pinned={pinned}

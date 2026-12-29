@@ -45,6 +45,7 @@ export type Session = {
   acp_usage?: { used?: number; size?: number; cost?: { amount?: string | number; currency?: string } };
   acp_plan?: { entries?: Array<{ content: string; priority?: string; status?: string }> };
   session_id: string;
+  last_activity?: number | null;
   conversation_id?: string;
   name?: string;
   profile?: string;
@@ -709,6 +710,7 @@ export type OfflineAgent = Pick<AgentPoolEntry, "display_name" | "avatar" | "col
   identity: string;
   workspace: string;
   last_ran: number;
+  last_activity?: number | null;
   conversation_id?: string;
 };
 

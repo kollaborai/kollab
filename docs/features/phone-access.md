@@ -40,12 +40,22 @@ The computer and its engine must remain running and online. The selected
 not a claim that a public directory has been updated: the app checks its
 capability endpoint before offering a QR code.
 
+Without a connection, the native phone app says what is missing: `No internet on this phone.`,
+`Can't reach kollabor.ai. Trying again…` with the name of the relay in use, or `Your computer is
+offline or asleep.` It keeps trying the same relay, never another one. Saved chats stay readable,
+and the line goes away when the connection is back.
+
+The text about kollabor.ai links to https://kollaborai.github.io/status/, which runs on GitHub (repository
+`kollaborai/status`) and stays up when kollabor.ai does not. A relay of your own has no such link.
+
 The native phone app checks the status endpoint for a fresh online invite. A
 saved directory opens the bundled loader directly, so its signature-verified
 cached app can start without a network connection. The status response allows
 cross-origin reads and is never cached. The portal sends the loader compressed
 when the browser supports it. A matching content revision lets the browser cache
 the loader immutably; the portal page itself is never cached.
+
+In the phone app, pinned agents appear first and each project lists the most recently active agent first. The order stays still while the list is open and updates the next time it opens, or when an always-open tablet app returns to the foreground.
 
 ## PhoneLink contract
 
@@ -213,7 +223,8 @@ built files) and runs it from a verified copy.
   Terminal and other split views load their signed ES modules from the paired
   computer when opened. The phone checks and caches each module before it runs;
   Monaco workers are bundled inline so they also work from the verified module
-  URLs.
+  URLs. During a browser download the loader shows progress and retries lost
+  replies while keeping bytes already received.
 - **Fingerprint.** Both screens show the host key's fingerprint
   (`XXXX-XXXX-XXXX-XXXX-XXXX`) beside a 12-character pairing code. Compare both
   before approving.
