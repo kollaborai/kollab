@@ -351,3 +351,7 @@ Discovered tools are stored in `tool_registry`:
 ### Permission Errors
 
 MCP tools respect the permission system. Use `/permissions` to configure.
+
+The terminal MCP status reports current server connections and their tools. A
+failed tool call does not mark its connected server as failed; connection errors
+remain in the server count until the server reconnects or disconnects.

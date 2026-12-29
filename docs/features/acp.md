@@ -13,6 +13,10 @@ then Install to download its adapter. If Node.js is unavailable, Kollab also
 installs a private runtime for its own use. Installation failures are shown there
 and can be retried.
 
+When a current Claude Code or Codex CLI is already installed, Kollab skips the
+adapter's bundled CLI download. If that CLI is removed or becomes too old,
+Check Connection offers to install the full adapter with its bundled CLI.
+
 ## Qualification status (2026-10-18)
 
 Qualification applies to the adapter and harness versions that were exercised.

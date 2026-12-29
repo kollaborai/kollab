@@ -72,6 +72,9 @@ and **Utility** columns show each Profile's job assignment. A job cell cycles
 through **Use**, **Fallback**, and a dash when selected. A Profile can be
 assigned to more than one job.
 
+Refreshing an activated Profile picks up its saved changes while keeping other
+Profiles and model choices made only in the current session.
+
 The chat model picker lists added Providers. Engine built-in profiles stay
 hidden unless the current session is already using one; its active profile stays
 available for model changes. Discovery warnings name only added Providers.
@@ -146,3 +149,6 @@ configured-command marker and environment variable names.
 When a running detached agent is restarted, its current Profile, model, and
 effort carry into the new process. This does not change the saved startup
 selection.
+
+OpenAI, Anthropic, Gemini, OpenRouter and Azure OpenAI connections support SOCKS
+proxies configured through standard proxy environment variables such as `ALL_PROXY`.

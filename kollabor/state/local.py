@@ -2124,6 +2124,15 @@ class LocalStateService(StateService):
         def select(profile_name: str, *, save: bool = persist and remember) -> Any:
             return self._profile_manager.set_active_profile(profile_name, persist=save)
 
+        def refresh_profile() -> None:
+            manager = self._profile_manager
+            if hasattr(manager, "as_saved") and hasattr(manager, "hold_profile"):
+                saved = manager.as_saved().get_profile(name)
+                if saved is not None:
+                    manager.hold_profile(saved)
+            else:
+                manager.reload()
+
         # Without a usable provider the target is read again below. What was
         # chosen for this session only outlives that (#3353).
         chosen: dict[str, Any] = {}
@@ -2134,12 +2143,12 @@ class LocalStateService(StateService):
             chosen = dict(getattr(held, "session_choice", {}))
             ran_model = held.get_model() if chosen else None  # the environment can name another one
         # A client may have created or edited this profile in config while the
-        # daemon's registry was already running. Reload before activation when
+        # daemon's registry was already running. Refresh that entry before activation when
         # the caller explicitly asks for a hot reload (setup/model updates).
         reloaded = False
         if reload_profile and hasattr(self._profile_manager, "reload"):
             try:
-                self._profile_manager.reload()
+                refresh_profile()
                 reloaded = True
             except Exception as e:
                 logger.debug("profile reload before activation failed: %s", e)
@@ -2155,7 +2164,7 @@ class LocalStateService(StateService):
             and hasattr(self._profile_manager, "reload")
         ):
             try:
-                self._profile_manager.reload()
+                refresh_profile()
                 reloaded = True
             except Exception as e:
                 logger.debug("OAuth profile reload before activation failed: %s", e)
@@ -2169,7 +2178,7 @@ class LocalStateService(StateService):
             # this way). Reload once before deciding the name is absent --
             # and before any orchestrator teardown below.
             try:
-                self._profile_manager.reload()
+                refresh_profile()
                 reloaded = True
             except Exception as e:
                 logger.debug("profile reload before activation failed: %s", e)
@@ -2473,7 +2482,7 @@ class LocalStateService(StateService):
             # on the daemon-owned state path without persisting a default.
             try:
                 if not reloaded:
-                    self._profile_manager.reload()
+                    refresh_profile()
                 ok = bool(select(name))
             except Exception as e:
                 logger.debug("profile reload before activation failed: %s", e)

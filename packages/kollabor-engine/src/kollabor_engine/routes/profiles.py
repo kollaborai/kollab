@@ -65,6 +65,8 @@ def _acp_test_error(exc: BaseException) -> tuple[str, str]:
     if isinstance(exc, ValueError):
         return "adapter_not_configured", "Configure a non-empty ACP adapter command and retry."
     if isinstance(exc, ACPError):
+        if exc.error_class == "cli_missing":
+            return "cli_missing", "The installed CLI is missing or out of date. Install the full adapter to continue."
         if exc.error_class == "authentication":
             return "authentication_required", (
                 "ACP authentication is required. Log in to the configured harness and retry."
@@ -128,6 +130,7 @@ def _install_failure(error: str, message: str) -> dict[str, Any]:
 
 def _run_acp_install(adapter: str) -> dict[str, Any]:
     from kollabor.llm.acp_bridge import ACPProfile
+    from kollabor.llm.adapter_cli import _ADAPTERS, _bundled_version, _version, installed_cli_env
     from kollabor.llm.node_runtime import NodeInstallError, find_node, find_npm, install_node
 
     builtin = ACPProfile.BUILTIN_PROFILES[adapter]
@@ -136,6 +139,7 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
         return _install_failure("install_failed", "This adapter has no installable package.")
     managed = Path.home() / ".local" / "share" / "kollab" / "acp-adapters" / str(builtin["managed_dir"])
     adapter_path = managed / "node_modules" / ".bin" / str(builtin["command"][0])
+    marker = managed / ".kollab-cli-required"
     if os.name == "nt":
         adapter_path = adapter_path.with_name(adapter_path.name + ".cmd")
     from kollabor_config.file_lock import locked_file
@@ -144,7 +148,8 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
         managed.parent.mkdir(parents=True, exist_ok=True)
         with locked_file(managed.with_name(managed.name + ".lock"), private=True,
                          timeout=_ACP_INSTALL_TIMEOUT_SECONDS):
-            if adapter_path.is_file() and os.access(adapter_path, os.X_OK):
+            needs_full = marker.is_file() and not installed_cli_env(str(adapter_path))
+            if adapter_path.is_file() and os.access(adapter_path, os.X_OK) and not needs_full:
                 return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
             node = find_node()
             npm = find_npm(node) if node else ""
@@ -168,7 +173,14 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
             env = dict(os.environ)
             env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")]).rstrip(os.pathsep)
             argv = [npm, "install", "--prefix", str(managed), "--no-save", package]
+            slim = not needs_full and bool(installed_cli_env(str(adapter_path)))
+            if slim:
+                argv.insert(-1, "--omit=optional")
+            elif needs_full:
+                argv.insert(-1, "--include=optional")
             managed.mkdir(parents=True, exist_ok=True)
+            if slim:
+                marker.touch()
             try:
                 completed = subprocess.run(
                     argv, capture_output=True, text=True, timeout=_ACP_INSTALL_TIMEOUT_SECONDS, env=env, check=False,
@@ -181,6 +193,26 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
                 detail = (completed.stderr or completed.stdout or "").strip().splitlines()
                 tail = " ".join(line.strip() for line in detail[-3:])[:400]
                 return _install_failure("install_failed", f"npm could not install the adapter. {tail}".strip())
+            if slim:
+                _, _, cli_package, field = _ADAPTERS[str(builtin["command"][0])]
+                bundled = _bundled_version(str(adapter_path), cli_package, field)
+                if not _version(bundled or "") or not installed_cli_env(str(adapter_path)):
+                    argv.remove("--omit=optional")
+                    argv.insert(-1, "--include=optional")
+                    try:
+                        completed = subprocess.run(
+                            argv, capture_output=True, text=True, timeout=_ACP_INSTALL_TIMEOUT_SECONDS, env=env,
+                            check=False,
+                        )
+                    except (subprocess.TimeoutExpired, OSError):
+                        adapter_path.unlink(missing_ok=True)
+                        raise
+                    if completed.returncode != 0:
+                        adapter_path.unlink(missing_ok=True)
+                        return _install_failure("install_failed", "npm could not install the full adapter.")
+                    marker.unlink(missing_ok=True)
+            elif needs_full:
+                marker.unlink(missing_ok=True)
     except (TimeoutError, subprocess.TimeoutExpired):
         return _install_failure("install_timeout", "The install took too long and was stopped. Try again.")
     except OSError as exc:
@@ -832,10 +864,11 @@ async def check_provider(body: CreateProfileRequest):
         except Exception as exc:  # noqa: BLE001 - convert adapter failures to safe UI data
             error, message = _acp_test_error(exc)
             result = {"success": False, "error": error, "message": message, "models": []}
-            if error == "adapter_not_found":
+            if error in {"adapter_not_found", "cli_missing"}:
                 install = _acp_install_command(command)
                 if install:
-                    result["install_command"] = install
+                    if error == "adapter_not_found":
+                        result["install_command"] = install
                     builtin = _acp_installable_adapter(command)
                     if builtin:
                         result["installable"] = builtin
@@ -1606,7 +1639,7 @@ async def _run_profile_test(name: str) -> Dict[str, Any]:
                 "error": error,
                 "message": message,
             }
-            if error == "adapter_not_found":
+            if error in {"adapter_not_found", "cli_missing"}:
                 builtin = _acp_installable_adapter(list(getattr(profile, "command", None) or []))
                 if builtin:
                     result["installable"] = builtin
