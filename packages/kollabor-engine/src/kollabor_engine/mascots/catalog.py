@@ -682,7 +682,6 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     type_width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
     total_accessor_values = 0
     sparse_indices: dict[int, tuple[int, ...]] = {}
-    vertex_accessors: set[int] = set()
     nonvertex_accessors: set[int] = set()
     nonvertex_views: set[int] = set()
     scalar_ranges: dict[int, tuple[float, float]] = {}  # float SCALAR accessor -> (lowest, highest) value in the data
@@ -863,8 +862,6 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             for reference in [*attributes.values(), *(value for target in targets for value in target.values())]:
                 if type(reference) is not int or not 0 <= reference < len(accessors):
                     _fail("invalid_mesh", "visual.model")
-            vertex_accessors.update(attributes.values())
-            vertex_accessors.update(value for target in targets for value in target.values())
             position = attributes["POSITION"]
             if type(position) is not int or not 0 <= position < len(accessors):
                 _fail("invalid_mesh", "visual.model")
@@ -1068,13 +1065,10 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             first, last = scalar_ranges[input_index]
             if min(first, time_accessor["min"][0]) < 0 or max(last, time_accessor["max"][0]) > 20:
                 _fail("animation_too_long", "visual.model")
-    vertex_views = {accessors[index]["bufferView"] for index in vertex_accessors if "bufferView" in accessors[index]}
     nonvertex_views.update(
-        accessor["bufferView"] for index, accessor in enumerate(accessors)
-        if "bufferView" in accessor and (index not in vertex_accessors or index in nonvertex_accessors)
+        accessors[index]["bufferView"] for index in nonvertex_accessors if "bufferView" in accessors[index]
     )
-    if any("byteStride" in view and (index not in vertex_views or index in nonvertex_views)
-           for index, view in enumerate(views)):
+    if any("byteStride" in views[index] for index in nonvertex_views):
         _fail("invalid_buffer_view", "visual.model")
     names: set[str] = set()
     skinned_nodes = 0
