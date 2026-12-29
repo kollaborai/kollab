@@ -1272,6 +1272,11 @@ class LLMProfile:
         else:
             command, pass_env = (), ()
 
+        timeout = data.get("timeout", 0)
+        if timeout is not None and (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)):
+            logger.warning("Profile %r: invalid timeout; using provider default", name)
+            timeout = 0
+
         return cls(
             name=name,
             provider=provider,
@@ -1287,7 +1292,7 @@ class LLMProfile:
             model=data.get("model", ""),
             temperature=data.get("temperature", 0.7),
             max_tokens=data.get("max_tokens"),
-            timeout=data.get("timeout", 0),
+            timeout=timeout,
             description=data.get("description", ""),
             extra_headers=data.get("extra_headers", {}),
             hidden_models=(
@@ -2226,6 +2231,12 @@ class ProfileManager:
 
         if not isinstance(merged_profiles, dict):
             merged_profiles = {}
+        if active is not None and not isinstance(active, str):
+            logger.warning("Invalid active_profile; using the default profile")
+            active = None
+        if default is not None and not isinstance(default, str):
+            logger.warning("Invalid default_profile; using the default profile")
+            default = "default"
         return self._add_provisioned_profiles(merged_profiles), active, default
 
     @staticmethod
@@ -3199,7 +3210,7 @@ class ProfileManager:
 
         def active_profile_is_removed(llm: dict) -> bool:
             active_name = llm.get("active_profile")
-            if active_name not in removed:
+            if not isinstance(active_name, str) or active_name not in removed:
                 return False
             profiles = llm.get("profiles", {})
             active_profile = profiles.get(active_name) if isinstance(profiles, dict) else None
