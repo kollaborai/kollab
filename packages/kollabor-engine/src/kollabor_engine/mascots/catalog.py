@@ -666,6 +666,12 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             _fail("invalid_buffer_view", "visual.model")
         if view.get("buffer") != 0 or type(view.get("byteLength")) is not int or view["byteLength"] < 0:
             _fail("invalid_buffer_view", "visual.model")
+        if "byteStride" in view and (
+            type(view["byteStride"]) is not int
+            or not 4 <= view["byteStride"] <= 252
+            or view["byteStride"] % 4
+        ):
+            _fail("invalid_buffer_view", "visual.model")
         byte_offset = view.get("byteOffset", 0)
         if type(byte_offset) is not int or byte_offset < 0 or byte_offset + view["byteLength"] > buffer_length:
             _fail("invalid_buffer_view", "visual.model")
@@ -675,6 +681,10 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     component_bytes = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
     type_width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
     total_accessor_values = 0
+    sparse_indices: dict[int, tuple[int, ...]] = {}
+    nonvertex_accessors: set[int] = set()
+    nonvertex_views: set[int] = set()
+    vertex_views: set[int] = set()
     scalar_ranges: dict[int, tuple[float, float]] = {}  # float SCALAR accessor -> (lowest, highest) value in the data
     float_bounds: dict[int, tuple[list[float], list[float]]] = {}  # float accessor -> per-component min, max
     uint_highest: dict[int, int] = {}  # unsigned SCALAR or VEC4 accessor -> its largest loaded value
@@ -755,12 +765,14 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                     or offset + sparse["count"] * sizes[key] > views[ref["bufferView"]]["byteLength"]
                 ):
                     _fail("invalid_accessor", "visual.model")
+            nonvertex_views.update(sparse[key]["bufferView"] for key in ("indices", "values"))
             indices = sparse["indices"]
             start = views[indices["bufferView"]].get("byteOffset", 0) + indices.get("byteOffset", 0)
             fmt = "<" + {1: "B", 2: "H", 4: "I"}[sizes["indices"]] * sparse["count"]
             sparse_positions = struct.unpack_from(fmt, bin_chunk, start)
             if any(b <= a for a, b in zip(sparse_positions, sparse_positions[1:])) or sparse_positions[-1] >= count:
                 _fail("invalid_accessor", "visual.model")  # strictly increasing, inside the accessor
+        sparse_indices[accessor_index] = sparse_positions
         if "min" in accessor or "max" in accessor:
             for bound in (accessor.get("min", []), accessor.get("max", [])):
                 if not isinstance(bound, list) or len(bound) != type_width[data_type]:
@@ -791,6 +803,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
         view_index = image["bufferView"]
         if type(view_index) is not int or not 0 <= view_index < len(views):
             _fail("invalid_image", "visual.model")
+        nonvertex_views.add(view_index)
         image_view = views[view_index]
         start = image_view.get("byteOffset", 0)
         image_bytes = bin_chunk[start : start + image_view["byteLength"]]
@@ -850,6 +863,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             for reference in [*attributes.values(), *(value for target in targets for value in target.values())]:
                 if type(reference) is not int or not 0 <= reference < len(accessors):
                     _fail("invalid_mesh", "visual.model")
+                if "bufferView" in accessors[reference]:
+                    vertex_views.add(accessors[reference]["bufferView"])
             position = attributes["POSITION"]
             if type(position) is not int or not 0 <= position < len(accessors):
                 _fail("invalid_mesh", "visual.model")
@@ -860,6 +875,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 index = primitive["indices"]
                 if type(index) is not int or not 0 <= index < len(accessors):
                     _fail("invalid_mesh", "visual.model")
+                nonvertex_accessors.add(index)
                 # glTF: unsigned SCALAR integers (sparse overrides applied) naming this primitive's vertices,
                 # never the type's largest value (kept for primitive restart).
                 indices = accessors[index]
@@ -914,6 +930,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             or "bufferView" not in accessors[skin["inverseBindMatrices"]]
         ):
             _fail("invalid_skin", "visual.model")
+        if "inverseBindMatrices" in skin:
+            nonvertex_accessors.add(skin["inverseBindMatrices"])
         joint_names: list[str] = []
         joint_rest: dict[str, tuple[Any, ...]] = {}
         for joint in joints:
@@ -968,6 +986,13 @@ def validate_glb(data: bytes) -> dict[str, Any]:
         channels = animation.get("channels")
         if not isinstance(samplers_for_clip, list) or not isinstance(channels, list):
             _fail("invalid_animation", "visual.model")
+        # Unused samplers can still refer to accessors and must not give a vertex view another role.
+        for sampler in samplers_for_clip:
+            if isinstance(sampler, dict):
+                nonvertex_accessors.update(
+                    ref for key in ("input", "output")
+                    if type(ref := sampler.get(key)) is int and 0 <= ref < len(accessors)
+                )
         driven: set[tuple[int, str]] = set()  # (node, path): glTF lets one channel drive each node property
         for channel in channels:
             if not isinstance(channel, dict) or set(channel) - {"sampler", "target", "extensions", "extras"}:
@@ -997,6 +1022,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 or accessors[input_index]["type"] != "SCALAR"
             ):
                 _fail("invalid_animation", "visual.model")
+            nonvertex_accessors.update((input_index, output_index))
             # Times and values both cost, and the budget comes first: many times with one value still count.
             animation_samples += max(accessors[input_index]["count"], accessors[output_index]["count"])
             if animation_samples > 20_000:
@@ -1021,6 +1047,19 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 or output["count"] != accessors[input_index]["count"] * values_per_key
             ):
                 _fail("invalid_animation", "visual.model")
+            if path == "rotation":
+                component = output["componentType"]
+                code, divisor = {5120: ("b", 127), 5121: ("B", 255), 5122: ("h", 32767),
+                                 5123: ("H", 65535), 5126: ("f", 1)}[component]
+                values = _loaded_values(output, views, bin_chunk, code, 4, sparse_indices[output_index])
+                step = 3 if interpolation == "CUBICSPLINE" else 1
+                for key in range(1 if step == 3 else 0, output["count"], step):
+                    quaternion = (
+                        max(-1.0, value / divisor) if component != 5126 else value
+                        for value in values[4 * key : 4 * key + 4]
+                    )
+                    if abs(sum(value * value for value in quaternion) - 1) > 1e-3:
+                        _fail("invalid_animation", "visual.model")
             time_accessor = accessors[input_index]
             if not isinstance(time_accessor.get("min"), list) or not isinstance(time_accessor.get("max"), list):
                 _fail("invalid_animation", "visual.model")
@@ -1029,6 +1068,10 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             first, last = scalar_ranges[input_index]
             if min(first, time_accessor["min"][0]) < 0 or max(last, time_accessor["max"][0]) > 20:
                 _fail("animation_too_long", "visual.model")
+    nonvertex_views.update(
+        accessors[index]["bufferView"] for index in nonvertex_accessors if "bufferView" in accessors[index]
+    )
+    strided_views = {index for index, view in enumerate(views) if "byteStride" in view}
     names: set[str] = set()
     skinned_nodes = 0
     parented: set[int] = set()
@@ -1154,6 +1197,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 finite_tree(child)
 
     finite_tree(gltf)
+    if strided_views - vertex_views or strided_views & nonvertex_views:
+        _fail("invalid_buffer_view", "visual.model")
     return {
         "nodes": names,
         "clips": clip_names,
