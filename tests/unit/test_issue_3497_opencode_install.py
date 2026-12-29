@@ -4,8 +4,9 @@ import asyncio
 import subprocess
 from pathlib import Path
 
-from kollabor.llm.acp_bridge import ACPError, ACPProfile, ACPRunner
 from kollabor_engine.routes import profiles
+
+from kollabor.llm.acp_bridge import ACPError, ACPProfile, ACPRunner
 
 
 def test_check_offers_managed_opencode(monkeypatch):
