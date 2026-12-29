@@ -2869,21 +2869,15 @@ class ToolExecutor:
                 return refuse("command exceeds the read-only policy size limit")
         except UnicodeEncodeError:
             return refuse("command is not valid UTF-8")
-        if any(char in _SHELL_OPERATOR_CHARS for char in command):
-            return refuse("compound shell syntax is not supported")
         if tool_data.get("background"):
             return refuse("background sessions are not supported")
 
-        try:
-            argv = tuple(shlex.split(command, posix=True))
-        except ValueError:
-            return refuse("command could not be parsed safely")
-        if not argv or any(not part or "\\" in part for part in argv):
-            return refuse("command contains unsupported escaping")
-        if _has_unsafe_ls_flags(argv):
-            return refuse("recursive or symlink-following ls is not allowed")
-        if _is_path_qualified_executable(argv[0]):
-            return refuse("executable must use a trusted bare command name")
+        # Only a bounded chain of && is supported. No shell sees this input.
+        parts = command.split("&&")
+        if len(parts) > 16 or any(not part.strip() for part in parts):
+            return refuse("command sequence is empty, malformed, or too long")
+        if any(any(char in _SHELL_OPERATOR_CHARS for char in part) for part in parts):
+            return refuse("compound shell syntax is not supported")
 
         root = Path(self.workspace or Path.cwd()).expanduser().resolve()
         cwd = self._resolve_terminal_cwd(tool_data.get("cwd")) or root
@@ -2893,80 +2887,102 @@ class ToolExecutor:
         except (OSError, RuntimeError, ValueError):
             return refuse("working directory must stay inside the project")
 
-        if _is_hard_blocked(argv):
-            return refuse("command is permanently blocked by the read-only policy")
-        if Path(argv[0]).name.lower() == "git" and any(
-            token.split("=", 1)[0].lower() == "--no-index" for token in argv[1:]
-        ):
-            return refuse("Git diff --no-index may read files outside the project")
-        if _git_leaves_project(argv, cwd, root):
-            return refuse("Git command must stay inside the project")
-        if not _is_read_only_action(argv, cwd, root):
-            return refuse("command is not classified as read-only")
+        plans = []
+        for part in parts:
+            try:
+                argv = tuple(shlex.split(part, posix=True))
+            except ValueError:
+                return refuse("command could not be parsed safely")
+            if not argv or any(not item or "\\" in item for item in argv):
+                return refuse("command contains unsupported escaping")
+            if _has_unsafe_ls_flags(argv):
+                return refuse("recursive or symlink-following ls is not allowed")
+            if _is_path_qualified_executable(argv[0]):
+                return refuse("executable must use a trusted bare command name")
 
-        if Path(argv[0]).name.lower() == "git" and len(argv) > 1:
-            subcommand = argv[1].lower()
-            emits_diff = subcommand in {"diff", "show"} or (
-                subcommand == "log"
-                and any(token.lower() in {"-p", "--patch"} for token in argv[2:])
-            )
-            if emits_diff:
-                if any(
-                    token.split("=", 1)[0].lower() in {"--ext-diff", "--textconv"}
-                    for token in argv[2:]
+            if _is_hard_blocked(argv):
+                return refuse("command is permanently blocked by the read-only policy")
+            if Path(argv[0]).name.lower() == "git" and any(
+                token.split("=", 1)[0].lower() == "--no-index" for token in argv[1:]
+            ):
+                return refuse("Git diff --no-index may read files outside the project")
+            if _git_leaves_project(argv, cwd, root):
+                return refuse("Git command must stay inside the project")
+            if not _is_read_only_action(argv, cwd, root):
+                return refuse("command is not classified as read-only")
+
+            if Path(argv[0]).name.lower() == "git" and len(argv) > 1:
+                subcommand = argv[1].lower()
+                emits_diff = subcommand in {"diff", "show"} or (
+                    subcommand == "log"
+                    and any(token.lower() in {"-p", "--patch"} for token in argv[2:])
+                )
+                if emits_diff:
+                    if any(
+                        token.split("=", 1)[0].lower() in {"--ext-diff", "--textconv"}
+                        for token in argv[2:]
+                    ):
+                        return refuse("external Git helpers are not allowed")
+                    argv = (
+                        argv[0],
+                        argv[1],
+                        "--no-ext-diff",
+                        "--no-textconv",
+                        *argv[2:],
+                    )
+                elif subcommand == "blame" and any(
+                    token.split("=", 1)[0].lower() == "--textconv" for token in argv[2:]
                 ):
                     return refuse("external Git helpers are not allowed")
-                argv = (
-                    argv[0],
-                    argv[1],
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    *argv[2:],
-                )
-            elif subcommand == "blame" and any(
-                token.split("=", 1)[0].lower() == "--textconv" for token in argv[2:]
-            ):
-                return refuse("external Git helpers are not allowed")
 
-        executable = _resolve_trusted_executable(argv[0], root)
-        if executable is None:
-            return refuse("executable is not on the trusted system path")
-        argv = (str(executable), *argv[1:])
-        if Path(executable).stem.lower() == "git":
-            argv = (argv[0], "-c", "core.fsmonitor=false", *argv[1:])
+            executable = _resolve_trusted_executable(argv[0], root)
+            if executable is None:
+                return refuse("executable is not on the trusted system path")
+            argv = (str(executable), *argv[1:])
+            if Path(executable).stem.lower() == "git":
+                argv = (argv[0], "-c", "core.fsmonitor=false", *argv[1:])
+            plans.append(argv)
+
         command_env = self.shell_executor._filter_env(os.environ.copy())
-        if Path(argv[0]).stem.lower() == "git":
-            command_env = {
-                name: value
-                for name, value in command_env.items()
-                if not name.upper().startswith("GIT_")
-            }
-
+        git_env = {
+            name: value for name, value in command_env.items()
+            if not name.upper().startswith("GIT_")
+        }
+        timeout = min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS)
+        output = ""
         async with self._terminal_execution_lock:
+            started = time.monotonic()
             self._sync_agent_sandbox()
             self._active_shell_executor = self.agent_shell_executor
             try:
-                result = await self.agent_shell_executor.run_argv(
-                    argv,
-                    timeout=min(self.terminal_timeout, MAX_VOICE_COMMAND_SECONDS),
-                    cwd=cwd,
-                    env=command_env,
-                    max_output_bytes=MAX_VOICE_OUTPUT_BYTES,
-                )
+                for argv in plans:
+                    remaining = timeout - (time.monotonic() - started)
+                    budget = MAX_VOICE_OUTPUT_BYTES - len(output.encode("utf-8"))
+                    if remaining <= 0 or budget <= 0:
+                        return ToolExecutionResult(
+                            tool_id=tool_id, tool_type="terminal_read", success=False,
+                            output=output, error="Command sequence exceeded its time or output limit",
+                            execution_time=time.monotonic() - started,
+                        )
+                    env = git_env if Path(argv[0]).stem.lower() == "git" else command_env
+                    result = await self.agent_shell_executor.run_argv(
+                        argv, timeout=timeout if len(plans) == 1 else remaining,
+                        cwd=cwd, env=env, max_output_bytes=budget,
+                    )
+                    chunk = result.stdout if result.success else result.stderr
+                    if len(plans) > 1:
+                        chunk = chunk.encode("utf-8")[:budget].decode("utf-8", errors="ignore")
+                    output += chunk
+                    if not result.success:
+                        break
             finally:
                 self._active_shell_executor = None
 
         return ToolExecutionResult(
-            tool_id=tool_id,
-            tool_type="terminal_read",
-            success=result.success,
-            output=result.stdout if result.success else result.stderr,
-            error=(
-                ""
-                if result.success
-                else result.error or f"Exit code {result.exit_code}: {result.stderr}"
-            ),
-            execution_time=result.execution_time,
+            tool_id=tool_id, tool_type="terminal_read", success=result.success,
+            output=output,
+            error="" if result.success else result.error or f"Exit code {result.exit_code}: {result.stderr}",
+            execution_time=result.execution_time if len(plans) == 1 else time.monotonic() - started,
             metadata={"exit_code": result.exit_code},
         )
 
