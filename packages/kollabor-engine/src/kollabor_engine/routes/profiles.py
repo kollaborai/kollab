@@ -87,11 +87,19 @@ def _acp_install_command(command: list[str]) -> Optional[str]:
     """Return an install command for a bundled adapter with a known install."""
     from kollabor.llm.acp_bridge import ACPProfile
 
-    executable = command[0] if command else ""
+    executable = str(command[0]).replace(chr(92), "/").rsplit("/", 1)[-1].casefold() if command else ""
+    if executable.endswith((".exe", ".cmd", ".bat")):
+        executable = executable.rsplit(".", 1)[0]
     for adapter in ACPProfile.BUILTIN_PROFILES.values():
         configured = adapter.get("command", ())
         install = adapter.get("install")
-        if configured and configured[0] == executable and install:
+        configured_executable = (
+            str(configured[0]).replace(chr(92), "/").rsplit("/", 1)[-1].casefold()
+            if configured else ""
+        )
+        if configured_executable.endswith((".exe", ".cmd", ".bat")):
+            configured_executable = configured_executable.rsplit(".", 1)[0]
+        if configured and configured_executable == executable and install:
             return str(install)
     return None
 
@@ -100,10 +108,18 @@ def _acp_installable_adapter(command: list[str]) -> Optional[str]:
     """Return the built-in adapter key whose command this is, else None."""
     from kollabor.llm.acp_bridge import ACPProfile
 
-    executable = command[0] if command else ""
+    executable = str(command[0]).replace(chr(92), "/").rsplit("/", 1)[-1].casefold() if command else ""
+    if executable.endswith((".exe", ".cmd", ".bat")):
+        executable = executable.rsplit(".", 1)[0]
     for key, adapter in ACPProfile.BUILTIN_PROFILES.items():
         configured = adapter.get("command", ())
-        if configured and configured[0] == executable and adapter.get("install"):
+        configured_executable = (
+            str(configured[0]).replace(chr(92), "/").rsplit("/", 1)[-1].casefold()
+            if configured else ""
+        )
+        if configured_executable.endswith((".exe", ".cmd", ".bat")):
+            configured_executable = configured_executable.rsplit(".", 1)[0]
+        if configured and configured_executable == executable and adapter.get("install"):
             return key
     return None
 
@@ -860,9 +876,9 @@ async def check_provider(body: CreateProfileRequest):
             if error in {"adapter_not_found", "cli_missing"}:
                 install = _acp_install_command(command)
                 if install:
-                    if error == "adapter_not_found" and command[0] != "opencode":
-                        result["install_command"] = install
                     builtin = _acp_installable_adapter(command)
+                    if error == "adapter_not_found" and builtin != "opencode":
+                        result["install_command"] = install
                     if builtin:
                         result["installable"] = builtin
             return result
