@@ -99,6 +99,8 @@ def installed_cli_env(
     if installed is None:
         return {}
     bundled = _bundled_version(adapter, package, field)
+    if bundled is None and (Path(adapter).parent.parent.parent / ".kollab-cli-required").is_file():
+        return {}
     if bundled is not None:
         bundled_key = _version(bundled)
         if bundled_key is None or installed < bundled_key:
