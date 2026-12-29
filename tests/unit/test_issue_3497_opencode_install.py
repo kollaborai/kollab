@@ -34,6 +34,15 @@ def test_check_offers_managed_opencode_for_windows_absolute_path(monkeypatch):
     assert "install_command" not in result
 
 
+def test_managed_opencode_path_resolves_windows_absolute_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    profile = ACPProfile.from_dict("OpenCode", {
+        "command": [r"C:\Program Files\OpenCode\opencode.exe", "acp"]
+    })
+    expected = tmp_path / ".local/share/kollab/acp-adapters/opencode-1.19.6/node_modules/.bin/opencode"
+    assert profile._managed_adapter_path() == str(expected)
+
+
 def test_install_uses_pinned_package_and_managed_path(monkeypatch, tmp_path):
     from kollabor.llm import node_runtime
 
