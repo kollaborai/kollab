@@ -53,6 +53,23 @@ async def test_refusal_and_replacement(storage, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_refusal_marker_uses_the_storage_directory(storage, monkeypatch, tmp_path):
+    oauth_dir = tmp_path / "device" / "oauth"
+    oauth_dir.mkdir(parents=True)
+    storage._oauth_dir = oauth_dir
+    storage._token_path_candidates = lambda provider: [oauth_dir / f"{provider}.json"]
+    await storage.store_tokens("openai", tokens("device"))
+    monkeypatch.setattr(
+        oauth.OpenAIOAuthClient,
+        "refresh_access_token",
+        AsyncMock(side_effect=oauth.OAuthRefusedError("refused")),
+    )
+
+    assert await storage.load_tokens("openai") is None
+    assert (oauth_dir / "openai.global.refused").is_file()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("error", [OSError(), TimeoutError(), oauth.OAuthError("server error")])
 async def test_temporary_failure_does_not_change_status(storage, monkeypatch, error):
     await storage.store_tokens("openai", tokens("old"))
