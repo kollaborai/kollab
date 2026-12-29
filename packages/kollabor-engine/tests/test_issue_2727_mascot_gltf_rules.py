@@ -57,3 +57,11 @@ def test_stride_on_animation_view_is_refused():
 
     with pytest.raises(catalog.MascotValidationError, match="invalid_buffer_view"):
         catalog.validate_glb(edited(stride_animation))
+
+
+def test_stride_on_unreferenced_view_is_refused():
+    def stride_unreferenced(document):
+        document["bufferViews"].append({"buffer": 0, "byteLength": 0, "byteStride": 16})
+
+    with pytest.raises(catalog.MascotValidationError, match="invalid_buffer_view"):
+        catalog.validate_glb(edited(stride_unreferenced))
