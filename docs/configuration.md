@@ -54,7 +54,9 @@ Manage provider connections with `/providers` or add one with `/setup`. Use
 
 Provider connections are stored in `config.json` under
 `kollabor.llm.profiles`. Job selections are stored under
-`kollabor.llm.jobs`.
+`kollabor.llm.jobs`. When adding a profile, Kollab checks both the shared and
+project config for names saved by another window and chooses a free name.
+Editing an existing profile continues to update it.
 
 ## Config File Locations
 
