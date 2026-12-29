@@ -375,7 +375,7 @@ jobs:
           fi
           test ! -e "$APP/Contents/MacOS/kollab"
           test -x "$APP/Contents/Resources/kollab"
-          shown="$("$APP/Contents/Resources/kollab" --version)"
+          shown="$(CLI_HOME="$(mktemp -d "$RUNNER_TEMP/kollab-desktop-home.XXXXXX")" && HOME="$CLI_HOME" "$APP/Contents/Resources/kollab" --version)"
           VERSION="${VERSION:-${shown##* }}"
           printf 'VERSION=%s\n' "$VERSION" >> "$GITHUB_ENV"
           test "${shown##* }" = "$VERSION"
