@@ -23,6 +23,7 @@ Tabs are plain words; a line in the theme highlight color marks the active one.
 | Plugins | Installed, development and built-in plugins, their declared uses, background processes and settings. PhoneLink shows a read-only view; install and management actions require a local page. | The engine plugin registry and each plugin's settings store. |
 
 A change that is not saved yet is marked "changed" on its field; closing the dialog with unsaved changes asks first.
+Dropdown settings accept only an offered value; boolean choices are distinct from numeric choices.
 
 On phones, Gem Studio opens as a full-screen sheet with a compact preview and a scrolling column of controls.
 
