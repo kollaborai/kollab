@@ -1,0 +1,12 @@
+{
+  "name": "issue-890-pipe-json",
+  "description": "The pipe JSON option reports an empty input as one JSON error object.",
+  "config": {"show_captures": false},
+  "steps": [
+    {
+      "action": "shell",
+      "command": "printf '' | python main.py -p --json --no-daemon 2>/dev/null | python -c 'import json,sys; r=json.load(sys.stdin); assert r[\"status\"] == \"error\"; print(\"PIPE_JSON_ERROR_OK\")'"
+    },
+    {"action": "assert_contains", "pattern": "PIPE_JSON_ERROR_OK"}
+  ]
+}

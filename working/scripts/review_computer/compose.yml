@@ -1,0 +1,50 @@
+# The App Review computer. README.md has the steps.
+name: kollab-review
+
+services:
+  computer: &computer
+    image: kollab-review:${KOLLAB_REF:?set KOLLAB_REF in .env}
+    build:
+      context: .
+      args:
+        KOLLAB_REF: ${KOLLAB_REF}
+    hostname: app-review
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    # review.py closes the network and leaves root with these, before anything else starts.
+    # KILL lets init pass a stop on to the reviewer's processes.
+    cap_add: [KILL, NET_ADMIN, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    dns: [1.1.1.1]
+    environment:
+      KOLLAB_REVIEW_PAIRING_TOKEN: ${KOLLAB_REVIEW_PAIRING_TOKEN:?set KOLLAB_REVIEW_PAIRING_TOKEN in .env}
+    volumes: ["seed:/seed:ro"]
+    # HOME and the project live in memory, so every start is clean.
+    tmpfs:
+      - /var/lib/kollab:uid=10001,gid=10001,mode=0700,size=512m
+      - /tmp:size=256m
+    mem_limit: 1500m
+    pids_limit: 512
+    cpus: 2
+    healthcheck:
+      test: [CMD, review, healthcheck]
+      interval: 1m
+      timeout: 35s
+      retries: 3
+      start_period: 1m
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "2"}
+
+  # Makes the computer and its pairing link, once.
+  seed:
+    <<: *computer
+    profiles: [seed]
+    command: seed
+    restart: "no"
+    volumes: ["seed:/seed"]
+
+volumes:
+  seed:

@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node author.mjs" },
+  "devDependencies": { "three": "0.187.0" }
+}

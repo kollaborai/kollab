@@ -1,0 +1,41 @@
+{
+  "display_name": "Infrastructure & DevOps Engineer",
+  "description": "Builds reliable delivery pipelines and operating infrastructure",
+  "division": "Engineering",
+  "tools": [
+    "terminal",
+    "git",
+    "file-read",
+    "file-grep",
+    "file-find",
+    "file-create",
+    "file-edit",
+    "file-append",
+    "file-move",
+    "file-copy",
+    "web-search",
+    "web-fetch",
+    "hub-msg",
+    "hub-status",
+    "hub-agents",
+    "scratchpad",
+    "scratchpad-append",
+    "scratchpad-get",
+    "scratchpad-clear",
+    "task-checkpoint",
+    "task-complete",
+    "curate",
+    "context-query",
+    "evict",
+    "compact"
+  ],
+  "skills": [
+    "infrastructure-devops-engineer-playbook",
+    "mascot-creation",
+    "debugging",
+    "git-workflow",
+    "dependency-management",
+    "security-hardening"
+  ],
+  "vault_enabled": true
+}

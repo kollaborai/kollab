@@ -1,0 +1,114 @@
+{
+  "name": "branch-current-keeps-original",
+  "description": "/branch current <index> saves the live conversation and continues in a new one (#1033). Throwaway HOME, scripted local model.",
+  "config": {
+    "command": "sh -c 'R=$(pwd); H=$(cat \"${TMPDIR:-/tmp}/kollab-spec-branch-current.path\"); cd \"$H/ws\" && HOME=\"$H\" KOLLAB_NO_KEYRING=1 exec \"$R/.venv/bin/python\" \"$R/main.py\"'",
+    "app_init_sleep": 3,
+    "show_captures": false,
+    "key_delay": 0.3
+  },
+  "steps": [
+    {
+      "action": "section",
+      "label": "setup"
+    },
+    {
+      "action": "shell",
+      "description": "throwaway HOME with a fake model and trust_all",
+      "command": "R=$(pwd); P=\"${TMPDIR:-/tmp}/kollab-spec-branch-current.path\"; [ -s \"$P\" ] && O=$(cat \"$P\") && [ -d \"$O/ws\" ] && (cd \"$O/ws\" && HOME=\"$O\" KOLLAB_NO_KEYRING=1 \"$R/.venv/bin/python\" \"$R/main.py\" --hub stop all >/dev/null 2>&1; kill \"$(cat \"$O/fake.pid\")\" 2>/dev/null); H=$(mktemp -d \"${TMPDIR:-/tmp}/kollab-spec-branch-current.XXXXXX\"); printf %s \"$H\" > \"$P\"; mkdir -p \"$H/.kollab-dev/.kollab\" \"$H/ws\"; touch \"$H/.kollab-dev/.kollab/connect-guide-seen\"; (\"$R/.venv/bin/python\" \"$R/tests/tmux/lib/fake_llm.py\" \"$H/fake.port\" >/dev/null 2>&1 & echo $! > \"$H/fake.pid\"); for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s \"$H/fake.port\" ] && break; sleep 0.3; done; printf '{\"application\":{\"setup_completed\":true},\"kollabor\":{\"permissions\":{\"approval_mode\":\"trust_all\"},\"llm\":{\"active_profile\":\"fake\",\"profiles\":{\"fake\":{\"provider\":\"custom\",\"model\":\"fake-echo\",\"base_url\":\"http://127.0.0.1:%s/v1\",\"api_key\":\"not-a-real-key\"}}}}}' \"$(cat \"$H/fake.port\")\" > \"$H/.kollab-dev/.kollab/config.json\"; echo \"fake model on port $(cat \"$H/fake.port\")\""
+    },
+    {
+      "action": "start_app"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "[0-9]+ msg \\| [0-9]+ tok",
+      "timeout": 150,
+      "description": "status bar up"
+    },
+    {
+      "action": "section",
+      "label": "two turns, then branch after the first"
+    },
+    {
+      "action": "type",
+      "text": "first question"
+    },
+    {
+      "action": "enter"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "pong: first question",
+      "timeout": 60
+    },
+    {
+      "action": "type",
+      "text": "second question"
+    },
+    {
+      "action": "enter"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "pong: second question",
+      "timeout": 60
+    },
+    {
+      "action": "sleep",
+      "seconds": 1
+    },
+    {
+      "action": "type",
+      "text": "/branch current 2"
+    },
+    {
+      "action": "enter"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "[Bb]ranch.*message|from message|[Cc]reated branch",
+      "timeout": 20,
+      "description": "the branch was made"
+    },
+    {
+      "action": "assert_not_contains",
+      "pattern": "Error executing branch",
+      "description": "no error"
+    },
+    {
+      "action": "type",
+      "text": "third question"
+    },
+    {
+      "action": "enter"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "pong: third question",
+      "timeout": 60,
+      "description": "the branch goes on"
+    },
+    {
+      "action": "sleep",
+      "seconds": 1
+    },
+    {
+      "action": "capture"
+    },
+    {
+      "action": "shell",
+      "description": "the original keeps the second turn and has no third; the branch is the other way round",
+      "command": "H=$(cat \"${TMPDIR:-/tmp}/kollab-spec-branch-current.path\"); cd \"$H\"/.kollab-dev/.kollab/projects/*/conversations; O=$(grep -l \"pong: second question\" *.jsonl); [ \"$(echo \"$O\" | wc -l | tr -d \" \")\" = 1 ] || { echo \"files with the second turn: $O\"; exit 1; }; ! grep -q \"third question\" \"$O\" || { echo \"third turn is in the original\"; exit 1; }; B=$(grep -l \"pong: third question\" *.jsonl); [ -n \"$B\" ] && [ \"$B\" != \"$O\" ] && grep -q \"pong: first question\" $B && echo \"original $O, branch $B\""
+    },
+    {
+      "action": "section",
+      "label": "cleanup"
+    },
+    {
+      "action": "shell",
+      "description": "stop the agent and the fake model",
+      "command": "R=$(pwd); H=$(cat \"${TMPDIR:-/tmp}/kollab-spec-branch-current.path\"); (cd \"$H/ws\" && HOME=\"$H\" KOLLAB_NO_KEYRING=1 \"$R/.venv/bin/python\" \"$R/main.py\" --hub stop all 2>&1 | tail -1); kill \"$(cat \"$H/fake.pid\")\" 2>/dev/null; true"
+    }
+  ]
+}

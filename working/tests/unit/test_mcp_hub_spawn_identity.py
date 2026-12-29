@@ -1,0 +1,26 @@
+"""F1: the MCP schema ACP agents see must accept hub_spawn identity (#928)."""
+import pytest
+from mcp import Client
+
+from kollabor import mcp_hub
+
+
+@pytest.mark.asyncio
+async def test_acp_hub_spawn_schema_accepts_identity():
+    forwarded = {}
+
+    async def call(name, arguments):
+        forwarded.update(arguments)
+        return "ok"
+
+    server = mcp_hub.build_hub_server(binding=lambda: {"roster": []}, call=call)
+    async with Client(server) as client:
+        listed = await client.list_tools()
+        spawn = next(t for t in listed.tools if t.name == "hub_spawn")
+        result = await client.call_tool(
+            "hub_spawn",
+            {"name": "coder", "identity": "jasper", "task": "t", "llm": "codex-cli"},
+        )
+        assert "identity" in spawn.input_schema["properties"]
+        assert result.is_error is False
+        assert forwarded.get("identity") == "jasper"

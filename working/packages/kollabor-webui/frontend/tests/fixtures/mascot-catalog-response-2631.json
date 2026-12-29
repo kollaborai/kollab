@@ -1,0 +1,286 @@
+{
+  "catalogRevision": "1db02ebc880baff162f949c0c0fd6ed6a4631b1f4df7474a3867132c6c8ee5a8",
+  "items": [
+    {
+      "schemaVersion": 1,
+      "kind": "character",
+      "id": "local.clay-walker",
+      "label": "Clay Walker",
+      "poster": "poster.png",
+      "visual": {
+        "format": "gltf",
+        "model": "body.glb",
+        "frame": {
+          "center": [
+            0,
+            0.85,
+            0.36
+          ],
+          "size": [
+            3.2,
+            2.6,
+            1.8
+          ]
+        },
+        "activities": {
+          "idle": {
+            "clip": "Stroll",
+            "loop": true
+          },
+          "thinking": {
+            "clip": "Think",
+            "loop": true
+          },
+          "speaking": {
+            "clip": "Talk",
+            "loop": true
+          },
+          "working": {
+            "clip": "Work",
+            "loop": true
+          },
+          "error": {
+            "clip": "Startled",
+            "loop": false
+          },
+          "offline": {
+            "clip": "Rest",
+            "loop": false
+          }
+        }
+      },
+      "slots": {
+        "headwear": {
+          "profile": "clay-walker.head.v1",
+          "format": "mesh3d",
+          "anchor": "Headwear"
+        }
+      },
+      "source": "local",
+      "revision": "fcd891e73d7e076e29a39f8bbef0646306c7af3a6700f7a4f5eb6c9173eff7a0",
+      "assets": {
+        "poster": "/agents/mascots/local.clay-walker/fcd891e73d7e076e29a39f8bbef0646306c7af3a6700f7a4f5eb6c9173eff7a0/poster",
+        "model": "/agents/mascots/local.clay-walker/fcd891e73d7e076e29a39f8bbef0646306c7af3a6700f7a4f5eb6c9173eff7a0/model"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "kind": "part",
+      "id": "local.clay-walker-headwear",
+      "label": "Flat Cap",
+      "slot": "headwear",
+      "profile": "clay-walker.head.v1",
+      "visual": {
+        "format": "mesh3d",
+        "model": "headwear.glb"
+      },
+      "source": "local",
+      "revision": "74ea22e759a7ef6306618cd1f7cce36480ba59f20cf5e28ea7ab4e726bf928e5",
+      "assets": {
+        "model": "/agents/mascots/local.clay-walker-headwear/74ea22e759a7ef6306618cd1f7cce36480ba59f20cf5e28ea7ab4e726bf928e5/model"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "kind": "part",
+      "id": "local.hamburger-hat",
+      "label": "Hamburger Hat",
+      "slot": "headwear",
+      "profile": "gem.crown.v1",
+      "visual": {
+        "format": "overlay2d",
+        "fit": {
+          "band": 0.2,
+          "fit": 0.55,
+          "rise": 0.28,
+          "coat": "perch"
+        },
+        "poses": {
+          "default": [
+            {
+              "shape": "ellipse",
+              "cx": 0,
+              "cy": -0.034,
+              "rx": 0.2,
+              "ry": 0.026,
+              "fill": "#C9853E"
+            },
+            {
+              "shape": "roundedRect",
+              "x": -0.195,
+              "y": -0.09,
+              "width": 0.39,
+              "height": 0.035,
+              "radius": 0.012,
+              "fill": "#663723"
+            },
+            {
+              "shape": "polygon",
+              "points": [
+                [
+                  -0.2,
+                  -0.086
+                ],
+                [
+                  -0.16,
+                  -0.094
+                ],
+                [
+                  -0.12,
+                  -0.084
+                ],
+                [
+                  -0.08,
+                  -0.095
+                ],
+                [
+                  -0.04,
+                  -0.084
+                ],
+                [
+                  0,
+                  -0.096
+                ],
+                [
+                  0.04,
+                  -0.084
+                ],
+                [
+                  0.08,
+                  -0.095
+                ],
+                [
+                  0.12,
+                  -0.084
+                ],
+                [
+                  0.16,
+                  -0.094
+                ],
+                [
+                  0.2,
+                  -0.086
+                ],
+                [
+                  0.18,
+                  -0.117
+                ],
+                [
+                  0.13,
+                  -0.126
+                ],
+                [
+                  0.08,
+                  -0.116
+                ],
+                [
+                  0.03,
+                  -0.128
+                ],
+                [
+                  -0.02,
+                  -0.116
+                ],
+                [
+                  -0.08,
+                  -0.127
+                ],
+                [
+                  -0.13,
+                  -0.116
+                ],
+                [
+                  -0.18,
+                  -0.124
+                ]
+              ],
+              "fill": "#55A844"
+            },
+            {
+              "shape": "polygon",
+              "points": [
+                [
+                  -0.16,
+                  -0.092
+                ],
+                [
+                  0.16,
+                  -0.092
+                ],
+                [
+                  0.13,
+                  -0.117
+                ],
+                [
+                  0.08,
+                  -0.127
+                ],
+                [
+                  0.025,
+                  -0.113
+                ],
+                [
+                  -0.03,
+                  -0.143
+                ],
+                [
+                  -0.085,
+                  -0.119
+                ],
+                [
+                  -0.13,
+                  -0.132
+                ]
+              ],
+              "fill": "#F7C747"
+            },
+            {
+              "shape": "roundedRect",
+              "x": -0.17,
+              "y": -0.181,
+              "width": 0.34,
+              "height": 0.025,
+              "radius": 0.012,
+              "fill": "#D9964E"
+            },
+            {
+              "shape": "ellipse",
+              "cx": 0,
+              "cy": -0.223,
+              "rx": 0.18,
+              "ry": 0.055,
+              "fill": "#E6A75B"
+            },
+            {
+              "shape": "ellipse",
+              "cx": -0.075,
+              "cy": -0.239,
+              "rx": 0.012,
+              "ry": 0.004,
+              "fill": "#F6D99A"
+            },
+            {
+              "shape": "ellipse",
+              "cx": 0,
+              "cy": -0.251,
+              "rx": 0.012,
+              "ry": 0.004,
+              "fill": "#F6D99A"
+            },
+            {
+              "shape": "ellipse",
+              "cx": 0.075,
+              "cy": -0.239,
+              "rx": 0.012,
+              "ry": 0.004,
+              "fill": "#F6D99A"
+            }
+          ]
+        }
+      },
+      "source": "local",
+      "revision": "c6c0e1e3c7aacd519d3f4cd196a86b34e66ba76b874bf203988baf8a51287e9d"
+    }
+  ],
+  "errors": []
+}

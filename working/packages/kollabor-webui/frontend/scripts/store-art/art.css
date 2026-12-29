@@ -1,0 +1,21 @@
+* { box-sizing: border-box; margin: 0; }
+/* Every picture is laid out 440 wide and scaled to its store. Google Play's is shorter, so it shows less of the phone. */
+main { position: relative; width: 440px; height: 956.617px; zoom: calc(402 / 440); overflow: hidden; color: #0b0d0a; font-family: system-ui, sans-serif; }
+main.google-play { height: 782.223px; zoom: calc(360 / 440); }
+main.banner { width: 1024px; height: 500px; zoom: 1; }
+h1 { position: absolute; inset: 40px 0 auto; text-align: center; font-size: 50px; line-height: 1; font-weight: 800; letter-spacing: -0.035em; }
+.banner h1 { inset: 172px auto auto 60px; text-align: left; font-size: 78px; }
+.gem { position: absolute; z-index: 2; }
+.google-play .big { transform: scale(0.78); transform-origin: 100% 100%; } /* it would cover the text on the shorter phone */
+/* The three classes GemAvatar takes from the web UI's stylesheet. */
+.relative { position: relative; }
+.absolute { position: absolute; }
+.inline-block { display: inline-block; }
+.phone { position: absolute; z-index: 1; left: 39px; width: 362px; padding: 10px; border-radius: 62px;
+  background: #050505; box-shadow: 0 0 0 2px #3a3a3c, 0 24px 48px #0005; }
+.banner .phone { left: 632px; }
+.phone img { display: block; width: 342px; border-radius: 52px; }
+.status { position: absolute; inset: 10px 10px auto; height: 51px; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 26px 0 40px; color: #fff; font-size: 15px; font-weight: 600; }
+.status i { position: absolute; left: 117px; top: 11px; width: 108px; height: 31px; border-radius: 16px; background: #000; }
+.google-play .status i { left: 163px; top: 17px; width: 16px; height: 16px; box-shadow: 0 0 0 1px #222; }
