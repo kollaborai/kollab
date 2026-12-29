@@ -138,6 +138,16 @@ def _install_failure(error: str, message: str) -> dict[str, Any]:
     return {"success": False, "error": error, "message": message, "path": ""}
 
 
+def _opencode_runs(adapter_path: Path) -> bool:
+    try:
+        result = subprocess.run(
+            [str(adapter_path), "--version"], capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
 def _run_acp_install(adapter: str) -> dict[str, Any]:
     from kollabor.llm.acp_bridge import ACPProfile
     from kollabor.llm.adapter_cli import _ADAPTERS, _bundled_version, _version, installed_cli_env
@@ -160,6 +170,10 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
                          timeout=_ACP_INSTALL_TIMEOUT_SECONDS):
             needs_full = marker.is_file() and not installed_cli_env(str(adapter_path))
             if adapter_path.is_file() and os.access(adapter_path, os.X_OK) and not needs_full:
+                if adapter == "opencode" and not _opencode_runs(adapter_path):
+                    return _install_failure(
+                        "install_failed", "The installed OpenCode adapter could not start. Try again."
+                    )
                 return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
             node = find_node()
             npm = find_npm(node) if node else ""
@@ -222,6 +236,11 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
                     marker.unlink(missing_ok=True)
             elif needs_full:
                 marker.unlink(missing_ok=True)
+            if adapter == "opencode" and (
+                not adapter_path.is_file() or not os.access(adapter_path, os.X_OK) or not _opencode_runs(adapter_path)
+            ):
+                adapter_path.unlink(missing_ok=True)
+                return _install_failure("install_failed", "The installed OpenCode adapter could not start. Try again.")
     except (TimeoutError, subprocess.TimeoutExpired):
         return _install_failure("install_timeout", "The install took too long and was stopped. Try again.")
     except OSError as exc:

@@ -50,9 +50,17 @@ def test_install_uses_pinned_package_and_managed_path(monkeypatch, tmp_path):
     monkeypatch.setattr(node_runtime, "find_node", lambda: "/node/bin/node")
     monkeypatch.setattr(node_runtime, "find_npm", lambda _: "/node/bin/npm")
     seen = []
-    monkeypatch.setattr(subprocess, "run", lambda argv, **kwargs: (
-        seen.append(argv) or subprocess.CompletedProcess(argv, 0, "", "")
-    ))
+
+    def run(argv, **kwargs):
+        seen.append(argv)
+        if argv[0] == "/node/bin/npm":
+            adapter = tmp_path / ".local/share/kollab/acp-adapters/opencode-1.19.6/node_modules/.bin/opencode"
+            adapter.parent.mkdir(parents=True, exist_ok=True)
+            adapter.write_text("#!/bin/sh\nexit 0\n")
+            adapter.chmod(0o755)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
     result = asyncio.run(profiles.install_acp_adapter(profiles.AcpInstallRequest(adapter="opencode")))
     builtin = ACPProfile.BUILTIN_PROFILES["opencode"]
     assert seen[0][-1] == builtin["install"].split()[-1]

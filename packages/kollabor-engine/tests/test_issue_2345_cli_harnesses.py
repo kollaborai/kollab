@@ -54,7 +54,7 @@ def test_opencode_installs_missing_runtime_and_reuses_adapter(monkeypatch, tmp_p
     monkeypatch.setattr(subprocess, "run", run)
     assert profiles._run_acp_install("opencode")["success"]
     assert profiles._run_acp_install("opencode")["success"]
-    assert len(calls) == 1
+    assert len(calls) == 3
     assert calls[0][-1] == "opencode-ai@1.19.6"
 
 
