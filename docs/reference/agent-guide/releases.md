@@ -104,6 +104,8 @@ both the CLI and the desktop app; hosted Apple Silicon machines are often unavai
 builds is cancelled with "The job was not acquired by Runner of type hosted", its `runs-on` asks for a
 hosted machine: move it to that label instead of rerunning it. That Mac only runs trusted code, so a
 job that a pull request from a fork can start stays on a hosted machine.
+The desktop packaging version check gives the packaged CLI a temporary home under the runner's
+temporary directory, which the runner cleans after the job. Signing and build tools keep their usual home.
 `tests/unit/test_issue_3284_mac_cli_build_runner.py` fails when a job outside its short list can wait
 for a hosted Apple Silicon Mac, or asks for a runner label it does not know. The project's Mac takes
 one job at a time, so a queued job there is waiting its turn. To keep that queue short, a pull request
