@@ -21,6 +21,19 @@ def test_check_offers_managed_opencode(monkeypatch):
     assert "install_command" not in result
 
 
+def test_check_offers_managed_opencode_for_windows_absolute_path(monkeypatch):
+    async def missing(_self):
+        raise ACPError("ACP adapter executable not found: opencode")
+
+    monkeypatch.setattr(ACPRunner, "start", missing)
+    result = asyncio.run(profiles.check_provider(profiles.CreateProfileRequest(
+        name="OpenCode", provider="acp",
+        command=[r"C:\Program Files\OpenCode\opencode.exe", "acp"],
+    )))
+    assert result.get("installable") == "opencode"
+    assert "install_command" not in result
+
+
 def test_install_uses_pinned_package_and_managed_path(monkeypatch, tmp_path):
     from kollabor.llm import node_runtime
 
