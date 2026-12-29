@@ -3,8 +3,9 @@
 import subprocess
 from pathlib import Path
 
-from kollabor.llm import node_runtime
 from kollabor_engine.routes import profiles
+
+from kollabor.llm import node_runtime
 
 
 def _use_managed_node(monkeypatch, tmp_path):
