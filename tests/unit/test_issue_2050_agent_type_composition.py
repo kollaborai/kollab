@@ -10,8 +10,8 @@ import pytest
 
 from kollabor_agent.agent_manager import Agent, AgentManager
 from kollabor_agent.agent_types import AgentTypeStore
-from kollabor_ai.system_prompt_builder import SystemPromptBuilder
 from kollabor_ai.prompt_renderer import PromptRenderer
+from kollabor_ai.system_prompt_builder import SystemPromptBuilder
 from kollabor_config.config_utils import get_bundled_agents_dir, get_config_directory
 
 
