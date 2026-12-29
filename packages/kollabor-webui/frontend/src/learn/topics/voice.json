@@ -50,8 +50,8 @@
       "media": {
         "kind": "image",
         "src": "/learn/voice/overview.webp",
-        "alt": "Kollab Voice Configuration showing Transcript Context and Quick Model controls",
-        "caption": "Voice Preferences chooses the model for spoken replies without enabling the microphone."
+        "alt": "Kollab Voice Configuration showing the Voice Preferences controls",
+        "caption": "Voice Preferences set how voice listens and talks, without enabling the microphone."
       },
       "success": "Your final transcript becomes a normal turn in the selected chat; /voice off stops capture.",
       "recovery": [
@@ -80,11 +80,11 @@
       },
       "steps": [
         {
-          "action": "Open Settings → Voice → Voice Preferences → Quick Model. In the terminal use /voice config → Quick Model."
+          "action": "Open Settings → Voice. In the terminal use /voice config."
         },
         {
-          "action": "Choose Quick Model. Same as Chat keeps the active chat model; otherwise choose any configured provider’s model from /llm, such as an OpenRouter model.",
-          "expect": "Spoken replies use that provider’s own connection. Typed messages keep the chat model."
+          "action": "To answer spoken words with a different model, open Settings → Providers → Profiles and choose a Profile in the Voice column.",
+          "expect": "What you say is answered over that Profile’s own connection. Typed messages keep the chat model."
         },
         {
           "action": "In Audio and Device, choose Transcription Engine and Speech Engine, then Save for This Device."

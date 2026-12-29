@@ -31,29 +31,21 @@ publish or subscribe. `VoiceEventCursor` is an opaque encoding of
 ## INPUTS / OUTPUTS
 
 Every SSE event uses `VoiceEventEnvelope` from `shared-types.md`. Transcript
-payloads use the one canonical `VoiceTranscriptChunk` schema. The bridge maps
-existing per-turn Engine SSE events as follows:
+payloads use the one canonical `VoiceTranscriptChunk` schema. While the worker
+listens (`GET /voice/sessions/{id}/speech`), the bridge maps the session's Engine
+events as follows (#3506, `docs/specs/issue-3506-talk-to-the-agent.md`):
 
-| Engine SSE event | Voice stream output |
+| Engine event | Voice stream output |
 |---|---|
-| `token` | assistant partial transcript chunk only after user-visible response filtering; never expose reasoning/tool payload or mark final |
-| `response` | pass user-visible response to SpeechOutputPolicy; publish one immutable final transcript revision, then permit TTS synthesis |
-| `thinking` | `voice.state=thinking`, with no model reasoning text |
-| `acp_update` | safe progress/status summary only |
-| `tool_start` | `voice.tool` started with safe tool name and opaque call ID |
-| `tool_result` | `voice.tool` completed with redacted, bounded summary |
-| `permission_request` | `voice.permission` pending, bound to the same Engine call |
-| `permission_granted` / `permission_denied` / `permission_cancelled` | `voice.permission` resolved state |
+| `voice_say` (the agent used its speak tool) | one immutable final assistant transcript with the exact spoken text; its sentences go to the worker |
+| `turn_start` / `turn_complete` | none here: the worker hears `busy` and posts `voice.state` |
 | `error` | `voice.error` using stable code; redact exception/secret text |
-| `turn_complete` | `voice.metrics` plus state transition back to listening; do not close the voice SSE |
-| `daemon_closed` | final stopped/error event, then close voice SSE |
+| `daemon_closed` | `voice.error` with `runtime_unavailable`; the worker asks again until the agent is back or the room ends |
 
-User transcript partial/final chunks originate from `SpeechAdapter`, then route
-to Engine through `SessionRouter`; they are not reconstructed from logs. For
-each voice turn, the bridge consumes the ordinary Engine message SSE and maps
-those events into the long-lived voice stream. The existing per-turn Engine SSE
-ends at `turn_complete`; that response must not be mistaken for the lifetime of
-the voice-session stream.
+Everything else the agent does (text, thinking, tools, permission cards) shows in
+the chat, not here. User transcript partial/final chunks originate from
+`SpeechAdapter`, then route to Engine through `SessionRouter`; they are not
+reconstructed from logs.
 
 ## CURSOR, REPLAY, AND GENERATION RESET
 
@@ -99,9 +91,8 @@ formatter. This is the frozen retention policy for this implementation.
   owner-bound subscription or bounded queue cannot be allocated. After 200 no
   HTTP status can be returned. Each connection has 100 delivery slots, 16
   reserved for protected events. Protected events are committed to the per-gen
-  replay ring before delivery: final transcript chunks, final tool results,
-  permission request/resolution, cursor reset, turn completion, terminal state,
-  and errors. Coalesce superseded partial revisions, nonterminal state updates,
+  replay ring before delivery: final transcript chunks, cursor reset, terminal
+  state, and errors. Coalesce superseded partial revisions, nonterminal state updates,
   and metrics; never block audio capture. A protected delivery waits at most
   100 ms for a reserved slot. If still saturated, mark `reset_required`, stop
   accepting new voice turns until recovery, write a terminal
@@ -130,7 +121,5 @@ formatter. This is the frozen retention policy for this implementation.
   `conversation_session_id` for every subscribe/publish.
 - Do not expose raw audio, LiveKit tickets, API keys, private reasoning, prompt
   internals, full terminal command/output, or secrets in SSE.
-- `voice.permission` must carry the confirmation request/ack IDs and state; do
-  not reduce it to an indefinite `thinking` indicator.
 - Existing Engine `turn_complete` closes a per-turn stream; the voice SSE stays
   open across multiple turns and closes only on voice stop/session loss.
