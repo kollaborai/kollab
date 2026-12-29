@@ -11,11 +11,12 @@ from kollabor.llm.acp_bridge import ACPProfile
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("replacement", ["1.0.0", ""])
 @pytest.mark.parametrize("key,cli,package,field", [
     ("claude-code", "claude", "@anthropic-ai/claude-agent-sdk", "claudeCodeVersion"),
     ("codex-cli", "codex", "@openai/codex", "version"),
 ])
-async def test_install_and_recover_missing_or_old_cli(tmp_path, monkeypatch, key, cli, package, field):
+async def test_install_and_recover_missing_or_old_cli(tmp_path, monkeypatch, key, cli, package, field, replacement):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(node_runtime, "find_node", lambda: "/fake/node")
     monkeypatch.setattr(node_runtime, "find_npm", lambda _: "/fake/npm")
@@ -28,6 +29,8 @@ async def test_install_and_recover_missing_or_old_cli(tmp_path, monkeypatch, key
     calls = []
 
     def npm(argv, **kwargs):
+        if argv[0] != "/fake/npm":
+            return subprocess.CompletedProcess(argv, 1, "", "")
         calls.append(argv)
         executable.parent.mkdir(parents=True, exist_ok=True)
         executable.write_text("#!/bin/sh\nexit 0\n")
@@ -42,7 +45,7 @@ async def test_install_and_recover_missing_or_old_cli(tmp_path, monkeypatch, key
     assert result["success"]
     assert "--omit=optional" in calls[0]
     assert len(calls) == 1
-    version[0] = "1.0.0"
+    version[0] = replacement
     result = await profiles.check_provider(profiles.CreateProfileRequest(
         name=key, provider="acp", command=builtin["command"]))
     assert result["installable"] == key

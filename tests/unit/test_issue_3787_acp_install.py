@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from kollabor_engine.routes import profiles
 
-from kollabor.llm import node_runtime
+from kollabor.llm import adapter_cli, node_runtime
 from kollabor.llm.acp_bridge import ACPProfile
 from kollabor_config.file_lock import locked_file
 
@@ -15,6 +15,7 @@ from kollabor_config.file_lock import locked_file
 @pytest.fixture
 def install_env(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(adapter_cli, "_find_cli", lambda *args: "")
     monkeypatch.setattr(node_runtime, "find_node", lambda: "/fake/node")
     monkeypatch.setattr(node_runtime, "find_npm", lambda _node: "/fake/npm")
     return tmp_path
