@@ -2872,12 +2872,39 @@ class ToolExecutor:
         if tool_data.get("background"):
             return refuse("background sessions are not supported")
 
-        # Only a bounded chain of && is supported. No shell sees this input.
-        parts = command.split("&&")
+        # Split only unquoted && delimiters. No shell sees this input.
+        parts = []
+        current = []
+        quote = None
+        escaped = False
+        index = 0
+        while index < len(command):
+            char = command[index]
+            if quote is not None:
+                current.append(char)
+                if escaped:
+                    escaped = False
+                elif char == "\\" and quote == '"':
+                    escaped = True
+                elif char == quote:
+                    quote = None
+            elif char in {"'", '"'}:
+                quote = char
+                current.append(char)
+            elif char == "&" and command[index:index + 2] == "&&":
+                parts.append("".join(current))
+                current = []
+                index += 1
+            elif char in _SHELL_OPERATOR_CHARS:
+                return refuse("compound shell syntax is not supported")
+            else:
+                current.append(char)
+            index += 1
+        if quote is not None:
+            return refuse("command could not be parsed safely")
+        parts.append("".join(current))
         if len(parts) > 16 or any(not part.strip() for part in parts):
             return refuse("command sequence is empty, malformed, or too long")
-        if any(any(char in _SHELL_OPERATOR_CHARS for char in part) for part in parts):
-            return refuse("compound shell syntax is not supported")
 
         root = Path(self.workspace or Path.cwd()).expanduser().resolve()
         cwd = self._resolve_terminal_cwd(tool_data.get("cwd")) or root
