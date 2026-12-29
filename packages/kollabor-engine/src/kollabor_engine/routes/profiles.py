@@ -146,12 +146,13 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
             if adapter_path.is_file() and os.access(adapter_path, os.X_OK) and not needs_full:
                 return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
             node = find_node()
-            if not node and adapter == "opencode":
+            npm = find_npm(node) if node else ""
+            if (not node or not npm) and adapter == "opencode":
                 try:
                     node = install_node()
+                    npm = find_npm(node)
                 except NodeInstallError:
                     return _install_failure("install_failed", "The required runtime could not be installed. Try again.")
-            npm = find_npm(node) if node else ""
             if not node or not npm:
                 if adapter == "opencode":
                     return _install_failure("install_failed", "The required runtime is unavailable. Try again.")
