@@ -341,7 +341,15 @@ class TestSetActiveProfileOAuthRefresh(unittest.IsolatedAsyncioTestCase):
             extra_headers={},
             auth_type="oauth",
         )
-        manager = MagicMock()
+        manager = MagicMock(
+            spec=[
+                "set_active_profile",
+                "get_active_profile",
+                "get_profile_names",
+                "get_profile",
+                "reload",
+            ]
+        )
         manager.set_active_profile.side_effect = [False, True]
         manager.get_active_profile.return_value = profile
         manager.get_profile_names.return_value = ["default", "openai-oauth"]

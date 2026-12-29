@@ -43,15 +43,24 @@ class MCPStatusPlugin:
 
         # MCP server tracking
         self.mcp_servers: Dict[str, Any] = {}  # server_name -> server_info
-        self.connected_servers = 0
         self.total_tools = 0
-        self.error_count = 0
-        self.connecting_count = 0
 
         # Status cache for display
         self.last_status = "Initializing"
 
         logger.info(f"MCP Status Plugin initialized: {name}")
+
+    @property
+    def connected_servers(self) -> int:
+        return sum(info.get("status") == "connected" for info in self.mcp_servers.values())
+
+    @property
+    def connecting_count(self) -> int:
+        return sum(info.get("status") == "connecting" for info in self.mcp_servers.values())
+
+    @property
+    def error_count(self) -> int:
+        return sum(info.get("status") == "error" for info in self.mcp_servers.values())
 
     def get_status_lines(self) -> Dict[str, List[str]]:
         """Get status lines for the MCP status plugin organized by area.
@@ -83,6 +92,8 @@ class MCPStatusPlugin:
                 )
         elif self.connecting_count > 0:
             status_lines.append(f"MCP: Connecting ({self.connecting_count} servers)")
+        elif self.error_count > 0:
+            status_lines.append(f"MCP: 0 servers, {self.error_count} error(s)")
         elif len(self.mcp_servers) > 0:
             status_lines.append(f"MCP: {len(self.mcp_servers)} servers, not connected")
         else:
@@ -230,17 +241,19 @@ class MCPStatusPlugin:
         server_name = data.get("server_name", "unknown")
         logger.debug(f"MCP Status: Server connecting - {server_name}")
 
-        # Update tracking
-        self.connecting_count += 1
         self.last_status = "Connecting"
 
-        # Add to server tracking if not exists
+        # Add or update server tracking
         if server_name not in self.mcp_servers:
             self.mcp_servers[server_name] = {
                 "status": "connecting",
                 "tools": [],
                 "error": None,
             }
+        elif self.mcp_servers[server_name]["status"] != "error":
+            self.mcp_servers[server_name]["status"] = "connecting"
+            self.mcp_servers[server_name]["error"] = None
+        self._recalculate_tool_count()
 
         return {"status": "monitored"}
 
@@ -256,17 +269,13 @@ class MCPStatusPlugin:
             f"MCP Status: Server connected - {server_name} with {len(tools)} tools"
         )
 
-        # Update tracking
-        if self.connecting_count > 0:
-            self.connecting_count -= 1
-
-        self.connected_servers += 1
         self.last_status = "Connected"
 
         # Update server info
         if server_name in self.mcp_servers:
             self.mcp_servers[server_name]["status"] = "connected"
             self.mcp_servers[server_name]["tools"] = tools
+            self.mcp_servers[server_name]["error"] = None
         else:
             self.mcp_servers[server_name] = {
                 "status": "connected",
@@ -287,10 +296,6 @@ class MCPStatusPlugin:
         server_name = data.get("server_name", "unknown")
         logger.debug(f"MCP Status: Server disconnected - {server_name}")
 
-        # Update tracking
-        if self.connected_servers > 0:
-            self.connected_servers -= 1
-
         if server_name in self.mcp_servers:
             self.mcp_servers[server_name]["status"] = "disconnected"
 
@@ -304,16 +309,14 @@ class MCPStatusPlugin:
     ) -> Dict[str, Any]:
         """Handle MCP server connection error."""
         data = self._validate_event_data(data, "MCP_SERVER_ERROR")
+        if data.get("tool_name"):
+            return {"status": "monitored"}
+
         server_name = data.get("server_name", "unknown")
         error = data.get("error", "Unknown error")
 
         logger.warning(f"MCP Status: Server error - {server_name}: {error}")
 
-        # Update tracking
-        if self.connecting_count > 0:
-            self.connecting_count -= 1
-
-        self.error_count += 1
         self.last_status = "Error"
 
         # Update server info
@@ -326,6 +329,7 @@ class MCPStatusPlugin:
                 "tools": [],
                 "error": error,
             }
+        self._recalculate_tool_count()
 
         return {"status": "monitored"}
 
