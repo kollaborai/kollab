@@ -171,10 +171,9 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
             needs_full = marker.is_file() and not installed_cli_env(str(adapter_path))
             if adapter_path.is_file() and os.access(adapter_path, os.X_OK) and not needs_full:
                 if adapter == "opencode" and not _opencode_runs(adapter_path):
-                    return _install_failure(
-                        "install_failed", "The installed OpenCode adapter could not start. Try again."
-                    )
-                return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
+                    adapter_path.unlink(missing_ok=True)
+                else:
+                    return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
             node = find_node()
             npm = find_npm(node) if node else ""
             if (not node or not npm) and adapter == "opencode":
