@@ -52,7 +52,8 @@ Select **Add Provider** to open the three steps:
    available, then select **Add Provider**. For an API key connection, you can
    read the key from a named environment variable instead of pasting it.
    ChatGPT sign-in retries temporary connection failures automatically. If the
-   sign-in expires, select **Sign In With ChatGPT** to start again.
+   sign-in is refused, its provider shows **Not Signed In**; select **Sign In With ChatGPT** to start again.
+   Temporary connection and server errors do not change the sign-in status.
 
 When adding the first harness Provider, Kollab uses the models found by the
 successful connection check while the saved Provider's model catalog refreshes.
