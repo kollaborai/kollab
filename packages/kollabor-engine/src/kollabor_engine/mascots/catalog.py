@@ -684,6 +684,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     sparse_indices: dict[int, tuple[int, ...]] = {}
     nonvertex_accessors: set[int] = set()
     nonvertex_views: set[int] = set()
+    vertex_views: set[int] = set()
     scalar_ranges: dict[int, tuple[float, float]] = {}  # float SCALAR accessor -> (lowest, highest) value in the data
     float_bounds: dict[int, tuple[list[float], list[float]]] = {}  # float accessor -> per-component min, max
     uint_highest: dict[int, int] = {}  # unsigned SCALAR or VEC4 accessor -> its largest loaded value
@@ -862,6 +863,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
             for reference in [*attributes.values(), *(value for target in targets for value in target.values())]:
                 if type(reference) is not int or not 0 <= reference < len(accessors):
                     _fail("invalid_mesh", "visual.model")
+                if "bufferView" in accessors[reference]:
+                    vertex_views.add(accessors[reference]["bufferView"])
             position = attributes["POSITION"]
             if type(position) is not int or not 0 <= position < len(accessors):
                 _fail("invalid_mesh", "visual.model")
@@ -1068,8 +1071,7 @@ def validate_glb(data: bytes) -> dict[str, Any]:
     nonvertex_views.update(
         accessors[index]["bufferView"] for index in nonvertex_accessors if "bufferView" in accessors[index]
     )
-    if any("byteStride" in views[index] for index in nonvertex_views):
-        _fail("invalid_buffer_view", "visual.model")
+    strided_views = {index for index, view in enumerate(views) if "byteStride" in view}
     names: set[str] = set()
     skinned_nodes = 0
     parented: set[int] = set()
@@ -1195,6 +1197,8 @@ def validate_glb(data: bytes) -> dict[str, Any]:
                 finite_tree(child)
 
     finite_tree(gltf)
+    if strided_views - vertex_views or strided_views & nonvertex_views:
+        _fail("invalid_buffer_view", "visual.model")
     return {
         "nodes": names,
         "clips": clip_names,
