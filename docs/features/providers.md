@@ -30,10 +30,9 @@ Select **Add Provider** to open the three steps:
 1. **Provider**: choose an available harness, direct connection, or custom
    endpoint. Harnesses include Claude Code, Codex, OpenCode, Antigravity CLI,
    and Local ACP Command. OpenCode and Antigravity CLI start their own ACP
-   server (`opencode acp`, `agy acp`), so install the app and sign in to it
-   first (`opencode auth login`, `agy login`). Check Connection suggests
-   OpenCode's npm install on macOS and Linux; Windows package managers are
-   unsupported, so install its standalone CLI binary there. Direct
+   server. If OpenCode is missing, Check Connection offers to install a pinned
+   copy in Kollab's managed folder, then checks the connection again. Sign in
+   to the harness as needed. Direct
    Connections include Anthropic API, OpenAI API, ChatGPT, OpenRouter, Gemini
    API, Azure OpenAI, and Custom Endpoint.
    For another hosted API, type its name in the **More API providers** search

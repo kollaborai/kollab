@@ -91,6 +91,14 @@ class ACPProfile:
     session_mode: str | None = None
 
     BUILTIN_PROFILES: ClassVar[dict[str, dict[str, Any]]] = {
+        "opencode": {
+            "command": ["opencode", "acp"],
+            "managed_dir": "opencode-1.19.6",
+            "install": (
+                "npm install --prefix ~/.local/share/kollab/acp-adapters/opencode-1.19.6 --no-save "
+                "opencode-ai@1.19.6"
+            ),
+        },
         "claude-code": {
             "command": ["claude-agent-acp"],
             "managed_dir": "claude-0.119.2",

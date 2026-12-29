@@ -19,22 +19,57 @@ def test_acp_must_be_the_first_argument_to_get_a_harness_label():
     assert _safe_acp_adapter(["agy", "login", "acp"]) == "ACP adapter configured"
 
 
-def test_a_missing_opencode_gets_its_documented_install_command():
-    # From opencode.ai/docs; the Antigravity CLI publishes no npm install, so it gets none.
-    assert _acp_install_command(["opencode", "acp"]) == "npm install -g @opencode/cli"
+def test_opencode_install_is_available_as_a_builtin():
+    assert profiles._acp_installable_adapter(["opencode", "acp"]) == "opencode"
     assert _acp_install_command(["agy", "acp"]) is None
 
 
-def test_windows_cli_executable_suffixes_keep_their_fixed_labels_and_install_hint():
+def test_windows_cli_executable_suffixes_keep_their_fixed_labels():
     opencode = [r"C:\Program Files\OpenCode\opencode.exe", "acp"]
     antigravity = [r"C:\Users\dev\AppData\Local\agy.exe", "acp"]
     assert _safe_acp_adapter(opencode) == "opencode"
     assert _safe_acp_adapter(antigravity) == "agy"
-    assert _acp_install_command(opencode) == "npm install -g @opencode/cli"
 
 
-def test_windows_runtime_does_not_suggest_unsupported_opencode_npm_install(monkeypatch):
-    assert _acp_install_command(["opencode", "acp"]) == "npm install -g @opencode/cli"
-    monkeypatch.setattr(profiles.os, "name", "nt")
+def test_opencode_installs_missing_runtime_and_reuses_adapter(monkeypatch, tmp_path):
+    import subprocess
+    from pathlib import Path
 
-    assert _acp_install_command([r"C:\Program Files\OpenCode\opencode.exe", "acp"]) is None
+    from kollabor.llm import node_runtime
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(node_runtime, "find_node", lambda: "")
+    monkeypatch.setattr(node_runtime, "install_node", lambda: "/runtime/bin/node")
+    monkeypatch.setattr(node_runtime, "find_npm", lambda node: "/runtime/bin/npm")
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        binary = tmp_path / ".local/share/kollab/acp-adapters/opencode-1.19.6/node_modules/.bin/opencode"
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_text("#!/bin/sh\n")
+        binary.chmod(0o755)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert profiles._run_acp_install("opencode")["success"]
+    assert profiles._run_acp_install("opencode")["success"]
+    assert len(calls) == 1
+    assert calls[0][-1] == "opencode-ai@1.19.6"
+
+
+def test_opencode_runtime_failure_is_reported(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from kollabor.llm import node_runtime
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(node_runtime, "find_node", lambda: "")
+
+    def fail():
+        raise node_runtime.NodeInstallError("offline")
+
+    monkeypatch.setattr(node_runtime, "install_node", fail)
+    result = profiles._run_acp_install("opencode")
+    assert result["success"] is False
+    assert result["error"] == "install_failed"

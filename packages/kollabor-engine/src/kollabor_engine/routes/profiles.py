@@ -84,16 +84,10 @@ def _acp_test_error(exc: BaseException) -> tuple[str, str]:
 
 
 def _acp_install_command(command: list[str]) -> Optional[str]:
-    """Return an install command for a bundled adapter with a known install, or for OpenCode (not bundled)."""
+    """Return an install command for a bundled adapter with a known install."""
     from kollabor.llm.acp_bridge import ACPProfile
 
     executable = command[0] if command else ""
-    # OpenCode's own docs give this install; it runs its ACP server as `opencode acp` (#2345).
-    executable_name = executable.replace(chr(92), "/").rsplit("/", 1)[-1].casefold()
-    if executable_name.endswith((".exe", ".cmd", ".bat")):
-        executable_name = executable_name.rsplit(".", 1)[0]
-    if executable_name == "opencode":
-        return None if os.name == "nt" else "npm install -g @opencode/cli"
     for adapter in ACPProfile.BUILTIN_PROFILES.values():
         configured = adapter.get("command", ())
         install = adapter.get("install")
@@ -131,7 +125,7 @@ def _install_failure(error: str, message: str) -> dict[str, Any]:
 def _run_acp_install(adapter: str) -> dict[str, Any]:
     from kollabor.llm.acp_bridge import ACPProfile
     from kollabor.llm.adapter_cli import _ADAPTERS, _bundled_version, _version, installed_cli_env
-    from kollabor.llm.node_runtime import find_node, find_npm
+    from kollabor.llm.node_runtime import NodeInstallError, find_node, find_npm, install_node
 
     builtin = ACPProfile.BUILTIN_PROFILES[adapter]
     package = str(builtin["install"]).split()[-1]
@@ -152,8 +146,15 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
             if adapter_path.is_file() and os.access(adapter_path, os.X_OK) and not needs_full:
                 return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
             node = find_node()
+            if not node and adapter == "opencode":
+                try:
+                    node = install_node()
+                except NodeInstallError:
+                    return _install_failure("install_failed", "The required runtime could not be installed. Try again.")
             npm = find_npm(node) if node else ""
             if not node or not npm:
+                if adapter == "opencode":
+                    return _install_failure("install_failed", "The required runtime is unavailable. Try again.")
                 return {
                     "success": False,
                     "error": "node_missing",
@@ -858,7 +859,7 @@ async def check_provider(body: CreateProfileRequest):
             if error in {"adapter_not_found", "cli_missing"}:
                 install = _acp_install_command(command)
                 if install:
-                    if error == "adapter_not_found":
+                    if error == "adapter_not_found" and command[0] != "opencode":
                         result["install_command"] = install
                     builtin = _acp_installable_adapter(command)
                     if builtin:
