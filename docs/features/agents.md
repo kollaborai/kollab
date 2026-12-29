@@ -35,6 +35,10 @@ Agents are resolved from:
 2. **Global** - `~/.kollab/agents/` (fallback)
 3. **Bundled defaults** - `bundles/agents/`
 
+The Kollab repository keeps its maintainer roles, OSS crew, open-source team,
+and their dedicated skills in its project-local `.kollab` directory. They are
+available when working in this repository and are not bundled for other projects.
+
 When the same agent name exists at multiple tiers, the higher-priority definition
 wins. The bundled copy remains the install-safe fallback.
 
