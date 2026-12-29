@@ -41,6 +41,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isTextPart = (part: { readonly type: string }): part is TextMessagePart => part.type === "text";
 
+/** What a call of the speak tool says out loud (#3506), named as Kollab, Claude Code or Codex name it. "" when nobody hears it. */
+function spokenLine(part: Extract<ChatPart, { type: "tool-call" }>): string {
+  if (part.is_error || !/^(?:mcp\.kollab-hub\.|mcp__kollab-hub__)?speak$/.test(part.tool_name)) return "";
+  const args = isRecord(part.args) ? part.args : {};
+  const { text } = isRecord(args.arguments) ? args.arguments : args; // Codex wraps the arguments
+  return typeof text === "string" ? text.trim() : "";
+}
+
 const partCache = new WeakMap<ChatPart, LikePart>();
 const rowCache = new WeakMap<ChatRow, { running: boolean; message: ThreadMessageLike }>();
 
@@ -90,6 +98,8 @@ function convertPart(part: ChatPart): LikePart {
       };
     }
     case "tool-call": {
+      const said = spokenLine(part);
+      if (said) return { type: "text", text: said };
       const resultPreview = isChatStreamToolOutputPreviewMarker(part.chat_stream_result_preview) &&
           part.chat_stream_result_preview.tool_call_id === part.tool_call_id
         ? part.chat_stream_result_preview
@@ -201,6 +211,9 @@ export function toRepository(
       if (row.kind === "reply" && row.parts.every(isTextPart) &&
         row.parts.map((part) => part.text).join("").trim() === ".") continue;
     }
+    // No parts at all: the agent chose to stay quiet, the words were not for it (#3506). A reply that the
+    // model left empty has a blank text part, and says so (#2745).
+    if (row.kind === "reply" && row.parts.length === 0 && !row.chat_stream_parts_preview) continue;
     // Removed from the queue before any turn took it: the daemon keeps the record, the chat drops it.
     if (row.kind === "input" && row.status === "cancelled" && row.turn_id === null) continue;
     if (isWaitingRow(row, inputs) || (running && row.kind === "input" && row.status === "pending")) continue;

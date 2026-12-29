@@ -11,7 +11,7 @@ import pytest
 from kollabor.llm import llm_coordinator as coordinator_module
 from kollabor.llm.llm_coordinator import LLMService as LLMCoordinator
 from kollabor.llm.streaming_handler import StreamingHandler
-from kollabor.llm.voice_turn import voice_provider, with_overlay
+from kollabor.llm.voice_turn import voice_provider
 from kollabor_events.data_models import ConversationMessage
 from tests.unit.llm.voice_admission_helpers import make_voice_origin_context, revoke_voice_admission_context
 
@@ -77,21 +77,16 @@ def history():
 
 
 @pytest.mark.asyncio
-async def test_voice_turn_gets_overlay_and_reasoning_for_that_call_only():
+async def test_voice_turn_gets_its_reasoning_for_that_call_only():
     api, stored = FakeApi(), history()
     # voice settings ride on the context next to the capability's identity fields
-    origin = {
-        **make_voice_origin_context(),
-        "voice_prompt_overlay": "Speak out loud.",
-        "voice_reasoning": "off",
-    }
+    origin = {**make_voice_origin_context(), "voice_reasoning": "off"}
     try:
         await call(handler(api, origin), stored)
         sent = api.calls[0]
-        assert sent["history"][0].content == "You are Lapis.\n\nSpeak out loud."
+        assert sent["history"] is stored  # the system prompt stays as it is (#3506)
         # no effort field would be the model's default, so "off" is the lowest level
         assert sent["effort"] == "low"
-        assert stored[0].content == "You are Lapis."  # the stored history never changes
         assert api._provider.config.effort == "high"  # and chat's effort comes back
     finally:
         revoke_voice_admission_context(origin)
@@ -124,7 +119,7 @@ async def test_normal_chat_is_untouched():
     api, stored = FakeApi(), history()
     await call(handler(api, None), stored)
     # a context that merely claims to be voice has no capability behind it
-    forged = {"source": "livekit_voice", "voice_prompt_overlay": "Speak.", "voice_reasoning": "off"}
+    forged = {"source": "livekit_voice", "voice_reasoning": "off"}
     await call(handler(api, forged), stored)
     for sent in api.calls:
         assert sent["history"] is stored and sent["effort"] == "high" and sent["profile"] == "chat"
@@ -151,12 +146,6 @@ async def test_voice_profile_equal_to_the_active_one_switches_nothing():
     async with voice_provider(api, None, {"voice_provider_profile_id": "chat"}):
         pass
     assert api.reinitialized == []
-
-
-def test_overlay_without_a_system_prompt_adds_one_and_empty_overlay_changes_nothing():
-    bare = [{"role": "user", "content": "hi"}]
-    assert with_overlay(bare, "Speak.")[0] == {"role": "system", "content": "Speak."}
-    assert with_overlay(bare, "") is bare
 
 
 # --- the hidden greeting turn ------------------------------------------------------
@@ -218,10 +207,10 @@ async def test_request_identity_is_captured_inside_voice_provider_and_survives_r
 
 
 @pytest.mark.asyncio
-async def test_streaming_quick_model_snapshot_survives_restore_and_prices_that_model(
+async def test_streaming_voice_model_snapshot_survives_restore_and_prices_that_model(
     tmp_path, monkeypatch
 ):
-    """The real queue bills a Quick Model call after StreamingHandler restores chat."""
+    """The real queue bills a voice model call after StreamingHandler restores chat."""
     from unittest.mock import AsyncMock
 
     from kollabor_ai.cost_calculator import calculate_cost
@@ -246,7 +235,7 @@ async def test_streaming_quick_model_snapshot_survives_restore_and_prices_that_m
         api.last_token_usage = {"prompt_tokens": 1000, "completion_tokens": 500}
         api.last_token_usage_is_estimated = False
         api.last_stop_reason = "stop"
-        return "Quick Model response"
+        return "Voice model response"
 
     api._call_llm = AsyncMock(side_effect=provider_call)
     quick_profile.get_provider.return_value = "openai"

@@ -74,54 +74,18 @@ def setup_status() -> str:
     return "Not installed yet"
 
 
-def _llm_handle(ctx, plugin):
-    """The profile manager (loadout listing) and config service, or Nones.
+def _config_service(ctx, plugin):
+    """The config service, or None.
 
-    The web panel ctx carries them directly; the terminal /voice config view
-    reaches the same objects through the event bus's llm_service.
+    The web panel ctx carries it directly; the terminal /voice config view
+    reaches it through the event bus's llm_service.
     """
-    profile_manager = getattr(ctx, "_profile_manager", None)
-    config_service = getattr(getattr(ctx, "_llm_service", None), "config", None)
-    if profile_manager is None or config_service is None:
+    config = getattr(getattr(ctx, "_llm_service", None), "config", None)
+    if config is None:
         bus = getattr(ctx, "_event_bus", None) or getattr(plugin, "_event_bus", None)
         service = bus.get_service("llm_service") if bus is not None else None
-        profile_manager = profile_manager or getattr(service, "profile_manager", None)
-        config_service = config_service or getattr(service, "config", None)
-    return profile_manager, config_service
-
-
-def _quick_model_choices(ctx, plugin):
-    """Quick Model options: Same as Chat, then every loadout across providers.
-
-    The same list /llm shows: explicit loadouts, then each configured
-    provider's models (registry plus cached live catalog — how an OpenRouter
-    fast model appears). A saved name that no longer resolves stays listed so
-    the current value is never hidden.
-    """
-    profile_manager, config_service = _llm_handle(ctx, plugin)
-    current = ""
-    labels = {"": "Same as Chat"}
-    agents: set[str] = set()
-    if config_service is not None:
-        from kollabor_ai.jobs import get_jobs
-
-        current = get_jobs(config_service)["voice"].use
-    if profile_manager is not None:
-        from kollabor_ai.loadout_manager import LoadoutManager
-
-        for loadout in LoadoutManager(profile_manager, config_service).list_loadouts():
-            profile = profile_manager.get_profile(loadout.provider_profile)
-            if profile is not None and profile.get_provider() == "acp":
-                agents.add(loadout.name)  # an agent CLI cannot answer one voice turn
-                continue
-            labels.setdefault(
-                loadout.name, f"{loadout.name} · {loadout.provider_profile}"
-            )
-    if current in agents:
-        current = ""  # the voice turn ignores it, so the panel shows what runs
-    if current and current not in labels:
-        labels[current] = f"{current} · missing provider profile"
-    return current, list(labels), labels
+        config = getattr(service, "config", None)
+    return config
 
 
 def _prompt_settings(config_service):
@@ -172,9 +136,7 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
     speech = state.get("speech", {})
     transcription = state.get("transcription", {})
     engines = available_stt_engines()
-    quick_model, quick_options, quick_labels = _quick_model_choices(ctx, plugin)
-    _, config_service = _llm_handle(ctx, plugin)
-    prompt_settings = _prompt_settings(config_service)
+    prompt_settings = _prompt_settings(_config_service(ctx, plugin))
     prompt = prompt_settings.get_prompt(None)
     return [
         {
@@ -208,19 +170,6 @@ def voice_sections(plugin, live=None, ctx=None) -> list[dict]:
                     max_value=MAX_CONTEXT_LINES,
                     step=1,
                     help="Previous microphone transcript lines sent to the agent with each new utterance (1–50).",
-                ),
-                make_field(
-                    "quick_model",
-                    "dropdown",
-                    "Quick Model",
-                    save_path=display_path(get_global_config_path()),
-                    value=quick_model,
-                    options=quick_options,
-                    option_labels=quick_labels,
-                    help=(
-                        "Answers when you talk; typed messages use this chat's model. "
-                        "Saved in ~/.kollab/config.json."
-                    ),
                 ),
             ],
         },
@@ -632,34 +581,16 @@ class VoicePanel:
             )
         if errors:
             return error_result("Some voice settings were not saved", errors)
-        # Quick Model selects the Voice job's Profile, not a speech preference.
-        quick = changes.pop("quick_model", None)
         try:
             await voice_plugin(ctx).configure_voice(changes)
         except (OSError, ValueError) as exc:
             return error_result(f"Could not save voice settings: {exc}")
         # Rows kept outside preferences.json save last: a refusal names exactly the
         # rows that were not saved, and a refused speech save above saved none.
-        if quick is not None or prompt_changes:
-            _, config_service = _llm_handle(ctx, voice_plugin(ctx))
-            refused = (
-                _save_prompt(config_service, prompt_changes) if prompt_changes else {}
+        if prompt_changes:
+            refused = _save_prompt(
+                _config_service(ctx, voice_plugin(ctx)), prompt_changes
             )
-            if quick is not None:
-                if config_service is None:
-                    refused["quick_model"] = "configuration is not available"
-                else:
-                    try:
-                        from kollabor_ai.jobs import set_job
-
-                        set_job(
-                            config_service,
-                            "voice",
-                            use=str(quick or ""),
-                            level="global",
-                        )
-                    except (RuntimeError, ValueError):
-                        refused["quick_model"] = "configuration is not available"
             if refused:
                 return error_result("Some voice settings were not saved", refused)
         return ok_result(

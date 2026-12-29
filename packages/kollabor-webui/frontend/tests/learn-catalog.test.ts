@@ -187,11 +187,11 @@ test("all lessons preserve high-value truthful behavior from the former catalog"
   for (const detail of [
     /\/config → Hub → Dream Model/, /model ID/, /active provider/, /kollabor\.llm\.fast_model/,
     /active session model/, /endpoint and credentials/, /dreaming only/, /does not change voice replies/,
-    /Settings → Voice → (?:Voice Preferences → )?Quick Model/, /\/voice config → Quick Model/, /any configured provider['’]s model/,
-    /OpenRouter/, /Same as Chat/, /\/voice status/, /\/voice on/, /\/voice off/,
+    /Open Settings → Voice\./, /\/voice config/, /Settings → Providers → Profiles/, /Voice column/,
+    /\/voice status/, /\/voice on/, /\/voice off/,
   ]) assert.match(voice, detail);
   assert.match(getLearnTopic("voice").note ?? "", /never turns on the microphone/i);
-  assert.doesNotMatch(voice, /voice (?:replies|responses) (?:now )?use|not wired/i);
+  assert.doesNotMatch(voice, /voice (?:replies|responses) (?:now )?use|not wired|Quick Model/i);
 
   const agents = lessonText("agents");
   for (const detail of [/Web UI/, /engine restarts/, /conversation/, /Delete/, /\/quit/, /Configure & Launch/, /workspace and profile/, /effective reporting tree/, /saved per team and workspace folder/]) {
