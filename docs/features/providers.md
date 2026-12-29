@@ -51,6 +51,8 @@ Select **Add Provider** to open the three steps:
    ACP command and environment variables. Use **Check Connection** where
    available, then select **Add Provider**. For an API key connection, you can
    read the key from a named environment variable instead of pasting it.
+   The connection description stays visible while the Connect details scroll,
+   including when a connection check shows an installation result.
    ChatGPT sign-in retries temporary connection failures automatically. If the
    sign-in expires, select **Sign In With ChatGPT** to start again.
 
