@@ -96,9 +96,12 @@ def stored_login_mark(provider: str, profile_name: str | None = None) -> str | N
         return None
 
 
-def _refusal_path(provider: str, profile_name: str | None) -> Path:
+def _refusal_path(
+    provider: str, profile_name: str | None, oauth_dir: Path | None = None
+) -> Path:
     scope = "global" if profile_name is None else hashlib.sha256(profile_name.encode()).hexdigest()
-    return get_config_directory() / "oauth" / f"{provider}.{scope}.refused"
+    directory = oauth_dir if oauth_dir is not None else get_config_directory() / "oauth"
+    return directory / f"{provider}.{scope}.refused"
 
 
 def _refusal_mark(tokens: dict) -> str:
@@ -321,7 +324,10 @@ class OAuthTokenStorage:
                     current.refresh_token, previous_account_id=current.account_id
                 )
             except OAuthRefusedError:
-                self._atomic_write(_refusal_path(provider, None), _refusal_mark(current.to_dict()))
+                self._atomic_write(
+                    _refusal_path(provider, None, self._oauth_dir),
+                    _refusal_mark(current.to_dict()),
+                )
                 return RefreshResult("refused", None)
             except Exception:
                 return RefreshResult("no_answer", None)
@@ -329,7 +335,7 @@ class OAuthTokenStorage:
             fresh.made_by = made_by
             fresh.network_from = current.network_from
             self._atomic_write(self._token_path(provider), json.dumps(fresh.to_dict(), indent=2))
-            _refusal_path(provider, None).unlink(missing_ok=True)
+            _refusal_path(provider, None, self._oauth_dir).unlink(missing_ok=True)
             return RefreshResult("ok", fresh)
 
     def _ignored(self, provider: str) -> list[str]:
@@ -398,7 +404,9 @@ class OAuthTokenStorage:
                     profile_name, tokens.to_dict()
                 ):
                     raise OAuthError("provisioned OAuth profile is unavailable")
-                _refusal_path(provider, profile_name).unlink(missing_ok=True)
+                _refusal_path(provider, profile_name, self._oauth_dir).unlink(
+                    missing_ok=True
+                )
             logger.info("Stored OAuth tokens for profile-scoped OpenAI profile")
             return
 
@@ -411,7 +419,7 @@ class OAuthTokenStorage:
             tokens.network_from = None
             tokens.served = False
             self._atomic_write(path, json.dumps(tokens.to_dict(), indent=2))
-            _refusal_path(provider, None).unlink(missing_ok=True)
+            _refusal_path(provider, None, self._oauth_dir).unlink(missing_ok=True)
             for stale in ("off", "prev.json"):
                 (self._oauth_dir / f"{provider}.{stale}").unlink(missing_ok=True)
         logger.info(f"Stored OAuth tokens for {provider}")
@@ -584,7 +592,10 @@ class OAuthTokenStorage:
                     async with self._exclusive_lock(provider):
                         current = ProvisionedStateFile().get_profile_oauth_tokens(profile_name)
                         if current and _refusal_mark(current) == _refusal_mark(tokens.to_dict()):
-                            self._atomic_write(_refusal_path(provider, profile_name), _refusal_mark(current))
+                            self._atomic_write(
+                                _refusal_path(provider, profile_name, self._oauth_dir),
+                                _refusal_mark(current),
+                            )
                     raise
                 await self.store_tokens(
                     provider, new_tokens, profile_name=profile_name
@@ -625,12 +636,15 @@ class OAuthTokenStorage:
                         previous_account_id=current.account_id,
                     )
                 except OAuthRefusedError:
-                    self._atomic_write(_refusal_path(provider, None), _refusal_mark(current.to_dict()))
+                    self._atomic_write(
+                        _refusal_path(provider, None, self._oauth_dir),
+                        _refusal_mark(current.to_dict()),
+                    )
                     raise
                 new_tokens.shared_by = new_tokens.shared_by or current.shared_by
                 new_tokens.network_from = current.network_from
                 self._atomic_write(path, json.dumps(new_tokens.to_dict(), indent=2))
-                _refusal_path(provider, None).unlink(missing_ok=True)
+                _refusal_path(provider, None, self._oauth_dir).unlink(missing_ok=True)
                 logger.info(f"Auto-refreshed OAuth token for {provider}")
                 return new_tokens
         except OAuthError as exc:
