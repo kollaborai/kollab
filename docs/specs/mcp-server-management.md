@@ -1,7 +1,7 @@
 ---
 title: "Cross-Surface MCP Server Management"
 created: 2026-09-20
-modified: 2026-09-20
+modified: 2026-12-29
 status: proposed
 author: maintainers
 ---
@@ -42,10 +42,9 @@ surfaces are split:
   global `GET/POST/PUT/DELETE /mcp/servers` routes. These routes duplicate
   config validation/write behavior, do not expose the full `args` shape, and
   do not apply a new definition to an existing daemon session.
-- `packages/kollabor-webui/src/kollabor_webui/static/app.js` contains a legacy
-  add-server modal, but the current assistant-ui WebUI only exposes
-  `listMcpServers()` plus per-session connect/disconnect controls in
-  `frontend/src/components/shell/SessionPanel.tsx`.
+- `packages/kollabor-webui/frontend/src/components/shell/SessionPanel.tsx`
+  contains the current assistant-ui MCP controls, which expose
+  `listMcpServers()` plus per-session connect/disconnect.
 - `kollabor/state/local.py` and `kollabor/state/remote.py` expose enable,
   disable, test, and reload operations. They do not yet expose CRUD operations
   needed by an attached CLI manager.
@@ -429,8 +428,7 @@ must preserve structured failure details.
 
 ## WebUI behavior
 
-The current assistant-ui WebUI, not only the legacy `static/app.js`, gets the
-management flow.
+The current assistant-ui WebUI owns the management flow.
 
 ### API client
 
@@ -608,8 +606,7 @@ The existing trajectory refresh boundary remains `turn_complete`/`error`.
 - Make REST CRUD use the shared store and full config shape.
 - Add session reload endpoint and typed WebUI API methods.
 - Add current assistant-ui Add/Edit/Delete flow to `SessionPanel`.
-- Remove or align legacy static behavior so it cannot drift from the current
-  contract.
+- Keep MCP management in the current assistant-ui.
 
 ### phase 5: reporting and identity
 
