@@ -304,7 +304,7 @@ describe("the page", () => {
     const root = createRoot(document.body.appendChild(document.createElement("div")));
     roots.push(root);
     await act(async () => root.render(
-      <VoiceSettingsPage api={{ json: async () => settings } as unknown as EngineApi} models={false} onModels={() => undefined} onProviders={null} />,
+      <VoiceSettingsPage api={{ json: async () => settings } as unknown as EngineApi} runsOn={false} onNetwork={() => undefined} onProviders={null} />,
     ));
     await after(0);
   }

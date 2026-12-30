@@ -172,11 +172,12 @@ class SpeechAdapter:
 
     # -- lease: a room holds the service lease but never opens the local mic ---
 
-    async def acquire(self, voice_session_id: str) -> None:
+    async def acquire(self, voice_session_id: str, since: float | None = None) -> None:
+        """`since`: when this talk began, if it goes on after a break (speech_link.py)."""
         self.claim = {
             "client_id": f"livekit:{voice_session_id}",
             "claim_id": uuid.uuid4().hex,
-            "activated_at": time.time(),
+            "activated_at": since or time.time(),
             "capture": False,
         }
         await self._claim()
