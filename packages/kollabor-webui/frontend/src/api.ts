@@ -684,7 +684,15 @@ export type NetworkGroup = {
 };
 
 /** What an agent here says about knocks on this device; names and this device's own lines, never a stranger's text. */
-export type KnockSummary = { ringing: string[]; missed: number; notices: { at: number; text: string }[] };
+export type KnockSummary = {
+  ringing: string[];
+  missed: number;
+  notices: { at: number; text: string }[];
+  /** Devices with a message waiting, newest first; absent when none waits (#3071). */
+  asks?: string[];
+  /** How many messages wait; absent when none does (#3071). */
+  waiting?: number;
+};
 
 /** This computer's relay name and the agents on other computers; `remote` is empty off a network.
  * `live: false`: no local agent answered the network probe, so `remote` is the last roster seen.
@@ -1213,6 +1221,12 @@ export function isAgentTooOld(error: unknown): boolean {
 
 /** A failure as a sentence for the page: no HTTP status, capitalized. */
 export function errorText(reason: unknown): string {
+  if (
+    reason instanceof TypeError &&
+    ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."].includes(reason.message)
+  ) {
+    return "Kollab is not answering. Try again in a moment.";
+  }
   const text = (reason instanceof Error ? reason.message : String(reason)).replace(/^\d{3}: /, "");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -1329,6 +1343,12 @@ export class EngineApi {
     const response = await fetch(`${this.baseUrl}${path}`, {
       ...init,
       headers: this.headers(init.headers),
+    }).catch((error: unknown) => {
+      if (error instanceof TypeError) {
+        const message = errorText(error);
+        if (message === "Kollab is not answering. Try again in a moment.") throw new TypeError(message);
+      }
+      throw error;
     });
     if (response.status === 401 && retry) {
       if (this.token !== usedToken || (await this.refreshToken())) {

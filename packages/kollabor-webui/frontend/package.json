@@ -48,7 +48,7 @@
     "test:e2e:live-pending-input": "node tests/acceptance/live-pending-input.browser.mjs",
     "test:e2e:turn-settle": "node tests/acceptance/turn-settle.browser.mjs",
     "test:e2e:plugins": "node tests/acceptance/plugins.browser.mjs",
-    "test:e2e:runner": "node --test tests/browser-acceptance-runner.test.mjs tests/issue-3532-slash-command-proof-build.test.mjs tests/issue-2008-browser-temp-cleanup.test.mjs tests/issue-3048-update-notice-workflow.test.mjs tests/inventory-webui-controls.test.mjs tests/inventory-webui-controls-910.test.mjs tests/webui-workflow-inventory.test.mjs tests/workflow-inventory-regen-2205.test.mjs tests/issue-2703-workflow-inventory-stable-keys.test.mjs tests/issue-2703-workflow-inventory-order.test.mjs tests/issue-3752-workflow-component-keys.test.mjs tests/recovered-chat-row-inventory-910.test.mjs tests/summary-control-inventory-910.test.mjs tests/native-disclosure-inventory-910.test.mjs tests/primitive-control-inventory-910.test.mjs tests/custom-primitive-control-inventory-910.test.mjs tests/custom-element-control-inventory-910.test.mjs tests/dompurify-2291.test.mjs",
+    "test:e2e:runner": "node --test tests/issue-3757-vite-console.test.mjs tests/browser-acceptance-runner.test.mjs tests/issue-3532-slash-command-proof-build.test.mjs tests/issue-2008-browser-temp-cleanup.test.mjs tests/issue-3711-browser-temp-concurrency.test.mjs tests/issue-3048-update-notice-workflow.test.mjs tests/inventory-webui-controls.test.mjs tests/inventory-webui-controls-910.test.mjs tests/webui-workflow-inventory.test.mjs tests/workflow-inventory-regen-2205.test.mjs tests/issue-2703-workflow-inventory-stable-keys.test.mjs tests/issue-2703-workflow-inventory-order.test.mjs tests/issue-3752-workflow-component-keys.test.mjs tests/recovered-chat-row-inventory-910.test.mjs tests/summary-control-inventory-910.test.mjs tests/native-disclosure-inventory-910.test.mjs tests/primitive-control-inventory-910.test.mjs tests/custom-primitive-control-inventory-910.test.mjs tests/custom-element-control-inventory-910.test.mjs tests/dompurify-2291.test.mjs",
     "test:e2e:parallel": "node scripts/browser-acceptance-runner.mjs",
     "inventory:controls": "node scripts/inventory-webui-controls.mjs",
     "inventory:workflow": "node scripts/regen-workflow-inventory.mjs",
@@ -56,7 +56,7 @@
   },
   "dependencies": {
     "@aliimam/icons": "^1.1.3",
-    "@assistant-ui/react": "^0.15.43",
+    "@assistant-ui/react": "^0.15.44",
     "@assistant-ui/react-markdown": "^0.14.29",
     "@assistant-ui/react-o11y": "0.0.50",
     "@hello-pangea/dnd": "^18.0.1",
@@ -85,10 +85,10 @@
     "rehype-slug": "^6.0.0",
     "remark-gfm": "^4.0.1",
     "tailwind-merge": "^3.7.3",
-    "three": "^0.187.0",
+    "three": "^0.188.0",
     "tw-shimmer": "^0.4.15",
     "typescript": "^7.1.2",
-    "vite": "^8.4.4",
+    "vite": "^8.4.5",
     "zustand": "^5.0.14"
   },
   "devDependencies": {

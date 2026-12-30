@@ -34,7 +34,7 @@ exclude = [
 
 # hatch_build.py packages KOLLAB_FRONTEND_DIST or compiles isolated Vite output
 # into kollabor_webui/static/assistant. Missing npm or failed compilation is a
-# build error, never permission to substitute an older or legacy UI.
+# build error, never permission to substitute an older build.
 [tool.hatch.build.hooks.custom]
 
 [tool.uv.sources]

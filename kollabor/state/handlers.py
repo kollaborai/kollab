@@ -22,7 +22,7 @@ import time
 from typing import Any
 
 from .chat_stream import register_chat_stream_handlers
-from .interface import ProfileActivationError, enrollment_result, offer_failure
+from .interface import AdapterNotFoundError, ProfileActivationError, enrollment_result, offer_failure
 from .local import LocalStateService
 
 logger = logging.getLogger(__name__)
@@ -43,6 +43,8 @@ def _error_result(exc: Exception) -> dict[str, Any]:
     """
     result: dict[str, Any] = {"error": str(exc)}
 
+    if isinstance(exc, AdapterNotFoundError):
+        result.update(error_code=exc.ERROR_CODE, adapter=exc.adapter, profile=exc.profile, restored=exc.restored)
     if isinstance(exc, ProfileActivationError):
         result["error_code"] = ProfileActivationError.ERROR_CODE
         result["previous_profile_restored"] = exc.previous_profile_restored
@@ -307,7 +309,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
                 model=str(model) if model else None,
                 effort=None if effort is None else str(effort),
             )
-        except ProfileActivationError as e:
+        except (AdapterNotFoundError, ProfileActivationError) as e:
             return _error_result(e)
         except ValueError as e:
             return {"error": str(e)}
@@ -723,7 +725,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             result = await state_service.hub_knocks(action, args)
         except Exception:
             return {"error": "knocks are unavailable"}
-        if not isinstance(result, dict) or set(result) not in ({"text"}, {"snapshot"}, {"summary"}):
+        if not isinstance(result, dict) or set(result) not in (
+            {"text"}, {"snapshot"}, {"summary"}, {"message"}
+        ):
             return {"error": "knocks are unavailable"}
         return result
 

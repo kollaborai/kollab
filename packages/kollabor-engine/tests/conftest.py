@@ -21,6 +21,14 @@ def pytest_pycollect_makeitem(collector, name, obj):
 
 
 @pytest.fixture(autouse=True)
+def isolated_session_registry(monkeypatch):
+    """Keep sessions created by one test out of every other test."""
+    from kollabor_engine import server
+
+    monkeypatch.setattr(server, "_sessions", {})
+
+
+@pytest.fixture(autouse=True)
 def _stable_runtime_channel(monkeypatch):
     """Keep engine tests on stable defaults unless a test selects dev."""
     monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "stable")

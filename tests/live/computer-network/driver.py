@@ -1,7 +1,8 @@
 """Drive the #1844 live proof on the real relay.
 
 Computer 1 (HOME, one engine): folder-home starts a network, folder-proj joins
-it with one click. Computer 2 (HOME2, its own engine and /tmp): folder-desk
+it with one click from its second chat (#3888). Computer 2 (HOME2, its own
+engine and /tmp): folder-desk
 joins by a code from folder-home and must list folder-proj's agents under
 computer 1, in folder row folder-proj. Run by proof.sh inside its private
 namespace; exits non-zero on any failed step. Join codes are never printed.
@@ -14,6 +15,8 @@ import sys
 import time
 
 import httpx
+
+from plugins.hub.relay_owner import WorkspaceRelayOwner
 
 H = os.environ["HOME"]
 H2 = os.environ["KOLLAB_LIVE_HOME2"]
@@ -85,19 +88,32 @@ def summary(p):
 
 
 home = session(f"{H}/folder-home")
-proj = session(f"{H}/folder-proj")
+project_folder = f"{H}/folder-proj"
+proj_owner = session(project_folder)
 wait_panel(home, lambda p: p.get("toolbar_actions"), "home hub up")
 started = act(home, "new_network")
 p = wait_panel(home, lambda p: summary(p).get("Connection") == "Connected", "home connected")
 log("home summary", summary(p))
-p = wait_panel(
-    proj,
+wait_panel(
+    proj_owner,
     lambda p: any(
         a["id"].startswith("use_computer_network")
         for a in p.get("toolbar_actions") or []
     ),
     "use offered",
 )
+proj = session(project_folder)
+assert proj != proj_owner
+p = wait_panel(
+    proj,
+    lambda p: any(a["id"].startswith("use_computer_network") for a in p.get("toolbar_actions") or []),
+    "use offered in the second chat",
+)
+relay_owner = WorkspaceRelayOwner(pathlib.Path(project_folder)).owner()
+owner_pid = c.get(f"/sessions/{proj_owner}").json()["daemon_pid"]
+sibling_pid = c.get(f"/sessions/{proj}").json()["daemon_pid"]
+assert relay_owner and relay_owner["pid"] == owner_pid and owner_pid != sibling_pid
+log("verified distinct joining chats; clicking from the non-owner")
 log("proj notice:", p.get("notice"))
 log("proj buttons:", [a["label"] for a in p["toolbar_actions"]])
 use = next(a for a in p["toolbar_actions"] if a["id"].startswith("use_computer_network"))
@@ -106,6 +122,8 @@ result = act(proj, use["id"])
 log(f"join took {time.time() - t0:.1f}s")
 p = wait_panel(proj, lambda p: summary(p).get("Connection") == "Connected", "proj connected")
 log("proj summary", summary(p))
+wait_panel(proj_owner, lambda p: summary(p).get("Connection") == "Connected", "owner chat connected")
+log("both joining chats connected")
 p = wait_panel(
     home,
     lambda p: summary(p).get("Agents On Other Devices", "None") != "None",

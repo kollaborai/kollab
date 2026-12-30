@@ -301,7 +301,7 @@ export function SessionPanel({
   sheetOpen: boolean;
   onSheetOpenChange: (open: boolean) => void;
   /** What rings and was missed on this folder's device; null when the folder has no network, and no Knocks row. */
-  knocks?: { ringing: number; missed: number } | null;
+  knocks?: { ringing: number; missed: number; waiting?: number } | null;
   /** Asks the agent for another spend limit; null turns it off. */
   onSpendLimit?: (limitUsd: number | null) => Promise<void>;
   /** Goes up when something outside asks for the spend limit's choices. */

@@ -417,7 +417,7 @@ def _validate_openai_config_internal(config: Dict[str, Any]) -> None:
     # Validate temperature range if present
     if "temperature" in config:
         temperature = config["temperature"]
-        if not isinstance(temperature, (int, float)):
+        if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
             raise ProfileValidationError("temperature must be a number")
         if not 0.0 <= temperature <= 2.0:
             raise ProfileValidationError(
@@ -427,7 +427,7 @@ def _validate_openai_config_internal(config: Dict[str, Any]) -> None:
     # Validate max_tokens if present
     if "max_tokens" in config:
         max_tokens = config["max_tokens"]
-        if not isinstance(max_tokens, int):
+        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
             raise ProfileValidationError("max_tokens must be an integer")
 
 

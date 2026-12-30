@@ -63,7 +63,7 @@ consumers or the maintainer, rather than inventing them.
 - Follow the fields in `.github/ISSUE_TEMPLATE/bug_report.yml` or
   `feature_request.yml`. Include `docs/specs/FIX_BRIEF.md` for bug fixes or a
   concrete spec link and acceptance criteria for a feature. Record a priority.
-- Check `bundles/skills/oss-maintainers/references/labels.json` and the current
+- Check `.kollab/skills/oss-maintainers/references/labels.json` and the current
   GitHub label list before setting a status. Label creation or edits require a
   human-approved taxonomy batch; do not create or assign a status label before
   it exists. Until the required label is available, state the issue's readiness
