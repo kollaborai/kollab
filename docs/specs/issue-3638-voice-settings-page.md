@@ -85,7 +85,7 @@ Priority score = 5 x 3 x 3 / (3 + 0) = 15.
 ![On a phone](issue-3638-voice-settings-page/phone.png)
 
 The boards show Runs On as it will be with #904. Until then it has the models of this computer, and the button in the row
-says Models.
+says Models. They also show a Mac. On Windows and Linux the page says computer in its place.
 
 | Setting | On the page | Under More |
 |---|---|---|
@@ -130,7 +130,8 @@ chatgpt.com."
   page's copy of the state; it shows a change at once and puts the saved state back when the engine refuses it.
 - `src/voice/device-microphone.ts`: the picked microphone, kept in the browser of each device. A talk that is going on
   switches to it.
-- `src/voice/tones/`: 21 short clips, one for each voice and way of talking.
+- `src/voice/tones/`: 105 short clips, one for each voice of VibeVoice and Kokoro and each way of talking. A press on one of
+  Kokoro's voices plays the way of talking that is picked.
 - The worklet that takes the sound of the microphone is a file of the web UI, because the page's policy refuses scripts
   from anywhere else.
 
@@ -145,7 +146,8 @@ chatgpt.com."
 
 ## Packaging
 
-Core engine, voice package and core web UI. The clips are 21 files, 416 KB together.
+Core engine, voice package and core web UI. The clips are 105 files, 1.9 MB together, and a browser loads one only when it is
+pressed.
 
 ## Security and privacy
 
@@ -164,6 +166,8 @@ Core engine, voice package and core web UI. The clips are 21 files, 416 KB toget
 - If a voice is pressed that is not on the computer, then it plays at once and comes in the background; if it cannot come,
   then the old one stays and the row says why.
 - If Kokoro is pressed and is not here, then its size and Download show, and VibeVoice goes on speaking.
+- If a voice of one's own speaks and a way of talking is pressed, then it is picked and nothing plays. The example is there
+  to read.
 - If another model is picked while one is still coming, then the last pick is used and the other one still comes.
 - If the engine restarts during a download, then the download goes on and the pick is kept.
 - If the picked microphone is unplugged, then the device's own one is used and the page and the talk say so. The pick is
@@ -192,6 +196,8 @@ Core engine, voice package and core web UI. The clips are 21 files, 416 KB toget
 - 35 percent and ten lines (product owner). A line of the person that is left out is worse than one of somebody else that
   gets through, because the agent decides itself whether a line was for it.
 - A press picks and plays in one. Hearing a voice first costs nothing, because the next press takes it back.
+- An example plays in the picked voice or not at all. The browser's own voice, which could read it too, would let a person
+  think that this is how the picked one sounds.
 - The speech engines are not a plain setting: a pick that still has to come would send the page back to the setup.
 - One request at a time, in order. Two quick presses must not end with the older one.
 - Whisper Base can be picked for the web UI too. Before, only Parakeet was allowed there.

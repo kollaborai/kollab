@@ -20,14 +20,14 @@ import { useVoiceLevel } from "@/voice/voice-buttons";
 import { Unpicked, useSound, VoiceNames, VOICES } from "@/voice/voice-names";
 import { allowMicrophone, REACHABLE } from "@/voice/voice-room";
 import {
-  answersLine, kokoroName, modelInUse, MODELS, reasonOf, SOUND, THINKING, TONES, useVoiceSettings, whereLine,
+  answersLine, kokoroName, modelInUse, MODELS, reasonOf, SOUND, thisDevice, THINKING, TONES, useVoiceSettings, whereLine,
   type Reading, type Tone, type VoiceModel, type VoiceSettings,
 } from "@/voice/voice-settings";
 import { moves, shareOf, size, trouble } from "@/voice/voice-setup";
 
 type Page = ReturnType<typeof useVoiceSettings> & { settings: VoiceSettings; phone: boolean };
 
-/** What each voice says in each way of talking. The files come with Kollab. */
+/** What each voice says in each way of talking. The files come with Kollab, and Kokoro's are named like its voices: "bf_emma". */
 const TONE_SOUNDS = import.meta.glob<string>("../../voice/tones/*.mp3", { eager: true, query: "?url", import: "default" });
 const toneSound = (voice: string, tone: Tone) => TONE_SOUNDS[`../../voice/tones/${voice.toLowerCase()}-${tone}.mp3`];
 
@@ -325,9 +325,9 @@ function MicrophoneSetting({ phone }: { phone: boolean }) {
   };
   const away = list && picked && !list.all.some(({ id }) => id === picked.id) ? picked : null;
   const now = picked && !away ? picked.label : list?.own;
-  const device = phone ? "phone" : "computer";
+  const device = thisDevice(phone);
   const choices: { microphone: DeviceMicrophone | null; label: string; note?: string }[] = [
-    { microphone: null, label: `Same as This ${phone ? "Phone" : "Computer"}`, note: list ? `${list.own} right now` : undefined },
+    { microphone: null, label: `Same as This ${device[0].toUpperCase()}${device.slice(1)}`, note: list ? `${list.own} right now` : undefined },
     ...(list?.all ?? []).map((microphone) => ({ microphone, label: microphone.label })),
     ...(away ? [{ microphone: away, label: away.label, note: "not connected" }] : []),
   ];
@@ -592,18 +592,9 @@ export default function VoiceSettingsPage({ api, models, onModels, onProviders }
   const kokoro = preferences.tts_engine === "kokoro";
   const say = (tone: Tone) => {
     void save("talk", { personality: tone });
-    const url = !kokoro && !own_voice && toneSound(preferences.vibevoice_voice, tone);
-    if (url) {
-      void play(tone, url);
-    } else if ("speechSynthesis" in window) {
-      // Kokoro and a custom voice have no bundled tone clips. Read the example
-      // aloud on this device so choosing a style still has an audible result.
-      const example = TONES.find(([name]) => name === tone)?.[2];
-      if (example) {
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(example));
-      }
-    }
+    // No clip of a voice of one's own can come with Kollab, and another voice would not be the one that was picked.
+    const url = kokoro ? toneSound(preferences.kokoro_voice, tone) : own_voice ? null : toneSound(preferences.vibevoice_voice, tone);
+    if (url) void play(tone, url);
   };
   return (
     <div className="@container flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-2.5 pb-6 sm:px-6">
@@ -616,13 +607,12 @@ export default function VoiceSettingsPage({ api, models, onModels, onProviders }
             <VoiceNames
               names={kokoro ? settings.voices.kokoro.map(kokoroName) : settings.voices.vibevoice}
               picked={kokoro ? kokoroName(preferences.kokoro_voice) : own_voice ? null : preferences.vibevoice_voice}
-              playing={kokoro ? null : playing}
-              sounds={!kokoro}
+              playing={kokoro ? settings.voices.kokoro.filter((id) => id === playing).map(kokoroName)[0] ?? null : playing}
               onPick={(name) => {
-                if (kokoro) return void save("voice", { kokoro_voice: settings.voices.kokoro.find((id) => kokoroName(id) === name) });
-                void save("voice", { vibevoice_voice: name });
-                const voice = VOICES.find((it) => it.name === name);
-                if (voice) void play(name, voice.url);
+                const id = kokoro ? settings.voices.kokoro.find((it) => kokoroName(it) === name) : undefined;
+                void save("voice", id ? { kokoro_voice: id } : { vibevoice_voice: name });
+                const url = id ? toneSound(id, personality) : VOICES.find((it) => it.name === name)?.url;
+                if (url) void play(id ?? name, url); // both have an Emma
               }}
               className="grid-cols-[repeat(auto-fill,minmax(6.75rem,1fr))]"
             />

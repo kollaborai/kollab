@@ -139,3 +139,6 @@ export function whereLine({ answers, computer }: VoiceSettings, phone: boolean):
   const voice = phone ? `Your voice goes to ${computer}, your own computer, and stays there.` : "Your voice stays on this computer.";
   return answers.remote ? `${voice} Only the words go to ${answers.host || "the agent's model"}.` : voice;
 }
+
+/** What the page is open on. */
+export const thisDevice = (phone: boolean) => (phone ? "phone" : /^Mac/.test(navigator.platform) ? "Mac" : "computer");
