@@ -96,11 +96,19 @@ runs for these versions and any later update.
 | `claude-code` | `npm install -g @anthropic-ai/claude-code`, then `claude` and `/login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.119.2 --no-save @agentclientprotocol/claude-agent-acp@0.119.2` |
 | `codex-cli` | `npm install -g @openai/codex`, then `codex login` | `npm install --prefix ~/.local/share/kollab/acp-adapters/codex-2.5.0 --no-save @agentclientprotocol/codex-acp@2.5.0` |
 
+Desktop PATH discovery (#3885) captures the interactive login shell's PATH in
+one background lookup for the current environment. Resolution can use inherited
+and managed paths while that lookup is pending. A later lookup can use the
+captured PATH; failed or incomplete captures do not establish that an adapter is
+missing. The captured PATH is held in memory. An explicit retry requests a new
+capture when no capture for that environment is already running; the prior
+usable PATH remains available during that refresh.
+
 Which CLI the adapter drives (#2705). For `claude-agent-acp` and `codex-acp`
 kollab can set one environment variable that names the CLI to run
 (`CLAUDE_CODE_EXECUTABLE`, `CODEX_PATH`). Before a session starts, kollab looks for the `claude` or `codex`
-you already have: on `PATH`, then the login shell's `PATH` (a Dock launch gets
-a bare one), then `~/.local/bin`, `~/.claude/local`, the Node version-manager
+you already have: on the captured interactive `PATH` merged with the inherited
+`PATH` (a Dock launch can inherit a bare one), then `~/.local/bin`, `~/.claude/local`, the Node version-manager
 folders kollab knows (such as nvm, mise, fnm and Volta), and `/opt/homebrew/bin` and `/usr/local/bin`. It runs `--version` on the one
 it finds. If the adapter has no bundled copy, or the installed version is at
 least the bundled one (compared as major.minor.patch numbers, ignoring any

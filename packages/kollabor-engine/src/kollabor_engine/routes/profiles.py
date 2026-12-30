@@ -114,6 +114,14 @@ def _acp_installable_adapter(command: list[str]) -> Optional[str]:
     return None
 
 
+@router.get("/acp/availability")
+async def acp_availability() -> dict[str, dict[str, str]]:
+    """Return the shared resolver's device-local, nonblocking snapshot (#3885)."""
+    from kollabor.llm.acp_discovery import harness_availability
+
+    return {"harnesses": await harness_availability()}
+
+
 class AcpInstallRequest(BaseModel):
     """Only a built-in adapter key; the package and version never come from here."""
 
@@ -227,7 +235,12 @@ async def install_acp_adapter(body: AcpInstallRequest) -> dict[str, Any]:
 
     if body.adapter not in ACPProfile.BUILTIN_PROFILES:
         raise HTTPException(status_code=400, detail="Unknown adapter.")
-    return await asyncio.to_thread(_run_acp_install, body.adapter)
+    result = await asyncio.to_thread(_run_acp_install, body.adapter)
+    if result.get("success"):
+        from kollabor.llm import executable_resolution
+
+        executable_resolution.invalidate()
+    return result
 
 
 def _choices_fingerprint_key() -> bytes:
