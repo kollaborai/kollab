@@ -172,4 +172,6 @@ def test_claude_only_the_login_shell_knows_is_used(tmp_path, monkeypatch, cli_en
     executable_resolution.invalidate()
     executable_resolution.search_path()
     assert executable_resolution.wait_for_capture(2)
-    assert cli_env(adapter, str(tmp_path / "bare"), tmp_path) == {"CLAUDE_CODE_EXECUTABLE": str(claude)}
+    from kollabor.llm import adapter_cli
+
+    assert adapter_cli.installed_cli_env(str(adapter), home=tmp_path) == {"CLAUDE_CODE_EXECUTABLE": str(claude)}
