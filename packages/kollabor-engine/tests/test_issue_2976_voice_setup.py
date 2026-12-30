@@ -26,7 +26,7 @@ class Disk:
 
     here, total, space = 0, 5 * GB, 7 * GB
 
-    def __init__(self, root, preferences):
+    def __init__(self, root, preferences, by_size=False):
         pass
 
     def step(self, running):

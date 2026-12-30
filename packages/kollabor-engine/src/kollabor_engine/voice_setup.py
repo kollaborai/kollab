@@ -88,14 +88,15 @@ class VoiceSetup:
     def _parts(self, preferences: dict) -> dict:
         return setup_parts(preferences)
 
-    def _disk(self) -> tuple[dict, dict, int]:
+    def _disk(self, by_size: bool = False) -> tuple[dict, dict, int]:
         """The voice settings, what is here of each part, and the disk space that the rest needs."""
         preferences = load_speech_preferences(self.root)
-        setup = Setup(self.root, self._parts(preferences))
+        setup = Setup(self.root, self._parts(preferences), by_size)
         return preferences, setup.step(set()), setup.space
 
     async def status(self) -> dict[str, Any]:
-        preferences, everything, _ = await asyncio.to_thread(self._disk)
+        # The page asks every second. A setup, and voice when it starts, compare the content of the models (#3932).
+        preferences, everything, _ = await asyncio.to_thread(self._disk, True)
         here, total = everything["downloaded"], everything["total"]
         state = self._state(here < total)
         return {
