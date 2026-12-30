@@ -17,6 +17,7 @@ import { AdapterInstall } from "@/components/panels/AdapterInstall";
 import { providerProfileLabel } from "@/components/panels/provider-profile-label";
 
 type JobState = "Use" | "Fallback" | "off";
+type ConnectionCheck = { phase: "checking" | "success" | "failure"; message: string; installable?: string };
 type ProfileDraft = { name: string; provider_profile: string; model: string; effort: string };
 
 const JOBS: { id: JobName; label: string }[] = [
@@ -98,7 +99,9 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   const [editingName, setEditingName] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [installable, setInstallable] = useState("");
+  const [connectionChecks, setConnectionChecks] = useState<Record<string, ConnectionCheck>>({});
+  const checkSequenceRef = useRef(0);
+  const checkInFlightRef = useRef(new Map<string, number>());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
@@ -152,6 +155,18 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   const reloadAndNotify = async () => { await reload(); onProfilesChanged?.(); };
 
   const selected = profiles.find((profile) => profile.name === selectedName) ?? null;
+
+  const selectedCheck = selected ? connectionChecks[selected.name] : undefined;
+  const selectedCheckPending = selectedCheck?.phase === "checking";
+  const invalidateConnectionCheck = (profileName: string) => {
+    checkSequenceRef.current += 1;
+    checkInFlightRef.current.delete(profileName);
+    setConnectionChecks((current) => {
+      const next = { ...current };
+      delete next[profileName];
+      return next;
+    });
+  };
   // Each switch saves at once, in order; the list shows the change before the engine answers (#2343).
   const saveHiddenModels = (name: string, hidden: string[]) => {
     setProfiles((current) => current.map((item) => item.name === name ? { ...item, hidden_models: hidden } : item));
@@ -273,6 +288,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   };
   const removeProvider = async () => {
     if (!selected) return;
+    invalidateConnectionCheck(selected.name);
     setSaving(true);
     setError("");
     try {
@@ -285,24 +301,56 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     }
   };
   const checkConnection = async () => {
-    if (!selected) return;
+    if (!selected || checkInFlightRef.current.has(selected.name)) return;
+    const profileName = selected.name;
+    const request = ++checkSequenceRef.current;
+    checkInFlightRef.current.set(profileName, request);
+    setConnectionChecks((current) => ({
+      ...current,
+      [profileName]: { phase: "checking", message: "Checking connection…" },
+    }));
     setNotice("");
     setError("");
     try {
-      setInstallable("");
-      const result = await api.testProfile(selected.name);
-      // The check can change a harness's sign-in status, so the rows read it again.
-      setProfiles((await api.listProfiles()).profiles.filter((profile) => !profile.is_builtin));
-      if (result.success) {
-        setNotice(result.message || "Connection checked.");
-        setChoices(listOf((await api.listModelChoices("", true))?.choices));
-      }
-      else {
-        setError(result.message || result.error || "Connection check failed.");
-        setInstallable(result.installable ?? "");
-      }
+      const result = await api.testProfile(profileName);
+      if (checkInFlightRef.current.get(profileName) !== request) return;
+      setConnectionChecks((current) => ({
+        ...current,
+        [profileName]: {
+          phase: result.success ? "success" : "failure",
+          message: result.message || result.error || (result.success ? "Connection checked." : "Connection check failed."),
+          ...(result.installable ? { installable: result.installable } : {}),
+        },
+      }));
+      // Feedback is already visible. Refresh the provider list and catalog independently.
+      void (async () => {
+        try {
+          const refreshed = await api.listProfiles();
+          if (request !== checkSequenceRef.current) return;
+          setProfiles(refreshed.profiles.filter((profile) => !profile.is_builtin));
+          if (result.success) {
+            try {
+              const catalog = await api.listModelChoices("", true);
+              if (request === checkSequenceRef.current) setChoices(listOf(catalog?.choices));
+            } catch {
+              if (request === checkSequenceRef.current) setChoices([]);
+            }
+          }
+        } catch (reason) {
+          if (request === checkSequenceRef.current) setError(messageOf(reason));
+        }
+      })();
     } catch (reason) {
-      setError(messageOf(reason));
+      if (checkInFlightRef.current.get(profileName) === request) {
+        setConnectionChecks((current) => ({
+          ...current,
+          [profileName]: { phase: "failure", message: messageOf(reason) },
+        }));
+      }
+    } finally {
+      if (checkInFlightRef.current.get(profileName) === request) {
+        checkInFlightRef.current.delete(profileName);
+      }
     }
   };
 
@@ -313,7 +361,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     const subtitle = isHarness(profile) ? harnessCommand(profile) || "ACP" : kind;
     const signIn = SIGN_IN_LABEL[profile.sign_in_status ?? ""] ?? "";
     return (
-      <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setInstallable(""); setMobileDetailOpen(true); }}
+      <button key={profile.name} type="button" onClick={() => { setSelectedName(profile.name); setNotice(""); setMobileDetailOpen(true); }}
         aria-label={providerProfileLabel(profile.name)}
         aria-pressed={selectedName === profile.name}
         className={`flex min-h-11 min-w-0 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition-colors pointer-coarse:min-h-11 ${selectedName === profile.name ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
@@ -346,7 +394,8 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     <div className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
       {error ? <p ref={feedbackRef} role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
       {notice ? <p ref={feedbackRef} role="status" className="text-sm">{notice}</p> : null}
-      {installable ? <AdapterInstall api={api} adapter={installable} onInstalled={checkConnection} /> : null}
+      {selectedCheck ? <p role={selectedCheck.phase === "failure" ? "alert" : "status"} aria-live="polite" className="text-sm">{selectedCheck.message}</p> : null}
+      {selectedCheck?.installable ? <AdapterInstall api={api} adapter={selectedCheck.installable} onInstalled={() => { void checkConnection(); }} /> : null}
       <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
         <div className={`min-w-0 flex-col gap-3 ${mobileDetailOpen ? "hidden md:flex" : "flex"}`}>
           <div className="flex items-center justify-between gap-2">
@@ -366,9 +415,9 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
                 <p className="text-muted-foreground text-xs">{isHarness(selected) ? `Harness · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Agent app started over ACP. It brings its own tools and sign-in."].filter(Boolean).join(" · ")}` : isCustom(selected) ? `Custom Endpoint · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Any server that speaks the OpenAI or Anthropic API."].filter(Boolean).join(" · ")}` : `Direct Connection · ${[SIGN_IN_LABEL[selected.sign_in_status ?? ""], selected.description || "Kollab runs the model on its own engine."].filter(Boolean).join(" · ")}`}</p>
               </div>
               <div className="flex shrink-0 items-center gap-2 md:self-end">
-                <Button type="button" size="sm" variant="secondary" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={remote || readOnly} onClick={() => { setEditingProvider(selected); setProviderInitialStep("name"); setProviderDialogOpen(true); }}>Edit</Button>
+                <Button type="button" size="sm" variant="secondary" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" disabled={remote || readOnly} onClick={() => { invalidateConnectionCheck(selected.name); setEditingProvider(selected); setProviderInitialStep(isHarness(selected) ? "connect" : "name"); setProviderDialogOpen(true); }}>Edit</Button>
                 <div className="hidden items-center gap-2 md:flex">
-                  <Button type="button" size="sm" variant="secondary" disabled={remote} onClick={() => void checkConnection()}>Check Connection</Button>
+                  <Button type="button" size="sm" variant="secondary" disabled={remote || selectedCheckPending} onClick={() => void checkConnection()}>{selectedCheckPending ? "Checking…" : "Check Connection"}</Button>
                   <Button type="button" size="sm" variant="ghost" disabled={saving || readOnly} onClick={() => setConfirmation({ kind: "provider", name: selected.name })}>Remove</Button>
                 </div>
               </div>
@@ -385,7 +434,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
                   {selected.env_keys?.length ? <div className="bg-input/30 flex min-w-0 max-w-full flex-wrap gap-x-4 gap-y-2 rounded-lg px-3 py-2 text-sm">
                     {selected.env_keys.map((key) => <span key={key} className="flex min-w-0 max-w-full flex-wrap font-mono"><span className="min-w-0 max-w-full break-all">{key}</span><span className="text-muted-foreground px-2">=</span><span className="text-muted-foreground">{bullets}</span></span>)}
                   </div> : <p className="text-muted-foreground bg-input/30 rounded-lg px-3 py-2 text-sm">None</p>}
-                  <Button type="button" size="sm" variant="secondary" className="mt-2 pointer-coarse:min-h-11" disabled={remote || readOnly} onClick={() => { setEditingProvider(selected); setProviderInitialStep("connect"); setProviderDialogOpen(true); }}>Add Variable</Button>
+                  <Button type="button" size="sm" variant="secondary" className="mt-2 pointer-coarse:min-h-11" disabled={remote || readOnly} onClick={() => { invalidateConnectionCheck(selected.name); setEditingProvider(selected); setProviderInitialStep("connect"); setProviderDialogOpen(true); }}>Add Variable</Button>
                 </div>
                 <div><h3 className="text-xs font-semibold">Models</h3><p className="text-muted-foreground mt-1 text-sm">The harness lists its own models: {countModels(selected, choices)} found when Kollab last asked it.</p></div>
               </>
@@ -406,14 +455,14 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
             {!isHarness(selected) ? (() => {
               const models = providerModels(selected, choices);
               return <div className="space-y-2" aria-label="Models">
-                <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Models <span className="text-muted-foreground font-normal">{models.length}</span></h3><Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={remote} onClick={() => void checkConnection()}>Refresh Catalog</Button></div>
+                <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold">Models <span className="text-muted-foreground font-normal">{models.length}</span></h3><Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={remote || selectedCheckPending} onClick={() => void checkConnection()}>{selectedCheckPending ? "Checking…" : "Refresh Catalog"}</Button></div>
                 <ModelVisibilityList readOnly={readOnly} models={models} hidden={selected.hidden_models ?? []} defaultModel={selected.model ?? ""} search={modelSearch} onSearch={setModelSearch} onHiddenChange={(hidden) => saveHiddenModels(selected.name, hidden)} onDefaultChange={(model) => saveDefaultModel(selected.name, model, selected.hidden_models ?? [])} className="bg-input/30" rowClassName="min-h-11" />
                 {models.length ? null : <p className="text-muted-foreground text-sm">No known models yet.</p>}
               </div>;
             })() : null}
             </div>
             <div className="flex shrink-0 flex-col gap-1 border-t bg-background/95 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
-              <Button type="button" aria-label="Phone Check Connection" className="min-h-11 w-full" variant="secondary" disabled={remote} onClick={() => void checkConnection()}>Check Connection</Button>
+              <Button type="button" aria-label="Phone Check Connection" className="min-h-11 w-full" variant="secondary" disabled={remote || selectedCheckPending} onClick={() => void checkConnection()}>{selectedCheckPending ? "Checking…" : "Check Connection"}</Button>
               <Button type="button" aria-label="Remove Provider" className="min-h-11 self-center" variant="ghost" disabled={saving || readOnly} onClick={() => setConfirmation({ kind: "provider", name: selected.name })}>Remove Provider</Button>
             </div>
           </section>

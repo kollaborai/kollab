@@ -21,6 +21,7 @@ import { AdapterInstall } from "@/components/panels/AdapterInstall";
 import { copyText } from "@/phonelink/copy-link";
 
 type Step = "provider" | "name" | "connect";
+const REDACTED_ACP_COMMAND = "••••••••";
 type ProviderKind = "claude-code" | "codex" | "opencode" | "antigravity" | "acp" | "anthropic" | "openai" | "openai_responses" | "openrouter" | "gemini" | "azure" | "custom";
 type ProviderChoice = { id: ProviderKind; label: string; subtitle: string; kind: "harness" | "key" | "signin" | "custom"; provider: string; adapter?: string; args?: string; connectionDescription: string };
 
@@ -146,6 +147,8 @@ export function AddProviderDialog({
   const [readKeyFromEnv, setReadKeyFromEnv] = useState(false);
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
+  const [replaceSavedCommand, setReplaceSavedCommand] = useState(false);
+  const [connectionCheckPending, setConnectionCheckPending] = useState(false);
   const [environmentChanged, setEnvironmentChanged] = useState(false);
   const [environmentRemoved, setEnvironmentRemoved] = useState<string[]>([]);
   const [environmentRows, setEnvironmentRows] = useState<Array<{ name: string; value: string; saved?: boolean }>>([]);
@@ -244,6 +247,8 @@ export function AddProviderDialog({
   const [error, setError] = useState("");
   const [signInRetrying, setSignInRetrying] = useState(false);
   const [status, setStatus] = useState("");
+  const checkRequestRef = useRef(0);
+  const checkInFlightRef = useRef(false);
   const connectionResultRef = useRef<HTMLDivElement | null>(null);
   const commandInputRef = useRef<HTMLInputElement | null>(null);
   const modelInputRef = useRef<HTMLInputElement | null>(null);
@@ -252,6 +257,8 @@ export function AddProviderDialog({
   const defaultModel = model.trim() || discoveredModels[0] || "";
   const keptHidden = hiddenModels.filter((item) => item !== defaultModel);
   const editing = Boolean(profile);
+  const savedCommandIsRedacted = profile?.provider === "acp" && profile.acp_command?.includes(REDACTED_ACP_COMMAND);
+  const preserveSavedCommand = choice.kind === "harness" && savedCommandIsRedacted && !replaceSavedCommand;
   const moreMatches = MORE_PROVIDERS.filter((item) => item.label.toLocaleLowerCase().includes(moreSearch.trim().toLocaleLowerCase()));
   // A tile click or new typing replaces a picked API provider, along with the address it filled in.
   const dropMorePick = () => {
@@ -284,8 +291,15 @@ export function AddProviderDialog({
     setChoiceId(match?.id ?? "anthropic");
     setName(profile?.name ?? "");
     setDescription(profile?.description ?? "");
-    setCommand(profile?.acp_command?.[0] ?? profile?.acp_adapter ?? "");
-    setArgs(profile?.acp_command?.slice(1).join(" ") ?? "");
+    const commandIsRedacted = profile?.provider === "acp" && profile.acp_command?.includes(REDACTED_ACP_COMMAND);
+    setCommand(commandIsRedacted ? "" : profile?.acp_command?.[0] ?? profile?.acp_adapter ?? "");
+    setArgs(commandIsRedacted ? "" : profile?.acp_command?.slice(1).join(" ") ?? "");
+    setReplaceSavedCommand(false);
+    const wasChecking = checkInFlightRef.current;
+    checkRequestRef.current += 1;
+    checkInFlightRef.current = false;
+    setConnectionCheckPending(false);
+    if (wasChecking) setBusy(false);
     setEnvironmentChanged(false);
     setEnvironmentRemoved([]);
     setEnvironmentRows((profile?.env_keys ?? []).map((key) => ({ name: key, value: "", saved: true })));
@@ -363,10 +377,10 @@ export function AddProviderDialog({
   };
 
   useEffect(() => {
-    if (status || error || signInRetrying || installCommand || modelCount !== null) {
+    if (status || error || signInRetrying || installCommand || modelCount !== null || connectionCheckPending) {
       connectionResultRef.current?.scrollIntoView({ block: "nearest" });
     }
-  }, [status, error, signInRetrying, installCommand, modelCount]);
+  }, [status, error, signInRetrying, installCommand, modelCount, connectionCheckPending]);
 
   useEffect(() => {
     if (modelCount === 0 && (choice.kind === "key" || choice.kind === "custom")) {
@@ -375,9 +389,17 @@ export function AddProviderDialog({
   }, [choice.kind, discoveredModels.length, modelCount]);
 
   const close = (next: boolean) => {
-    if (!next && flowId) {
-      void api.panelAction("", "setup", "oauth_cancel", { flow_id: flowId }).catch(() => {});
-      setFlowId("");
+    if (!next) {
+      checkRequestRef.current += 1;
+      if (checkInFlightRef.current) {
+        checkInFlightRef.current = false;
+        setConnectionCheckPending(false);
+        setBusy(false);
+      }
+      if (flowId) {
+        void api.panelAction("", "setup", "oauth_cancel", { flow_id: flowId }).catch(() => {});
+        setFlowId("");
+      }
     }
     onOpenChange(next);
   };
@@ -407,7 +429,7 @@ export function AddProviderDialog({
     if (choice.kind === "custom" && !baseUrl.trim()) { setError("Enter a base URL."); return null; }
     if ((morePick || (choice.kind === "key" && (!editing || profile?.api_key_env) && !readKeyFromEnv)) && !apiKey.trim()) { setError("Enter an API key."); return null; }
     const executable = command.trim();
-    if (choice.kind === "harness" && !executable) { setError("Enter an ACP command."); return null; }
+    if (choice.kind === "harness" && !preserveSavedCommand && !executable) { setError("Enter an ACP command."); return null; }
     const parsedArgs = parseArguments(args);
     if (parsedArgs === null) { setError("Close the quote in Arguments."); return null; }
     setBusy(true); setError("");
@@ -440,7 +462,8 @@ export function AddProviderDialog({
           ...(choice.kind === "key" && (readKeyFromEnv || profile?.api_key_env) ? { api_key_env: readKeyFromEnv ? keyVariable : "" } : {}),
           ...(choice.kind === "custom" ? { base_url: baseUrl.trim(), provider: body.provider } : {}),
           ...((choice.id === "anthropic" || choice.id === "azure") && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
-          ...(choice.kind === "harness" ? { command: commandParts, ...(environmentChanged ? { env: environmentValues, env_remove: environmentRemoved } : {}) } : {}),
+          ...(choice.kind === "harness" && !preserveSavedCommand ? { command: commandParts } : {}),
+          ...(choice.kind === "harness" && environmentChanged ? { env: environmentValues, env_remove: environmentRemoved } : {}),
         };
         await api.updateProfile(profile.name, update);
       } else if (choice.kind === "signin") {
@@ -516,9 +539,23 @@ export function AddProviderDialog({
     finally { setBusy(false); }
   };
 
+  // Connection evidence belongs to the exact launch settings that were checked.
+  // Editing those fields invalidates the old verdict and any adapter-install hint.
+  const clearHarnessCheck = () => {
+    setCheckedConnection(false);
+    setStatus("");
+    setError("");
+    setCommandError("");
+    setInstallCommand("");
+    setInstallable("");
+    setDiscoveredModels([]);
+    setModelCount(null);
+  };
+
   const checkConnection = async () => {
+    if (checkInFlightRef.current) return;
     const executable = command.trim();
-    if (choice.kind === "harness" && !executable) {
+    if (choice.kind === "harness" && !preserveSavedCommand && !executable) {
       setCommandError("Enter an ACP command.");
       commandInputRef.current?.focus();
       return;
@@ -528,13 +565,18 @@ export function AddProviderDialog({
       setError("Close the quote in Arguments.");
       return;
     }
+    checkInFlightRef.current = true;
+    const request = ++checkRequestRef.current;
+    setConnectionCheckPending(true);
+    setBusy(true);
+    setCheckedConnection(false);
+    setCommandError("");
+    setInstallCommand("");
+    setInstallable("");
+    setError("");
+    setStatus("");
     try {
-      setCheckedConnection(false);
-      setCommandError("");
-      setInstallCommand("");
-      setInstallable("");
-      setBusy(true); setError(""); setStatus("");
-      const commandParts = [executable, ...parsedArgs];
+      const commandParts = preserveSavedCommand ? profile?.acp_command ?? [] : [executable, ...parsedArgs];
       const environmentValues = Object.fromEntries(environmentRows.flatMap(({ name: key, value }) =>
         key.trim() && value ? [[key.trim(), value]] : [],
       ));
@@ -548,17 +590,25 @@ export function AddProviderDialog({
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
       };
       const result = await api.checkProvider(checkBody);
+      if (checkRequestRef.current !== request) return;
       setInstallCommand(result.install_command ?? "");
       setInstallable(result.installable ?? "");
       const models = result.models ?? [];
       setDiscoveredModels(models);
       setModelCount(choice.kind === "harness" ? null : models.length);
       setCheckedConnection(result.success);
-      setStatus(result.success ? result.message : "");
-      if (!result.success) setError(result.message || "Connection failed.");
+      setStatus(result.success ? result.message || "Connection succeeded." : "");
+      if (!result.success) setError(result.message || result.error || "Connection failed.");
       else if (choice.kind !== "harness" && !model.trim() && models[0]) setModel(models[0]);
-    } catch (reason) { setError(errorText(reason)); }
-    finally { setBusy(false); }
+    } catch (reason) {
+      if (checkRequestRef.current === request) setError(errorText(reason));
+    } finally {
+      if (checkRequestRef.current === request) {
+        checkInFlightRef.current = false;
+        setConnectionCheckPending(false);
+        setBusy(false);
+      }
+    }
   };
 
   return <Dialog open={open} onOpenChange={close}>
@@ -580,7 +630,7 @@ export function AddProviderDialog({
             const adapter = item.id === "codex" ? "codex-cli" : item.id;
             const missing = ["claude-code", "codex-cli", "opencode"].includes(adapter) && harnessAvailability[adapter] === "missing";
             return <div key={item.id} className="relative min-w-0">
-              <button type="button" aria-pressed={choiceId === item.id} onClick={() => { dropMorePick(); setMoreSearch(""); setChoiceId(item.id); setCommand(item.adapter ?? ""); setArgs(item.args ?? ""); }} className={`relative h-full w-full rounded-lg p-3 text-left transition-colors ${missing ? "pr-24" : "pr-9"} ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
+              <button type="button" aria-pressed={choiceId === item.id} onClick={() => { if (item.id === choiceId) return; dropMorePick(); setMoreSearch(""); setChoiceId(item.id); setCommand(item.adapter ?? ""); setArgs(item.args ?? ""); setReplaceSavedCommand(true); clearHarnessCheck(); }} className={`relative h-full w-full rounded-lg p-3 text-left transition-colors ${missing ? "pr-24" : "pr-9"} ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
                 {tileContent(item.id, item.label, item.subtitle, item.id === "acp" ? "acp" : undefined)}
                 {choiceId === item.id ? <TickCircleFilled aria-hidden="true" className={`absolute right-3 size-4 text-highlight ${missing ? "bottom-3" : "top-3"}`} /> : null}
               </button>
@@ -590,12 +640,15 @@ export function AddProviderDialog({
           })}</div></section>
           <section><h3 className="text-sm font-semibold">Direct Connections</h3><p className="text-muted-foreground mt-1 text-xs">Kollab runs the model itself on its own engine, with its own tools, hooks and agents.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{CHOICES.filter((item) => item.kind !== "harness").map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id && !morePick} onClick={() => { dropMorePick(); setMoreSearch(""); setChoiceId(item.id); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id && !morePick ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>{tileContent(item.id, item.label, item.subtitle, item.id === "custom" ? "custom" : undefined)}{choiceId === item.id && !morePick ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button>)}</div><div ref={moreRef} className="mt-2 space-y-1"><div className="relative"><Input aria-label="More API providers" className="pr-9 pointer-coarse:min-h-11" placeholder="More API providers: Groq, DeepSeek, Mistral, xAI, Together..." value={moreSearch} onChange={(event) => { dropMorePick(); setMoreSearch(event.target.value); }} />{morePick ? <TickCircleFilled aria-hidden="true" className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-highlight" /> : null}</div>{moreSearch.trim() && !morePick ? (moreMatches.length ? <div className="flex flex-col gap-1">{moreMatches.map((item) => <button type="button" key={item.label} onClick={() => pickMore(item)} className="flex w-full min-w-0 items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2 text-left transition-colors hover:bg-muted pointer-coarse:min-h-11"><span className="shrink-0 text-sm font-medium">{item.label}</span><span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{new URL(item.baseUrl).host}</span></button>)}</div> : <p className="px-1 text-xs text-muted-foreground">No provider matches. Custom Endpoint takes any other OpenAI format API.</p>) : null}</div></section>
         </div> : null}
-        {step === "name" ? <div className="w-full max-w-[520px] space-y-3"><div className="mb-3 flex w-full items-center justify-between gap-3 rounded-lg bg-muted/50 p-3 text-sm"><div className="flex min-w-0 flex-col"><span className="font-medium">{morePick || choice.label}</span><span className="text-muted-foreground">{morePick ? "Custom Endpoint" : choice.kind === "harness" ? "Harness" : "Direct Connection"}</span></div><Button className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11" size="xs" variant="ghost" onClick={() => setStep("provider")}>Change</Button></div><div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-name">Name</Label><Input id="provider-name" aria-label="Name" className="pointer-coarse:min-h-11" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" /><p className="text-xs text-muted-foreground">Shown in the provider list and every model picker.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-id">ID</Label><Input id="provider-id" aria-label="ID" className="font-mono text-muted-foreground" value={name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")} readOnly /><p className="text-xs text-muted-foreground">Made from the name. Config files and the terminal use it.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-description">Description</Label><Input id="provider-description" aria-label="Description" className="pointer-coarse:min-h-11" placeholder="Optional" value={description} onChange={(event) => setDescription(event.target.value)} /></div></div> : null}
-        {step === "connect" ? <div className="w-full space-y-4">
+        {step === "name" ? <div className="w-full max-w-[520px] space-y-3"><div className="mb-3 flex w-full items-center justify-between gap-3 rounded-lg bg-muted/50 p-3 text-sm"><div className="flex min-w-0 flex-col"><span className="font-medium">{morePick || choice.label}</span><span className="text-muted-foreground">{morePick ? "Custom Endpoint" : choice.kind === "harness" ? "Harness" : "Direct Connection"}</span></div><Button type="button" className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11" size="xs" variant="ghost" disabled={busy} onClick={() => setStep("provider")}>{choice.kind === "harness" ? "Change Harness" : "Change Provider"}</Button></div><div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-name">Name</Label><Input id="provider-name" aria-label="Name" className="pointer-coarse:min-h-11" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" /><p className="text-xs text-muted-foreground">Shown in the provider list and every model picker.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-id">ID</Label><Input id="provider-id" aria-label="ID" className="font-mono text-muted-foreground" value={name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")} readOnly /><p className="text-xs text-muted-foreground">Made from the name. Config files and the terminal use it.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-description">Description</Label><Input id="provider-description" aria-label="Description" className="pointer-coarse:min-h-11" placeholder="Optional" value={description} onChange={(event) => setDescription(event.target.value)} /></div></div> : null}
+        {step === "connect" ? <fieldset disabled={busy} className="m-0 w-full min-w-0 space-y-4 border-0 p-0">
           {choice.kind === "harness" ? <>
-            <div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1"><Label htmlFor="provider-command">Command</Label><Input ref={commandInputRef} id="provider-command" aria-label="Command" aria-invalid={Boolean(commandError)} className="pointer-coarse:min-h-11" value={command} onChange={(event) => { setCommand(event.target.value); setCommandError(""); }} />{commandError ? <p role="alert" className="text-sm text-destructive">{commandError}</p> : null}</div><div className="space-y-1"><Label htmlFor="provider-arguments">Arguments</Label><Input id="provider-arguments" aria-label="Arguments" disabled={command.trim() === "••••••••"} className="pointer-coarse:min-h-11" value={args} onChange={(event) => setArgs(event.target.value)} placeholder="None" /></div></div>
-            {profile?.provider === "acp" ? <p className="text-xs text-muted-foreground">Saved command and arguments stay private. Leave Command unchanged to keep them. Replace the command and all arguments to change them.</p> : null}
-            <div className="w-full space-y-2"><Label>Environment Variables</Label>{environmentRows.map((row, index) => <div key={`${row.name}-${index}`} data-environment-row className="grid w-full grid-cols-1 items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">{row.saved ? <><span data-environment-name className="min-w-0 break-all text-sm [overflow-wrap:anywhere] select-text">{row.name}</span><input type="hidden" aria-label={`Environment name ${index + 1}`} value={row.name} readOnly /></> : <Input aria-label={`Environment name ${index + 1}`} className="pointer-coarse:min-h-11" value={row.name} placeholder="Name" onChange={(event) => setEnvironmentRows((rows) => rows.map((item, rowIndex) => rowIndex === index ? { ...item, name: event.target.value } : item))} />}<div className="flex min-w-0 items-center gap-2 sm:contents"><Input aria-label={`Environment value ${index + 1}`} className="min-w-0 flex-1 pointer-coarse:min-h-11" type="password" autoComplete="new-password" value={row.value} placeholder={row.saved ? "••••••••" : "Value"} onChange={(event) => { setEnvironmentChanged(true); setEnvironmentRows((rows) => rows.map((item, rowIndex) => rowIndex === index ? { ...item, value: event.target.value } : item)); }} /><Button type="button" variant="ghost" size="sm" aria-label={`Remove environment variable ${index + 1}`} onClick={() => { setEnvironmentChanged(true); if (row.saved) setEnvironmentRemoved((removed) => [...removed, row.name]); setEnvironmentRows((rows) => rows.filter((_, rowIndex) => rowIndex !== index)); }}>Remove</Button></div></div>)}<Button type="button" variant="secondary" size="sm" onClick={() => { setEnvironmentChanged(true); setEnvironmentRows((rows) => [...rows, { name: "", value: "" }]); }}>Add Variable</Button><p className="text-xs text-muted-foreground">Leave blank to keep the saved values. Values stay on this computer and are never shown again after saving.</p></div>
+            {preserveSavedCommand ? <div className="space-y-2 rounded-lg bg-muted/50 p-3 text-sm">
+              <p className="text-muted-foreground">The saved command and arguments are hidden by the engine. Leave them unchanged to keep the saved configuration.</p>
+              <p className="text-xs text-muted-foreground">Recognized adapter: <code className="font-mono">{profile?.acp_adapter ?? "ACP adapter configured"}</code></p>
+              <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { setReplaceSavedCommand(true); setCommand(""); setArgs(""); clearHarnessCheck(); }}>Replace command and arguments</Button>
+            </div> : <div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1"><Label htmlFor="provider-command">Command</Label><Input ref={commandInputRef} id="provider-command" aria-label="Command" aria-invalid={Boolean(commandError)} disabled={busy} className="pointer-coarse:min-h-11" value={command} onChange={(event) => { setCommand(event.target.value); clearHarnessCheck(); }} />{commandError ? <p role="alert" className="text-sm text-destructive">{commandError}</p> : null}</div><div className="space-y-1"><Label htmlFor="provider-arguments">Arguments</Label><Input id="provider-arguments" aria-label="Arguments" disabled={busy} className="pointer-coarse:min-h-11" value={args} onChange={(event) => { setArgs(event.target.value); clearHarnessCheck(); }} placeholder="None" /></div></div>}
+            <div className="w-full space-y-2"><Label>Environment Variables</Label>{environmentRows.map((row, index) => <div key={`${row.name}-${index}`} data-environment-row className="grid w-full grid-cols-1 items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">{row.saved ? <><span data-environment-name className="min-w-0 break-all text-sm [overflow-wrap:anywhere] select-text">{row.name}</span><input type="hidden" aria-label={`Environment name ${index + 1}`} value={row.name} readOnly /></> : <Input aria-label={`Environment name ${index + 1}`} disabled={busy} className="pointer-coarse:min-h-11" value={row.name} placeholder="Name" onChange={(event) => { setEnvironmentChanged(true); setEnvironmentRows((rows) => rows.map((item, rowIndex) => rowIndex === index ? { ...item, name: event.target.value } : item)); clearHarnessCheck(); }} />}<div className="flex min-w-0 items-center gap-2 sm:contents"><Input aria-label={`Environment value ${index + 1}`} disabled={busy} className="min-w-0 flex-1 pointer-coarse:min-h-11" type="password" autoComplete="new-password" value={row.value} placeholder={row.saved ? "••••••••" : "Value"} onChange={(event) => { setEnvironmentChanged(true); setEnvironmentRows((rows) => rows.map((item, rowIndex) => rowIndex === index ? { ...item, value: event.target.value } : item)); clearHarnessCheck(); }} /><Button type="button" variant="ghost" size="sm" aria-label={`Remove environment variable ${index + 1}`} disabled={busy} onClick={() => { setEnvironmentChanged(true); if (row.saved) setEnvironmentRemoved((removed) => [...removed, row.name]); setEnvironmentRows((rows) => rows.filter((_, rowIndex) => rowIndex !== index)); clearHarnessCheck(); }}>Remove</Button></div></div>)}<Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { setEnvironmentChanged(true); setEnvironmentRows((rows) => [...rows, { name: "", value: "" }]); clearHarnessCheck(); }}>Add Variable</Button><p className="text-xs text-muted-foreground">Leave blank to keep the saved values. Values stay on this computer and are never shown again after saving.</p></div>
           </> : choice.kind === "signin" ? <div className="max-w-[520px] rounded-lg bg-muted/50 p-4"><p className="mb-3 text-sm">Sign in with the ChatGPT account whose plan you want Kollab to use. A browser tab opens; come back here when it says you are done.</p><Button className="pointer-coarse:min-h-11" onClick={() => void startSignIn()} disabled={busy || Boolean(flowId)}>{flowId ? (oauthContext.oauth_status === "signed_in" ? "Signed In" : "Waiting for Sign-In") : "Sign In With ChatGPT"}</Button>{userCode ? <div className="mt-2 flex items-center gap-1"><code className="font-mono text-sm">{userCode}</code><TooltipIconButton type="button" tooltip={codeCopied ? "Copied" : "Copy Code"} className={codeCopied ? "text-highlight hover:text-highlight" : "text-muted-foreground hover:text-foreground"} onClick={() => void copyUserCode()}>{codeCopied ? <TickCircleFilled aria-hidden="true" /> : <CopyFilled aria-hidden="true" />}</TooltipIconButton></div> : null}{status ? <p role="status" className="mt-2 text-sm text-muted-foreground">{status}</p> : null}{typeof oauthContext.verification_url === "string" ? <a className="block text-sm underline" href={oauthContext.verification_url} target="_blank" rel="noreferrer">Open Sign-In Page</a> : null}</div> : <>
           {choice.kind === "custom" ? <div className="w-full space-y-1"><Label>API Format</Label><div role="group" aria-label="API Format" className="flex gap-4">{(["openai", "anthropic"] as const).map((format) => <button type="button" aria-pressed={apiFormat === format} key={format} onClick={() => setApiFormat(format)} className={`min-h-11 px-2 text-sm pointer-coarse:min-w-11 ${apiFormat === format ? "border-b-2 border-highlight" : "text-muted-foreground"}`}>{format === "openai" ? "OpenAI Format" : "Anthropic Format"}</button>)}</div><p className="text-xs text-muted-foreground">{apiFormat === "openai" ? "OpenAI Format covers LM Studio, Ollama, vLLM and most local servers." : "Anthropic Format works with Anthropic-compatible APIs."}</p></div> : null}
             {choice.kind === "custom" ? <>
@@ -608,6 +661,7 @@ export function AddProviderDialog({
             </>}
           </>}
           <div ref={connectionResultRef} data-recovery-group className="space-y-3">
+            {connectionCheckPending ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">Checking connection…</p> : null}
             {modelCount !== null && !error ? <p role="status" className="flex items-center gap-1 text-sm text-highlight"><TickCircleFilled aria-hidden="true" className="size-4" />Connected · {modelCount} model{modelCount === 1 ? "" : "s"} found</p> : null}
             {status && modelCount === null && choice.kind !== "signin" ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
             {signInRetrying && flowId && choice.kind === "signin" ? <p role="status" className="text-sm text-muted-foreground">Connection interrupted. Retrying…</p> : null}
@@ -620,13 +674,16 @@ export function AddProviderDialog({
           {discoveredModels.length ? <div className="space-y-2" aria-label="Discovered Models">
             <ModelVisibilityList models={discoveredModels} hidden={hiddenModels} defaultModel={defaultModel} search={modelSearch} onSearch={setModelSearch} onHiddenChange={setHiddenModels} className="bg-background/60" rowClassName="min-h-8 pointer-coarse:min-h-11" />
           </div> : null}
-        </div> : null}
+        </fieldset> : null}
         {error && step !== "connect" ? <p role="alert" className="mt-3 text-sm text-destructive">{error}</p> : null}
       </div>
       <DialogFooter className="shrink-0 flex-col-reverse items-stretch justify-between gap-2 border-t bg-muted/30 px-6 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex gap-2">{step === "provider" ? <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => close(false)}>Cancel</Button> : <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => setStep(step === "connect" ? (choice.kind === "signin" ? "provider" : "name") : "provider")}>Back</Button>}</div>
-        <div className="flex flex-col gap-2 sm:flex-row">{step === "connect" && choice.kind !== "signin" ? <Button type="button" variant="secondary" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || (!profile && !apiKey && !readKeyFromEnv && choice.kind !== "harness" && choice.kind !== "custom")} onClick={() => void checkConnection()}>Check Connection</Button> : null}
-          {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" onClick={() => { if (step === "provider") { setName(profile?.name ?? (morePick || DEFAULTS[choice.id])); setStep(choice.kind === "signin" ? "connect" : "name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in") || Boolean(!profile && (choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 && !model.trim())} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
+        <div className="flex gap-2">
+          {step !== "provider" || editing ? <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" disabled={busy} onClick={() => setStep(step === "connect" ? (choice.kind === "signin" ? "provider" : "name") : step === "provider" ? (choice.kind === "signin" ? "connect" : "name") : "provider")}>Back</Button> : null}
+          {step === "provider" || editing ? <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" disabled={busy && !connectionCheckPending} onClick={() => close(false)}>Cancel</Button> : null}
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row">{step === "connect" && choice.kind !== "signin" ? <Button type="button" variant="secondary" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || (!profile && !apiKey && !readKeyFromEnv && choice.kind !== "harness" && choice.kind !== "custom")} onClick={() => void checkConnection()}>{connectionCheckPending ? "Checking Connection…" : "Check Connection"}</Button> : null}
+          {step !== "connect" ? <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy} onClick={() => { if (step === "provider") { setName(profile?.name ?? (morePick || DEFAULTS[choice.id])); setStep(choice.kind === "signin" ? "connect" : "name"); setError(""); } else if (validateName()) setStep("connect"); }}>Next</Button> : <Button type="button" className="w-full pointer-coarse:min-h-11 sm:w-auto" disabled={busy || Boolean(flowId && choice.kind === "signin" && oauthContext.oauth_status !== "signed_in") || Boolean(!profile && (choice.kind === "key" || choice.kind === "custom") && modelCount !== null && discoveredModels.length === 0 && !model.trim())} onClick={() => void save()}>{busy ? "Saving…" : editing ? "Save Provider" : "Add Provider"}</Button>}</div>
       </DialogFooter>
     </DialogContent>
   </Dialog>;
