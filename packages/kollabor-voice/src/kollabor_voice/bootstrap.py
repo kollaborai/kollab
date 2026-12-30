@@ -252,7 +252,9 @@ class Setup:
 
 def install(root: Path, preferences: dict, report) -> Path:
     """Bring what is missing. report(**step) gets what setup.json says meanwhile. Returns the service's Python."""
-    return Setup(root, setup_parts(preferences)).run(report)
+    parts = setup_parts(preferences)
+    setup = Setup(root, parts, by_size=True)  # the service compares the content of each model when it loads it
+    return (Setup(root, parts) if setup.missing else setup).run(report)
 
 
 def end_when_unwanted(root: Path, seconds: float) -> None:
