@@ -183,22 +183,22 @@
     },
     "voice": {
       "source_files": {
-        "packages/kollabor-webui/frontend/src/styles.css": "fbd4272729bcd7bea5708f4b7b67a613142dc37eeed0ca31b1d632687a9cbe9a",
-        "packages/kollabor-webui/frontend/src/api.ts": "e596ee9e0672e600bdcd974f991d2f466da6448d3bc6055fdc4c742ec6d7a12e",
-        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "cd5cc69172632d3dcfef62ee9d66227e0e3858d8cabdf8239a3475efb7a2aec7",
+        "packages/kollabor-webui/frontend/src/styles.css": "4d56f1f58ff77a5c8c52bf8d1acd39b9fea741ffeec98e50b54bdf81a1f99597",
+        "packages/kollabor-webui/frontend/src/api.ts": "10084a25508b280da5f0865e9fae706641be083d9d095643608024a50c5e2e13",
+        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "5ec03c7b7f8be86650aabb608274423f644515699e2dbe8a62062e075171b9fc",
         "packages/kollabor-webui/frontend/src/components/shell/SettingsShell.tsx": "5ecbf6735c119de64404b8671b172c54bcbc3687cf57af3e418cc921d918de00",
-        "packages/kollabor-webui/frontend/src/components/panels/VoiceSettingsPage.tsx": "542de2ed9ead570fc7880fc0a7b501075136a31bb7cefcdf81104328b50a9825",
-        "packages/kollabor-webui/frontend/src/voice/voice-settings.ts": "e97f83118f454588a4a33bc68dcf615509f270e3e87416ade245a4395e902ec6"
+        "packages/kollabor-webui/frontend/src/components/panels/VoiceSettingsPage.tsx": "91c249b2d9c16d32e0528ef63cad9b04d15d62b6fd3f91e122a0502e98ef41c0",
+        "packages/kollabor-webui/frontend/src/voice/voice-settings.ts": "a9c79e28b8978537fc152cc0a4f8bf69481aa76491f037c86e48055a194fd190"
       },
-      "recipe_sha256": "85398a9b32702f3cca972cab0f7e024df9abdc6f69f493bc36ec26786ee5e53c",
+      "recipe_sha256": "888d1b8ace4b428c797b19a6cfbd92bc72bc95091815cd2ae091f5945bd3b3d9",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 25554,
-          "sha256": "1d94522a35264645c1b1f4885aa09ea6ef74e113f00a2c31ae445d3b4b024215"
+          "bytes": 26228,
+          "sha256": "6972d039f04b8923f93994f5a8a2b4d0ed019b5c65d383f90df07ba73c357de8"
         }
       },
-      "source_sha": "a0ff92c8c07e1cf01743014e8834e8598d52379e"
+      "source_sha": "fb5fd7e774f5217988d900ac48bf90e72bb471cb"
     },
     "system-prompts": {
       "source_files": {
