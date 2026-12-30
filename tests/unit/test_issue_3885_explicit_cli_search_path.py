@@ -16,6 +16,7 @@ def test_explicit_empty_search_path_does_not_use_login_shell(monkeypatch, tmp_pa
     login_cli.parent.mkdir()
     login_cli.write_text('#!/bin/sh\necho "2.1.336"\n')
     login_cli.chmod(0o755)
+    monkeypatch.setattr(executable_resolution, "capture_complete", lambda: True)
     monkeypatch.setattr(executable_resolution, "which", lambda _name: str(login_cli))
 
     result = adapter_cli.installed_cli_env(
