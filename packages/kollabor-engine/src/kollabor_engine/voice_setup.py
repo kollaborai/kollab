@@ -1,0 +1,225 @@
+"""The computer's one voice setup, for every page that shows it (#2976).
+
+It belongs to the engine, not to a chat: it goes on when a chat closes, a page reloads, or the engine starts again.
+The disk says what is here (bootstrap.Setup), and `asked` in the voice folder says what the person wants.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import shutil
+import socket
+import time
+import urllib.error
+import urllib.request
+from collections import deque
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from kollabor_voice.assets import DISK_FULL, DROPPED
+from kollabor_voice.bootstrap import Setup
+from kollabor_voice.client import VoiceClient, waiting_for_setup
+from kollabor_voice.control import manifest, prepare_root, service_root, stop_setup
+from kollabor_voice.speech_adapter import map_readiness
+from kollabor_voice.speech_settings import apple_silicon, load_speech_preferences, save_speech_preferences
+
+from .voice_runtime_host import RuntimeHostError
+
+logger = logging.getLogger(__name__)
+
+RETRY_S = 30.0  # after the internet dropped, the setup tries again by itself
+SPEED_WINDOW_S = 60.0  # the time left follows the speed of the last minute
+SPEED_LEAST_S = 4.0
+SERVICE_SILENT = 30  # seconds without an answer from the voice service while it loads its models
+
+
+def offline() -> bool:
+    """Whether the internet is away right now: ask the place that the packages come from."""
+    request = urllib.request.Request("https://pypi.org/simple/pip/", method="HEAD")
+    try:
+        urllib.request.urlopen(request, timeout=10).close()
+    except urllib.error.HTTPError:
+        return False
+    except OSError:
+        return True
+    return False
+
+
+class VoiceSetup:
+    def __init__(self, ensure_runtime: Callable[[Callable[[str], None]], Awaitable[None]], root: Path | None = None):
+        self._ensure_runtime = ensure_runtime
+        self.root = root or service_root()
+        self._asked = self.root / "asked"
+        self._client = VoiceClient(self.root)
+        self._task: asyncio.Task | None = None
+        self._again = asyncio.Event()
+        self._problem: dict[str, Any] | None = None
+        self._speed: deque[tuple[float, int]] = deque()
+
+    def _ask(self, wish: str | None) -> None:
+        """What the person wants: "yes", "paused", or nothing once voice is here."""
+        if wish is None:
+            self._asked.unlink(missing_ok=True)
+            return
+        prepare_root(self.root)
+        self._asked.write_text(wish)
+
+    def _wish(self) -> str | None:
+        try:
+            return self._asked.read_text()
+        except OSError:
+            return None
+
+    # --- what the page asks for ---
+
+    def _disk(self) -> tuple[dict, dict, int]:
+        """The voice settings, what is here of each part, and the disk space that the rest needs."""
+        preferences = load_speech_preferences(self.root)
+        setup = Setup(self.root, preferences)
+        return preferences, setup.step(set()), setup.space
+
+    async def status(self) -> dict[str, Any]:
+        preferences, everything, _ = await asyncio.to_thread(self._disk)
+        here, total = everything["downloaded"], everything["total"]
+        state = self._state(here < total)
+        return {
+            "state": state,
+            "problem": self._problem if state == "error" else None,
+            "downloaded": here,
+            "total": total,
+            "seconds_left": self._seconds_left(here, total) if state == "running" else None,
+            "parts": {
+                name: {"downloaded": part["downloaded"], "total": part["total"]}
+                for name, part in everything["parts"].items()
+            },
+            "computer": socket.gethostname().split(".")[0],
+            "voice": preferences["vibevoice_voice"] if preferences["tts_engine"] == "vibevoice" else None,
+        }
+
+    def _state(self, missing: bool) -> str:
+        if not apple_silicon():
+            return "unsupported"
+        if self._problem:
+            return "error"
+        if self._task and not self._task.done():
+            return "running"
+        if not missing:
+            return "ready"
+        if self._wish() == "paused":
+            return "paused"
+        step = self._client.setup_status()  # a chat in the terminal may wait for the same setup
+        return "running" if "pid" in step and step.get("state") != "error" else "needed"
+
+    def _seconds_left(self, here: int, total: int) -> int | None:
+        now, speed = time.monotonic(), self._speed
+        speed.append((now, here))
+        while speed[0][0] < now - SPEED_WINDOW_S:
+            speed.popleft()
+        since, before = speed[0]
+        if now - since < SPEED_LEAST_S or here <= before:
+            return None
+        return round((total - here) * (now - since) / (here - before))
+
+    async def start(self) -> dict[str, Any]:
+        """Bring what is missing, or go on where it stopped."""
+        if not apple_silicon():
+            raise RuntimeHostError("voice_unsupported", 409, "Voice cannot run on this computer.")
+        await asyncio.to_thread(self._ask, "yes")
+        self._problem = None
+        self._again.set()
+        if self._task is None or self._task.done():
+            self._speed.clear()
+            self._task = asyncio.create_task(self._run(), name="voice-setup")
+        return await self.status()
+
+    async def pause(self) -> dict[str, Any]:
+        """Stop, and keep what is here."""
+        await asyncio.to_thread(self._ask, "paused")
+        await self.close()
+        await asyncio.to_thread(stop_setup, self.root)
+        self._problem = None
+        return await self.status()
+
+    async def pick_voice(self, name: str) -> dict[str, Any]:
+        if name not in manifest()["tts"]["vibevoice"]["voices"]:
+            raise RuntimeHostError("invalid_request", 400, "Kollab has no voice with that name.")
+        try:
+            await asyncio.to_thread(save_speech_preferences, {"vibevoice_voice": name}, self.root)
+        except ValueError as exc:
+            raise RuntimeHostError("invalid_request", 400, str(exc)) from exc
+        return await self.status()
+
+    # --- the engine's own part ---
+
+    async def resume(self) -> None:
+        """The engine starts: go on with a setup that it was busy with when it ended."""
+        if apple_silicon() and await asyncio.to_thread(self._wish) == "yes":
+            await self.start()
+
+    async def close(self) -> None:
+        """End the task. The setup's own process ends a few seconds later, when nobody waits for it any more."""
+        task, self._task = self._task, None
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def _run(self) -> None:
+        while True:
+            self._again.clear()
+            try:
+                await self._bring()
+                await asyncio.to_thread(self._ask, None)
+                return
+            except Exception as exc:
+                logger.warning("Voice setup stopped", exc_info=exc)
+                self._problem = await self._why(exc)
+            if self._problem["kind"] != "internet":
+                return
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._again.wait(), RETRY_S)
+            self._problem = None
+
+    async def _bring(self) -> None:
+        needed, free = await asyncio.to_thread(self._space)
+        if free < needed:
+            raise RuntimeError(DISK_FULL)
+        async with waiting_for_setup(self.root):
+            await self._ensure_runtime(lambda _detail: None)
+            await self._models_loaded()
+
+    async def _models_loaded(self) -> None:
+        """Until the voice service can hear and speak, so that the first talk starts at once."""
+        silent, tried = 0, False
+        while True:
+            try:
+                readiness = map_readiness(await self._client.call("status"))
+                silent = 0
+                if readiness.state == "ready":
+                    return
+                if readiness.state in ("error", "resource_shortage"):
+                    if tried:
+                        raise (RuntimeError if readiness.state == "error" else MemoryError)(readiness.detail)
+                    tried = True  # an error from before this setup, perhaps
+                    await self._client.call("retry")
+            except OSError:  # busy with its models, or gone. A time-out is an OSError.
+                silent += 1
+                if silent > SERVICE_SILENT:
+                    raise RuntimeError("The voice service stopped while it started.") from None
+            await asyncio.sleep(1)
+
+    def _space(self) -> tuple[int, int]:
+        return self._disk()[2], shutil.disk_usage(self.root).free
+
+    async def _why(self, exc: Exception) -> dict[str, Any]:
+        """What the page can say about it, and the button that helps."""
+        detail = str(exc).removeprefix("Voice setup failed: ")
+        if isinstance(exc, MemoryError):
+            return {"kind": "memory", "detail": detail}
+        needed, free = await asyncio.to_thread(self._space)
+        if free < needed:
+            return {"kind": "space", "detail": detail, "needed": needed, "free": free}
+        dropped = DROPPED in detail or await asyncio.to_thread(offline)
+        return {"kind": "internet" if dropped else "other", "detail": detail}

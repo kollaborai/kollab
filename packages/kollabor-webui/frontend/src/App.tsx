@@ -129,6 +129,8 @@ import {
   pluginViewGone,
 } from "@/plugins/surfaces";
 import { useVoiceFace, VoiceRoomProvider } from "./voice/voice-room";
+import { VoiceSetupContext, VoiceSetupRing } from "./voice/setup-ring";
+import { VoiceSetup } from "./voice/voice-setup";
 import { agentName, sessionHeading } from "@/utils/session-display";
 import { reuseIfEqual } from "@/utils/state-snapshot";
 import { createSessionRefreshGate } from "@/utils/session-refresh";
@@ -480,6 +482,7 @@ function RuntimeShell({
         <span className="min-w-0 flex-1 break-words text-sm font-semibold tracking-tight" aria-label={sessionLabel}>
           {sessionLabel}
         </span>
+        <VoiceSetupRing className="shrink-0 pointer-coarse:size-11" />
         <SessionControlsButton onClick={() => setPanelSheetOpen(true)} />
       </ShellHeader>
       <div data-slot="session-background" className="flex min-h-0 flex-1 dark:bg-black">
@@ -1662,6 +1665,16 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     setSettingsOpen(true);
   }, [activeId, activeSession]);
 
+  // The computer has one voice setup. Every screen shows how far it is, and it goes on whatever is open (#2976).
+  const voiceScreen = useRef({ open: () => {}, close: () => {} });
+  voiceScreen.current = { open: () => openSettings({ tab: "voice" }), close: () => setSettingsOpen(false) };
+  const [voiceSetup] = useState(() => new VoiceSetup(api, {
+    open: () => voiceScreen.current.open(),
+    close: () => voiceScreen.current.close(),
+  }));
+  useEffect(() => voiceSetup.watch(), [voiceSetup]);
+  useEffect(() => voiceSetup.settings(settingsOpen), [voiceSetup, settingsOpen]);
+
   const openProperties = (sessionId: string, _tab?: "chat", target?: Session) => {
     const session = target ?? sessions.find((item) => item.session_id === sessionId);
     if (!session?.identity) return;
@@ -1712,6 +1725,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       await refreshAgentPool();
     },
   } : undefined;
+  // The open chat's agent speaks the samples, also when the pool does not list it.
+  const speakerName = activeSession?.identity ?? (nextGem ?? agents[0])?.name;
+  const speaker = agents.find((agent) => agent.name === speakerName);
+  const voiceFace = speakerName ? (
+    <MascotAvatar spot="voice-setup" gem={speakerName} avatar={speaker?.avatar} displayName={speaker?.display_name} caste={speaker?.caste} color={speaker?.color}
+      where={activeSession?.device || activeSession?.workspace} folder={activeSession?.workspace ?? workspacePath.trim()} live animationPriority="active"
+      season="auto" label={agentName(speakerName, speaker?.display_name)} />
+  ) : undefined;
   const settingsAppearance = settingsSession?.identity && settingsAreas.appearance ? {
     agents,
     focus: {
@@ -1818,6 +1839,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   return (
     <PhoneAppSecurityBoundary>
     <GemAppearanceProvider api={api} refreshKey={aliveKey}>
+      <VoiceSetupContext.Provider value={voiceSetup}>
       <AvatarImageProvider api={api}>
       <MediaImageProvider api={api}>
       <MediaViewerProvider>
@@ -1992,6 +2014,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             appearance={settingsAppearance}
             onOpenStudio={settingsMode === "agent" && settingsSession?.identity && !settingsAreas.appearance ? openGemStudio : undefined}
             hub={settingsHub}
+            face={voiceFace}
           />
         ) : null}
         {learnRoute ? <Suspense fallback={null}><LearnDialog route={learnRoute} onNavigate={navigateToLearn} onExit={returnToChat} /></Suspense> : null}
@@ -2003,6 +2026,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           {whatsNewActive ? <WhatsNewPage onExit={returnToChat} /> : null}
           {pluginPage ? <PluginPage pluginId={pluginPage.plugin} pageId={pluginPage.page} onExit={returnToChat} /> : null}
           <div className={whatsNewActive || pluginPage ? "hidden" : "contents"}>
+          {/* An open chat and a room have the ring in their own header. */}
+          {!rooms.active && (!activeSession || activeSession.halted) ? <VoiceSetupRing className="absolute top-2 right-3 z-20" /> : null}
           {welcomeGuideNotice ? (
             <NoticeBar onDismiss={() => setWelcomeGuideNotice(false)}>
               {WELCOME_GUIDE_DISMISSED_NOTICE}
@@ -2263,6 +2288,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       </MediaViewerProvider>
       </MediaImageProvider>
       </AvatarImageProvider>
+      </VoiceSetupContext.Provider>
     </GemAppearanceProvider>
     </PhoneAppSecurityBoundary>
   );

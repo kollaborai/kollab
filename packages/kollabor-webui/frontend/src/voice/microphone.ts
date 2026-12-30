@@ -2,17 +2,19 @@
 import { isActive, needsSpeechModel, type VoiceRoomState } from "./room-state";
 import type { VoiceSessionView } from "./types";
 
-export type MicrophoneLook = "off" | "starting" | "on" | "muted";
+export type MicrophoneLook = "off" | "setup" | "starting" | "on" | "muted";
 
 /** The microphone as the message box draws it. */
 export type Microphone = {
   look: MicrophoneLook;
   /** How much of the first setup is downloaded, 0 to 1. Null spins the ring. */
   share: number | null;
+  /** The setup is paused, or something stopped it. */
+  waits?: boolean;
   /** The person is talking: the glow follows their voice. */
   talking: boolean;
   /** What a press does now. Null while there is nothing to press. */
-  press: { does: "talk" | "mute" | "unmute" | "off"; run: () => void } | null;
+  press: { does: "talk" | "setup" | "mute" | "unmute" | "off"; run: () => void } | null;
   /** The X. Null while voice is off, and where the microphone itself turns voice off. */
   turnOff: (() => void) | null;
   /** How loud the person is right now, 0 to 1. */
