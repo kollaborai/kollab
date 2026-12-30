@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from collections import namedtuple
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -17,10 +18,11 @@ from fastapi import FastAPI
 from kollabor_engine import phone_link, voice_page, voice_setup
 from kollabor_engine.routes import voice as voice_routes
 from kollabor_engine.voice_page import VoicePage
-from kollabor_engine.voice_settings import DEFAULT_PROMPT, VoiceSettingsService
+from kollabor_engine.voice_settings import DEFAULT_PROMPT, PERSONALITY_LINES, VoiceSettingsService
 from kollabor_engine.voice_setup import VoiceSetup
 from kollabor_voice.assets import DROPPED
-from kollabor_voice.speech_settings import load_speech_preferences, save_speech_preferences
+from kollabor_voice.control import manifest
+from kollabor_voice.speech_settings import KOKORO_VOICES, load_speech_preferences, save_speech_preferences
 
 from kollabor_ai.profile_manager import LLMProfile
 from kollabor_ai.prompt_overrides import PromptOverrideStore
@@ -301,6 +303,14 @@ async def test_a_model_that_did_not_come_says_why(web, page, computer, line, det
     async with asyncio.timeout(5):
         while (await until(web, "kokoro", "error"))["problem"]["kind"] != "space":
             await asyncio.sleep(0.01)
+
+
+def test_every_voice_has_a_clip_of_each_way_of_talking():
+    """The page plays files that come with Kollab. Without one, a press on the voice is silent."""
+    tones = Path(__file__).resolve().parents[3] / "packages/kollabor-webui/frontend/src/voice/tones"
+    voices = [*manifest()["tts"]["vibevoice"]["voices"], *KOKORO_VOICES]
+    wanted = {f"{voice.lower()}-{tone}.mp3" for voice in voices for tone in PERSONALITY_LINES}
+    assert {clip.name for clip in tones.glob("*.mp3")} == wanted
 
 
 # --- a voice of one's own ---
