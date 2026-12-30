@@ -79,6 +79,9 @@ a per-user Unix-domain stream socket. `shared-types.md` defines the `KVA1`
   fails explicitly instead of dropping audio.
 - Stream errors are framed with stable `VoiceErrorCode`; no raw samples or
   capability appear in logs.
+- After its final response, the service half-closes its output and discards
+  remaining input until the room closes, for at most one second. This preserves
+  the response when audio is still in flight.
 
 ## ERRORS
 

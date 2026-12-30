@@ -226,7 +226,10 @@ class CrystalStore:
         if not self._path.exists():
             return []
         try:
-            content = self._path.read_text()
+            content = self._path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as e:
+            logger.warning("crystal_store read error: %s", e)
+            raise
         except OSError as e:
             logger.warning("crystal_store read error: %s", e)
             return []

@@ -1,6 +1,6 @@
 {
   "name": "voice prompt settings",
-  "description": "/voice config shows the Voice Prompt section: Instructions with the default spoken-reply prompt, Personality (Max Gen Z) and Reasoning (Off, the fastest)",
+  "description": "/voice config shows the Voice Prompt section: Instructions with the default text, Personality (Max Gen Z) and Reasoning (Off, the fastest)",
   "config": {
     "command": "sh -c 'R=$(pwd); cd \"$(mktemp -d)\" && KOLLAB_NO_HUB=1 exec \"$R/.venv/bin/python\" \"$R/main.py\" --no-daemon'",
     "app_init_sleep": 3,
@@ -50,7 +50,7 @@
     },
     {
       "action": "assert_contains",
-      "pattern": "You are speaking out loud"
+      "pattern": "Say what you did, not how"
     },
     {
       "action": "assert_contains",

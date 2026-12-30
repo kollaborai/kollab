@@ -12,20 +12,15 @@ AGENTS = ROOT / "bundles" / "agents"
 SKILLS = ROOT / "bundles" / "skills"
 LEGACY_ROLES = {
     "coder",
-    "community",
     "creative-writer",
     "data-analyst",
     "default",
     "kollabor",
     "koordinator",
-    "maintainer",
     "native",
-    "pr-shepherd",
-    "release-planner",
     "research",
     "tech-dude",
     "technical-writer",
-    "triager",
 }
 LABELS = (
     "IDENTITY",

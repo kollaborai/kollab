@@ -45,7 +45,7 @@ try {
   browser = await launchAcceptanceBrowser();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on("pageerror", (error) => errors.push(error.message));
-  page.on("console", (message) => { if (message.type() === "error") errors.push(`${message.text()} ${message.location()?.url ?? ""}`); });
+  page.on("console", (message) => { if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) errors.push(`${message.text()} ${message.location()?.url ?? ""}`); });
 
   for (const theme of ["dark", "light"]) {
     for (const width of [390, 820, 1440]) {

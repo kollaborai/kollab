@@ -227,9 +227,8 @@ Engine/WebUI wire format is UTF-8 JSON:
 VoiceEventEnvelope = {
   schema_version: 1,
   event_id: UUIDv4 string,
-  event: "voice.state" | "voice.transcript" | "voice.tool" |
-          "voice.permission" | "voice.metrics" | "voice.error" |
-          "voice.cursor_reset",
+  event: "voice.state" | "voice.transcript" | "voice.metrics" |
+          "voice.error" | "voice.cursor_reset",
   control_session_id: SessionId,
   conversation_session_id: SessionId,
   voice_session_id: VoiceSessionId,
@@ -313,8 +312,8 @@ uses `voice.error` and connection close, never an HTTP response; `provider_error
 `internal_error` 500. `cursor_expired` is an SSE `voice.cursor_reset`, not a
 failed HTTP stream. `duplicate_turn` is a successful idempotent receipt;
 `cancelled` is a normal terminal state. Tool policy outcomes (`command_blocked`,
-`unsafe_syntax`, confirmation states) are `voice.tool`/`voice.permission`
-events, not HTTP errors.
+`unsafe_syntax`, confirmation states) are tool results the agent reads, not HTTP
+errors.
 
 ## BUDGET REF
 

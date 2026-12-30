@@ -688,8 +688,8 @@ def _resolve_system_prompt_path(filename: str) -> Path | None:
 
     Searches in order:
     1. As-is (if absolute path or exists in cwd)
-    2. Local .kollab/agents/default/
-    3. Global ~/.kollab/agents/default/
+    2. Local .kollab/agents/default/ (bare filenames only)
+    3. Global ~/.kollab/agents/default/ (bare filenames only)
 
     Args:
         filename: The filename or path provided by the user
@@ -704,8 +704,8 @@ def _resolve_system_prompt_path(filename: str) -> Path | None:
     if expanded.exists():
         return expanded
 
-    # If it's an absolute path that doesn't exist, don't search further
-    if expanded.is_absolute():
+    # Explicit paths must not fall back to a different file with the same name.
+    if expanded.is_absolute() or os.path.dirname(filename):
         return None
 
     # Get just the filename for searching in directories

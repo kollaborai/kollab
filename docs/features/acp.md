@@ -7,6 +7,14 @@ commands and pinned adapter install guidance are defined in
 configured command, but their support and qualification depend on that command
 and version.
 
+If a built-in adapter is missing when selecting a model, the current model stays
+active. Open Settings > Providers, choose the provider, and press Check Connection,
+then Install to download its adapter.
+
+When a current Claude Code or Codex CLI is already installed, Kollab skips the
+adapter's bundled CLI download. If that CLI is removed or becomes too old,
+Check Connection offers to install the full adapter with its bundled CLI.
+
 ## Qualification status (2026-10-18)
 
 Qualification applies to the adapter and harness versions that were exercised.
@@ -32,7 +40,9 @@ supported-auth positive qualification remains open. See the
 
 Install the harness, log in on this device, and install its ACP adapter using
 the pinned guidance shown by `/llm`. Built-in profiles are `claude-code`
-and `codex-cli`.
+and `codex-cli`. Concurrent requests for the same managed adapter wait for
+the current installation and reuse its executable. A failed installation can be
+retried; different adapters can install independently.
 
 ```sh
 kollab --as claude --llm claude-code --detached

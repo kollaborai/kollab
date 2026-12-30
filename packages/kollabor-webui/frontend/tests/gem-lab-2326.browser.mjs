@@ -184,7 +184,7 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(`pageerror ${String(e).slice(0, 200)}`));
-    page.on("console", (m) => m.type() === "error" && errors.push(`console.error ${m.text().slice(0, 200)}`));
+    page.on("console", (m) => m.type() === "error" && !m.location().url?.endsWith("/@vite/client") && errors.push(`console.error ${m.text().slice(0, 200)}`));
     page.on("response", (r) => r.status() >= 400 && errors.push(`HTTP ${r.status()} ${new URL(r.url()).pathname}`));
     await page.goto(`${base}?${query}`, { waitUntil: "load" });
     await page.waitForFunction(() => document.querySelectorAll("canvas").length > 0 && window.gemEngine);

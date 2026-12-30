@@ -202,6 +202,7 @@ async def test_invited_room_reply_bypasses_role_scope_only(monkeypatch):
         _observe_tool_operation=MagicMock(),
         _refresh_native_tools_after_scope_change=MagicMock(),
         _room_reply=handler,
+        _speak=None,
     )
     bus = MagicMock()
     bus.emit_with_hooks = AsyncMock(return_value={})

@@ -27,7 +27,7 @@ last line prints.
   real DNS, TLS and directory, running the last release's relay. Use it to check
   that a new client still works with what is deployed. Each run leaves three
   throwaway devices (names start `e2e-<tag>-`) in that directory.
-- Model: `OPENROUTER_MODEL` (default `deepseek/deepseek-v4.1-flash-1017`). About six paid
+- Model: `OPENROUTER_MODEL` (default `deepseek/deepseek-v4.1-flash-1214`). About six paid
   turns per run.
 - Every machine runs `approval_mode: trust_all` in its own container HOME, so
   tool calls need no keyboard. Never point this at a real HOME.
