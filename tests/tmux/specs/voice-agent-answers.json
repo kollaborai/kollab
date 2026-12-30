@@ -34,7 +34,7 @@
     },
     {
       "action": "wait_for",
-      "pattern": "Transcript Context",
+      "pattern": "Lines Remembered",
       "timeout": 5
     },
     {

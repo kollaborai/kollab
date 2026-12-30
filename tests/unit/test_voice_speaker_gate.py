@@ -71,7 +71,7 @@ async def test_settings_are_off_by_default_and_saved_for_the_device(plugin, tmp_
     fields = {f["path"]: f for s in voice_sections(plugin) for f in s["fields"]}
     assert not fields["echo_cancellation"]["value"]
     assert not fields["speaker_gate"]["value"]
-    assert fields["speaker_threshold"]["value"] == 0.45
+    assert fields["speaker_threshold"]["value"] == 0.35
     assert (
         fields["voiceprint"]["value"] == "None yet"
         and not fields["voiceprint"]["editable"]

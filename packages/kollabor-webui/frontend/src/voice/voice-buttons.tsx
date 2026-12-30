@@ -51,19 +51,25 @@ export function CrossMark() {
   );
 }
 
-/** Behind the microphone while it listens: it breathes, and follows the voice of whoever talks. */
-function Glow({ talking, level }: Pick<Microphone, "talking" | "level">) {
-  const glow = useRef<HTMLSpanElement>(null);
+/** Gives an element how loud somebody is, as --voice-level, 0 to 1. Without `level` it stays as it is. */
+export function useVoiceLevel(level: (() => number) | null) {
+  const element = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (!talking) return;
+    if (!level) return;
     let frame = 0;
     const draw = () => {
-      glow.current?.style.setProperty("--voice-level", String(level()));
+      element.current?.style.setProperty("--voice-level", String(level()));
       frame = requestAnimationFrame(draw);
     };
     draw();
     return () => cancelAnimationFrame(frame);
-  }, [talking, level]);
+  }, [level]);
+  return element;
+}
+
+/** Behind the microphone while it listens: it breathes, and follows the voice of whoever talks. */
+function Glow({ talking, level }: Pick<Microphone, "talking" | "level">) {
+  const glow = useVoiceLevel(talking ? level : null);
   return <span ref={glow} className="voice-glow" data-talking={talking || undefined} aria-hidden="true" />;
 }
 

@@ -183,23 +183,22 @@
     },
     "voice": {
       "source_files": {
-        "packages/kollabor-webui/frontend/src/styles.css": "759a19d87555cdaa523afc3f31f2a841fb0e010f16a6002a3319e076e921ab01",
-        "packages/kollabor-webui/frontend/src/api.ts": "eaef9ff0a0129dfc5c2571806931e938b51a4ef1b4dfb664d7089a23ef24d6f4",
-        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "2f80613a7ce0b514c5db73f6a32d9d35bde725b42aa491d6c12d750049fb46ca",
-        "kollabor/panels/voice.py": "2e244beb956fb8751511c41ac08f6711294868420ae30e1fbe70c5140b971a9a",
-        "packages/kollabor-webui/frontend/src/components/panels/FormPanel.tsx": "e74c1d71f012c1ac539d1f52fb7c39570e25b7b50d546b1540be436b09f063eb",
-        "kollabor/panels/base.py": "1dfad8e1ea81e8761ca316b9226d88947d0cc7fca75966121f09228069e505f9",
-        "packages/kollabor-webui/frontend/src/components/panels/FieldRenderer.tsx": "831e8824537502cb5dc087b3b8470f1b661d107e4022fc6dd99024d34897e3b0"
+        "packages/kollabor-webui/frontend/src/styles.css": "fbd4272729bcd7bea5708f4b7b67a613142dc37eeed0ca31b1d632687a9cbe9a",
+        "packages/kollabor-webui/frontend/src/api.ts": "e596ee9e0672e600bdcd974f991d2f466da6448d3bc6055fdc4c742ec6d7a12e",
+        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "cd5cc69172632d3dcfef62ee9d66227e0e3858d8cabdf8239a3475efb7a2aec7",
+        "packages/kollabor-webui/frontend/src/components/shell/SettingsShell.tsx": "5ecbf6735c119de64404b8671b172c54bcbc3687cf57af3e418cc921d918de00",
+        "packages/kollabor-webui/frontend/src/components/panels/VoiceSettingsPage.tsx": "542de2ed9ead570fc7880fc0a7b501075136a31bb7cefcdf81104328b50a9825",
+        "packages/kollabor-webui/frontend/src/voice/voice-settings.ts": "e97f83118f454588a4a33bc68dcf615509f270e3e87416ade245a4395e902ec6"
       },
-      "recipe_sha256": "c82d986e5891f4fb498136f9c1a2282c2238fc7ef3432aaa67965cb34e4a4f10",
+      "recipe_sha256": "85398a9b32702f3cca972cab0f7e024df9abdc6f69f493bc36ec26786ee5e53c",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 6252,
-          "sha256": "498d07563ca454cd8dc544a884edf1486301f54b95126b7c411e64751f66e388"
+          "bytes": 25554,
+          "sha256": "1d94522a35264645c1b1f4885aa09ea6ef74e113f00a2c31ae445d3b4b024215"
         }
       },
-      "source_sha": "c6d31ab86ec894b6d6413fc0de9de292a7a16da0"
+      "source_sha": "a0ff92c8c07e1cf01743014e8834e8598d52379e"
     },
     "system-prompts": {
       "source_files": {

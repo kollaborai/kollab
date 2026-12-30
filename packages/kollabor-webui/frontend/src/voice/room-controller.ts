@@ -1,3 +1,4 @@
+import { missingMicrophone } from "./device-microphone";
 import { initialRoomState, isActive, reduceVoiceEvent, type VoiceRoomState } from "./room-state";
 import type { VoiceApi } from "./voice-api";
 import { encodeCursor } from "./voice-api";
@@ -25,7 +26,7 @@ const errorText = (reason: unknown) =>
   (reason instanceof Error ? reason.message : String(reason)).replace(/^\d{3}: /, "");
 
 /** The browser names why it gives no microphone; its message is for programmers and differs per browser. */
-const troubleWith = (reason: unknown): VoiceRoomState["trouble"] => {
+export const troubleWith = (reason: unknown): VoiceRoomState["trouble"] => {
   const name = reason instanceof Error || reason instanceof DOMException ? reason.name : "";
   if (name === "NotAllowedError" || name === "SecurityError") return "blocked";
   return name === "NotFoundError" || name === "OverconstrainedError" ? "missing" : null;
@@ -84,9 +85,15 @@ export class VoiceRoomController {
 
   /** Drop what went wrong: the person goes on typing. */
   forget() {
-    const { state, error, trouble, micError } = this.state;
-    if (!error && !trouble && !micError) return;
-    this.set({ state: isActive(this.state) ? state : "idle", error: null, trouble: null, micError: null });
+    const { state, error, trouble, micError, instead } = this.state;
+    if (!error && !trouble && !micError && !instead) return;
+    this.set({ state: isActive(this.state) ? state : "idle", error: null, trouble: null, micError: null, instead: null });
+  }
+
+  /** The microphone is open. When it is not the picked one, say so. */
+  private hears(epoch: number) {
+    this.set({ micAvailable: true });
+    void missingMicrophone().then((instead) => epoch === this.epoch && this.set({ instead }), () => undefined);
   }
 
   /** Voice cannot start here at all. */
@@ -99,8 +106,7 @@ export class VoiceRoomController {
     this.set({ trouble: "denied" });
   }
 
-  /** `first` runs before the start, as a part of it: what it throws shows like a start that failed. */
-  async start(sessionId: string, threadId: string | null, first?: () => Promise<unknown>) {
+  async start(sessionId: string, threadId: string | null) {
     if (this.view || this.state.state === "starting") return;
     const epoch = ++this.epoch;
     this.set({ ...initialRoomState, state: "starting" });
@@ -108,7 +114,6 @@ export class VoiceRoomController {
       // Capture and audio playback must be unlocked synchronously by the tap.
       this.phoneAudio?.prepare();
       if (this.closing) await this.closing;
-      if (first && epoch === this.epoch) await first();
       if (epoch !== this.epoch) return;
       const creating = this.api.create(sessionId, threadId);
       this.creating = creating;
@@ -126,7 +131,7 @@ export class VoiceRoomController {
         await this.phoneAudio.start(view.voice_session_id, view.generation);
         if (epoch === this.epoch) {
           this.phoneConnected = true;
-          this.set({ micAvailable: true });
+          this.hears(epoch);
         }
         return;
       }
@@ -142,7 +147,7 @@ export class VoiceRoomController {
       await room.connect(ticket.livekit_url, ticket.participant_token);
       if (epoch !== this.epoch) return room.disconnect();
       await room.setMicrophoneEnabled(true);
-      if (epoch === this.epoch) this.set({ micAvailable: true });
+      if (epoch === this.epoch) this.hears(epoch);
     } catch (reason) {
       if (epoch !== this.epoch) return;
       this.set({ state: "error", error: errorText(reason), trouble: troubleWith(reason), retryable: true });

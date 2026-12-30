@@ -6,6 +6,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from kollabor_voice.client import VoiceClient
 
 import plugins.voice_plugin as voice_module
 from kollabor.panels.voice import VoicePanel
@@ -42,6 +43,8 @@ class Service:
 
     async def ensure(self, _update):
         return self.status()
+
+    forget_voiceprint = VoiceClient.forget_voiceprint
 
     async def call(self, op, **params):
         self.calls.append(op)
@@ -123,7 +126,7 @@ def reading(result):
 @pytest.mark.asyncio
 async def test_the_row_offers_what_can_be_done_now(plugin, service):
     panel = await describe(plugin)
-    assert buttons(panel) == {"record_voiceprint": "Record Voiceprint"}
+    assert buttons(panel) == {"record_voiceprint": "Record Your Voice"}
     assert "Voice is off" in row_of(panel)["help"] and "poll" not in panel
     service.speaker["voiceprint"] = dict(SAVED)
     panel = await describe(plugin)
@@ -145,7 +148,7 @@ async def test_record_turns_voice_on_for_the_recording_and_off_after(plugin, ser
     service.finish()
     result = await poll_until(plugin, lambda r: r["message"])
     assert result["ok"] and result["message"].startswith("Voiceprint saved")
-    assert "Speaker Gate" in result["message"]  # it is off, so say how to use it
+    assert "Only My Voice" in result["message"]  # it is off, so say how to use it
     assert "poll" not in result["panel"]
     assert not plugin.requested and service.owner is None  # the microphone is off again
 

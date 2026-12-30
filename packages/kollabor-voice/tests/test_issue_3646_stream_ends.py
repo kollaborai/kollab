@@ -35,7 +35,7 @@ async def exercise_ending(ending):
     service = SimpleNamespace(
         owner={"epoch": 1},
         stt=SimpleNamespace(status=lambda: {"engine": "parakeet", "state": "ready"}),
-        segmenter_factory=Segmenter,
+        new_segmenter=Segmenter,
     )
     ipc = AudioIPC(service)
     if ending == "internal_error":
@@ -43,7 +43,7 @@ async def exercise_ending(ending):
         def fail():
             raise RuntimeError("test failure")
 
-        service.segmenter_factory = fail
+        service.new_segmenter = fail
     request = {"owner_id": "owner", "voice_session_id": "room", "generation": 1, "direction": "stt_input"}
     capability = ipc.mint(request, 1)["capability"]
     server_sock, client_sock = socket.socketpair()
