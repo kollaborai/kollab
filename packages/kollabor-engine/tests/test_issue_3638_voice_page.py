@@ -4,11 +4,13 @@ import asyncio
 import base64
 import json
 import os
+import platform
 import subprocess
 import sys
 import threading
 import time
 from collections import namedtuple
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -19,10 +21,11 @@ from kollabor_engine.routes import voice as voice_routes
 from kollabor_engine.voice_computers import VoiceComputers
 from kollabor_engine.voice_here import HereVoice
 from kollabor_engine.voice_page import VoicePage
-from kollabor_engine.voice_settings import DEFAULT_PROMPT, VoiceSettingsService
+from kollabor_engine.voice_settings import DEFAULT_PROMPT, PERSONALITY_LINES, VoiceSettingsService
 from kollabor_engine.voice_setup import RoomSetup
 from kollabor_voice.assets import DROPPED
-from kollabor_voice.speech_settings import load_speech_preferences, save_speech_preferences
+from kollabor_voice.control import manifest
+from kollabor_voice.speech_settings import KOKORO_VOICES, load_speech_preferences, save_speech_preferences
 
 from kollabor_ai.profile_manager import LLMProfile
 from kollabor_ai.prompt_overrides import PromptOverrideStore
@@ -159,7 +162,8 @@ async def test_the_page_shows_this_computer_and_no_file_paths(web, page, compute
     save_speech_preferences({"speaker_gate": True}, computer.root)
     said = await web.get("/voice/settings")
     state = said.json()
-    assert state["computer"] and state["voiceprint"] is False and state["own_voice"] is None
+    assert state["computer"] and state["system"] == platform.system()
+    assert state["voiceprint"] is False and state["own_voice"] is None
     assert state["voices"]["vibevoice"][0] == "Carter" and len(state["voices"]["kokoro"]) == 28
     assert state["preferences"]["speaker_gate"] is True and state["preferences"]["speaker_threshold"] == 0.35
     assert (state["instructions"], state["personality"], state["reasoning"]) == (DEFAULT_PROMPT, "casual", "chat")
@@ -311,6 +315,14 @@ async def test_a_model_that_did_not_come_says_why(web, page, computer, line, det
     async with asyncio.timeout(5):
         while (await until(web, "kokoro", "error"))["problem"]["kind"] != "space":
             await asyncio.sleep(0.01)
+
+
+def test_every_voice_has_a_clip_of_each_way_of_talking():
+    """The page plays files that come with Kollab. Without one, a press on the voice is silent."""
+    tones = Path(__file__).resolve().parents[3] / "packages/kollabor-webui/frontend/src/voice/tones"
+    voices = [*manifest()["tts"]["vibevoice"]["voices"], *KOKORO_VOICES]
+    wanted = {f"{voice.lower()}-{tone}.mp3" for voice in voices for tone in PERSONALITY_LINES}
+    assert {clip.name for clip in tones.glob("*.mp3")} == wanted
 
 
 # --- a voice of one's own ---

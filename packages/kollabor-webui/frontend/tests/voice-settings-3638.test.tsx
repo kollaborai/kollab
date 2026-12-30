@@ -208,13 +208,39 @@ describe("the voice", () => {
     expect(played).toEqual(["emma.mp3", "emma-neutral.mp3"]);
   });
 
-  it.each([
-    ["Kokoro speaks", saved({ preferences: { ...saved().preferences, tts_engine: "kokoro" }, models: { ...saved().models, kokoro: here(142e6) } })],
-    ["a voice of one's own speaks", saved({ own_voice: "studio" })],
-  ])("plays no way of talking while %s: Kollab has no sound of that", async (_, first) => {
-    const { engine } = await open(first);
+  it("plays Kokoro's voices too, in the picked way of talking", async () => {
+    const preferences = { ...saved().preferences, tts_engine: "kokoro" as const };
+    // The own voice is one of VibeVoice. It says nothing about Kokoro.
+    const { engine } = await open(saved({ preferences, own_voice: "studio", models: { ...saved().models, kokoro: here(142e6) } }));
+    await press("Emma");
+    expect(document.querySelector("button[aria-pressed=true] .voice-bars")?.parentElement?.textContent).toBe("Emma");
+    await press("Neutral");
+    await press("Heart");
+    expect(played).toEqual(["bf_emma-casual.mp3", "bf_emma-neutral.mp3", "af_heart-neutral.mp3"]);
+    expect(engine.calls).toEqual(["bf_emma", "neutral", "af_heart"].map((pick) => (
+      `PUT /voice/settings ${JSON.stringify(pick === "neutral" ? { personality: pick } : { kokoro_voice: pick })}`)));
+  });
+
+  it("shows no sound at Kokoro's Emma while the Emma of VibeVoice still speaks", async () => {
+    const speaking = () => document.querySelector("[aria-label='Agent Voice'] .voice-bars")?.parentElement?.textContent;
+    const { engine } = await open(saved({ models: { ...saved().models, kokoro: here(142e6) } }));
+    await press("Emma");
+    expect(speaking()).toBe("Emma");
+    await press("More for Agent Voice");
+    engine.now = { ...engine.now, preferences: { ...engine.now.preferences, tts_engine: "kokoro" } };
+    await press("Kokoro");
+    expect(text()).toContain("Heart");
+    expect(speaking()).toBeUndefined();
+  });
+
+  it("plays nothing while a voice of one's own speaks: Kollab has no sound of it, and no other voice stands in", async () => {
+    const speak = vi.fn();
+    vi.stubGlobal("speechSynthesis", { cancel: vi.fn(), speak });
+    vi.stubGlobal("SpeechSynthesisUtterance", class {});
+    const { engine } = await open(saved({ own_voice: "studio" }));
     await press("Neutral");
     expect(played).toEqual([]);
+    expect(speak).not.toHaveBeenCalled();
     expect(engine.calls).toEqual(['PUT /voice/settings {"personality":"neutral"}']);
   });
 
