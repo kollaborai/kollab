@@ -124,6 +124,23 @@ class VoiceSettingsService:
         job = "voice" if get_jobs(config)["voice"].use else "default"
         return {"with": pick.name if pick else None, "job": job, "remote": remote, "host": host}
 
+    # --- which computer hears and speaks ---
+
+    def runs_on(self) -> dict[str, str]:
+        """The pick for all of the person's computers: `id` and `name`. Both are empty while Kollab picks (#904)."""
+        saved = self._cfg().get("voice.runs_on")
+        if not isinstance(saved, dict) or not all(isinstance(saved.get(key), str) for key in ("id", "name")):
+            saved = {"id": "", "name": ""}
+        return {key: saved[key] for key in ("id", "name")}
+
+    def save_runs_on(self, choice: Any) -> None:
+        if not isinstance(choice, dict) or set(choice) != {"id", "name"} or not all(
+            isinstance(value, str) and len(value) <= 128 for value in choice.values()
+        ):
+            raise invalid("Pick one of your computers.")
+        if not self._cfg().save_key("voice.runs_on", choice, save_target="global"):
+            raise RuntimeHostError("runtime_unavailable", 503, "Kollab could not save this.")
+
     # --- how the agent talks ---
 
     @staticmethod
