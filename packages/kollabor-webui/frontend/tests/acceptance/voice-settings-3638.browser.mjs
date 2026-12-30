@@ -217,6 +217,8 @@ try {
       await page.getByLabel("Speed").waitFor();
       await shoot("4-kokoro", button("Heart"));
       await button("Nova").click();
+      // Its own clip, and it really plays.
+      await page.waitForFunction(() => { const { src, currentTime } = document.querySelector("audio"); return src.includes("af_nova-casual") && currentTime > 0; });
       await button("VibeVoice", voice).click();
       await button("Carter").waitFor();
       await asked('PUT settings {"kokoro_voice":"af_nova"}', 'POST models/vibevoice {"use":true}');
@@ -232,7 +234,7 @@ try {
 
       // The microphone: a browser says the names after the first Test. The pick is this device's own.
       const microphone = setting("Microphone");
-      await microphone.getByText(size.touch ? "The one your" : "The one your Mac uses").waitFor();
+      await microphone.getByText("The one your Mac uses").waitFor();
       await button("More for Microphone").click();
       await button("Test").click();
       await page.getByText("Say something.").waitFor();
@@ -255,7 +257,7 @@ try {
       await page.getByText("The microphone is blocked.").waitFor();
       await shoot("7-microphone-blocked", button("Allow Microphone"));
       await page.evaluate(() => { window.__voice.blocked = false; });
-      await button(/Same as This Mac/).or(page.getByRole("button", { name: /^Same as This Mac/ })).first().click();
+      await page.getByRole("button", { name: /^Same as This Mac/ }).click();
       await button("More for Microphone").click();
       await asked("listens pods");
 

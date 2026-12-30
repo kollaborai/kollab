@@ -27,7 +27,7 @@ import { CARD, Choice, Detail, FIELD, FIT, NOTE, Segments } from "./VoiceParts";
 
 type Page = ReturnType<typeof useVoiceSettings> & { settings: VoiceSettings; phone: boolean };
 
-/** What each voice says in each way of talking. The files come with Kollab. */
+/** What each voice says in each way of talking. The files come with Kollab, and Kokoro's are named like its voices: "bf_emma". */
 const TONE_SOUNDS = import.meta.glob<string>("../../voice/tones/*.mp3", { eager: true, query: "?url", import: "default" });
 const toneSound = (voice: string, tone: Tone) => TONE_SOUNDS[`../../voice/tones/${voice.toLowerCase()}-${tone}.mp3`];
 
@@ -560,7 +560,8 @@ export default function VoiceSettingsPage({ api, runsOn, onNetwork, onProviders 
   const kokoro = preferences?.tts_engine === "kokoro";
   const say = (tone: Tone) => {
     void save("talk", { personality: tone });
-    const url = !server && !kokoro && !own_voice && toneSound(preferences.vibevoice_voice, tone);
+    // No clip of a server's voice or of one's own can come with Kollab, and another voice would not be the one that was picked.
+    const url = server ? null : kokoro ? toneSound(preferences.kokoro_voice, tone) : own_voice ? null : toneSound(preferences.vibevoice_voice, tone);
     if (url) void play(tone, url);
   };
   return (
@@ -579,13 +580,12 @@ export default function VoiceSettingsPage({ api, runsOn, onNetwork, onProviders 
         <VoiceNames
           names={kokoro ? settings.voices.kokoro.map(kokoroName) : settings.voices.vibevoice}
           picked={kokoro ? kokoroName(preferences.kokoro_voice) : own_voice ? null : preferences.vibevoice_voice}
-          playing={kokoro ? null : playing}
-          sounds={!kokoro}
+          playing={kokoro ? settings.voices.kokoro.filter((id) => id === playing).map(kokoroName)[0] ?? null : playing}
           onPick={(name) => {
-            if (kokoro) return void save("voice", { kokoro_voice: settings.voices.kokoro.find((id) => kokoroName(id) === name) });
-            void save("voice", { vibevoice_voice: name });
-            const voice = VOICES.find((it) => it.name === name);
-            if (voice) void play(name, voice.url);
+            const id = kokoro ? settings.voices.kokoro.find((it) => kokoroName(it) === name) : undefined;
+            void save("voice", id ? { kokoro_voice: id } : { vibevoice_voice: name });
+            const url = id ? toneSound(id, personality) : VOICES.find((it) => it.name === name)?.url;
+            if (url) void play(id ?? name, url); // both have an Emma
           }}
           className="grid-cols-[repeat(auto-fill,minmax(6.75rem,1fr))]"
         />

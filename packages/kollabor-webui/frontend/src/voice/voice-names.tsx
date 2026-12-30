@@ -36,12 +36,11 @@ export function useSound() {
   return { playing, failed, play, element: <audio ref={sound} onEnded={() => setPlaying(null)} /> };
 }
 
-/** The names of the voices. A voice with a sound says its line when it is pressed. */
-export function VoiceNames({ names, picked, playing, sounds = true, onPick, className }: {
+/** The names of the voices. A voice says its line when it is pressed. */
+export function VoiceNames({ names, picked, playing, onPick, className }: {
   names: readonly string[];
   picked: string | null;
   playing: string | null;
-  sounds?: boolean;
   onPick: (name: string) => void;
   className?: string;
 }) {
@@ -62,8 +61,7 @@ export function VoiceNames({ names, picked, playing, sounds = true, onPick, clas
           >
             {playing === name ? <span className="voice-bars text-highlight" aria-hidden="true"><i /><i /><i /></span>
               : yours ? <TickCircleFilled className="text-highlight size-4.5" aria-hidden="true" />
-              : sounds ? <PlayCircleFilled className="size-4.5" aria-hidden="true" />
-              : <Unpicked />}
+              : <PlayCircleFilled className="size-4.5" aria-hidden="true" />}
             {name}
           </button>
         );

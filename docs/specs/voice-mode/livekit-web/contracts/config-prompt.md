@@ -31,6 +31,10 @@ PUT    /voice/settings/prompt         JSON VoicePrompt -> VoicePrompt
 ```text
 VoicePageState = {
   computer: string,
+  system: string,                       # what it runs on: "Darwin" is a Mac, "Linux", "Windows"
+  here: boolean,                        # it is the computer of this Engine
+  picked: boolean,                      # by the person, and not by Kollab
+  away: string | null,                  # why it does not answer; then preferences, voices and models are missing
   preferences: {
     stt_engine: "parakeet" | "whisper", tts_engine: "vibevoice" | "kokoro",
     vibevoice_voice: string, vibevoice_steps: 1..20, vibevoice_cfg: 1..3,
