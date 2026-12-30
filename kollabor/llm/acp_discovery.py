@@ -25,6 +25,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any, Iterable
 
+from kollabor.llm import executable_resolution
 from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
 from kollabor_ai.acp_options import find_option, option_values
 
@@ -613,6 +614,9 @@ def launch_fingerprint(profile: Any) -> str:
                 for key, value in dict(getattr(profile, "env", None) or {}).items()
             },
             "passed": {item: os.environ.get(item) for item in pass_env},
+            # Include the discovered PATH only in the digest: once background
+            # capture settles, cached rows must be checked against the new CLI.
+            "search_path": executable_resolution.search_path(),
         }
     except Exception:  # noqa: BLE001 -- an odd profile still gets a stable key
         payload = {"name": _name(profile)}
@@ -699,6 +703,8 @@ def warm_in_background(
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
+    if force:
+        executable_resolution.invalidate()
     wanted = {
         _warm_key(scope, _name(profile)): (_name(profile), profile)
         for profile in profiles
@@ -830,3 +836,20 @@ async def stop_warming() -> None:
             stopping.append(entry.task)
     if stopping:
         await asyncio.gather(*stopping, return_exceptions=True)
+
+
+async def harness_availability() -> dict[str, str]:
+    """Inspect installable adapter paths without starting an adapter or a CLI."""
+    def inspect_paths() -> dict[str, str]:
+        executable_resolution.search_path()
+        complete = executable_resolution.capture_complete()
+        result: dict[str, str] = {}
+        for key, definition in ACPProfile.BUILTIN_PROFILES.items():
+            if not definition.get("install"):
+                continue
+            profile = ACPProfile.builtin(key)
+            found = profile._find_program(profile._read_cache())
+            result[key] = "available" if found else "missing" if complete else "unknown"
+        return result
+
+    return await asyncio.to_thread(inspect_paths)
