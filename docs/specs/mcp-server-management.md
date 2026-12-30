@@ -605,7 +605,8 @@ The existing trajectory refresh boundary remains `turn_complete`/`error`.
 
 - Make REST CRUD use the shared store and full config shape.
 - Add session reload endpoint and typed WebUI API methods.
-- Add current assistant-ui Add/Edit/Delete flow to `SessionPanel`.
+- Extend the existing assistant-ui Add/Edit/Delete controls in `SessionPanel`
+  with the full config shape and active-session reload.
 - Keep MCP management in the current assistant-ui.
 
 ### phase 5: reporting and identity
