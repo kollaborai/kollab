@@ -29,7 +29,7 @@ it("uses computer instead of Mac in desktop microphone and Runs On labels", asyn
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   roots.push(root);
   await act(async () => root.render(
-    <VoiceSettingsPage api={api as unknown as EngineApi} models={false} onModels={() => undefined} onProviders={() => undefined} />,
+    <VoiceSettingsPage api={api as unknown as EngineApi} runsOn={false} onNetwork={() => undefined} onProviders={() => undefined} />,
   ));
   expect(document.body.textContent).toContain("Linux workstationthis computer");
   expect(document.body.textContent).not.toContain("Mac");

@@ -11,10 +11,11 @@ METHOD = "agent_settings"
 READ_OPERATIONS = frozenset(
     {"access", "definition", "tools", "skills", "profiles", "types", "type", "type_versions", "read_panel", "resource"}
 )
+# "voice" asks and changes: voice_here.answer knows which is which.
 WRITE_OPERATIONS = frozenset(
     {"save_prompt", "save_definition", "create_type", "save_type", "restore_type", "save_panel", "session_profile"}
 )
-OPERATIONS = READ_OPERATIONS | WRITE_OPERATIONS
+OPERATIONS = READ_OPERATIONS | WRITE_OPERATIONS | {"voice"}
 
 
 _TEMPLATE_TAG = re.compile(r"<trender\b[^>]*?(?:/>|>.*?</trender\s*>)", re.IGNORECASE | re.DOTALL)
@@ -49,7 +50,7 @@ async def run_operation(
     writable = open_trust and remote_edits_allowed()
     if operation == "access":
         return {"remote_edits": writable}
-    if operation in {"resource", "read_panel"} and not open_trust:
+    if operation in {"resource", "read_panel", "voice"} and not open_trust:
         raise HTTPException(403, "Open network trust is required to inspect device settings")
     if operation in WRITE_OPERATIONS and not writable:
         raise HTTPException(403, "Remote settings editing is disabled on this device")
@@ -68,6 +69,10 @@ async def run_operation(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
         return profile.to_dict()
+    if operation == "voice":
+        from .voice_here import answer
+
+        return await answer(data, writable=writable)
     if operation == "resource":
         from .device_settings_resources import call_device_resource
 
