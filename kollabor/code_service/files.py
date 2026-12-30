@@ -641,6 +641,8 @@ def read_file(workspace: str, params: dict[str, Any], settings: CodeSettings | N
         cfg.follow_symlinks and os.path.normcase(lexical).startswith(bases)
     ):
         return _outside()
+    if any(ALWAYS_HIDDEN in os.path.normcase(p).split(os.sep) for p in (full, lexical)):
+        return _fail(403, "permission_denied", "Permission denied.")
     if not os.path.exists(full):
         return _fail(404, "not_found", "File not found.")
     if not os.path.isfile(full):
@@ -942,7 +944,9 @@ def _openable(base: str, bases: tuple[str, ...], name: str, cfg: CodeSettings) -
     ):
         return None
     ext = _extension(os.path.basename(full)).lower()
-    if ALWAYS_HIDDEN in full.split(os.sep) or (ext in BINARY_EXTENSIONS and ext not in ALLOWED_EXTENSIONS):
+    if any(ALWAYS_HIDDEN in os.path.normcase(p).split(os.sep) for p in (full, lexical)) or (
+        ext in BINARY_EXTENSIONS and ext not in ALLOWED_EXTENSIONS
+    ):
         return None
     try:
         if not os.path.isfile(full) or os.path.getsize(full) > cfg.max_file_kb * 1024:
