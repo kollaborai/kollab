@@ -74,6 +74,10 @@ function pretend({ snapshot, setup, settings }) {
     tone.start();
     return out.stream;
   };
+  // The page ends a microphone test after ten seconds. Not here: on a busy computer the press on Stop comes later than that,
+  // and then it starts the next test.
+  const later = window.setTimeout.bind(window);
+  window.setTimeout = (run, ms, ...rest) => (ms === 10_000 ? 0 : later(run, ms, ...rest));
   // The web UI's page policy (server.py): scripts come from its own files. The pretend server has no policy.
   const addModule = AudioWorklet.prototype.addModule;
   AudioWorklet.prototype.addModule = function (url, options) {
