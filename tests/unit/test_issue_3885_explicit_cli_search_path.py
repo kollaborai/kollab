@@ -1,6 +1,5 @@
 """An explicit CLI search path is isolated from the user's login shell."""
 
-from pathlib import Path
 
 from kollabor.llm import adapter_cli, executable_resolution
 
