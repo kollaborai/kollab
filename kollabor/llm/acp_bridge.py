@@ -1621,6 +1621,9 @@ class ACPRunner:
         )
         if first:
             self._queue._queue.appendleft(admission)
+            self._queue._unfinished_tasks += 1
+            self._queue._finished.clear()
+            self._queue._wakeup_next(self._queue._getters)
         else:
             try:
                 self._queue.put_nowait(admission)

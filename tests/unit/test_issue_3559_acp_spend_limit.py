@@ -135,6 +135,24 @@ async def test_send_now_waits_at_the_limit_too(running):
 
 
 @pytest.mark.asyncio
+async def test_a_cut_turn_keeps_queue_accounting_when_cancelled(chat):
+    queued = [chat.send(f"waiting-{number}") for number in range(chat.runner._queue.maxsize)]
+    continuation = chat.runner.admit(
+        "Continue where you stopped.",
+        request_id="spend-limit-test",
+        source="spend_limit",
+        first=True,
+    )
+    assert chat.runner._queue.qsize() == chat.runner._queue.maxsize + 1
+    assert chat.runner.cancel_queued(continuation.request_id)
+    assert continuation.future.cancelled()
+    assert chat.runner._queue._unfinished_tasks == chat.runner._queue.maxsize
+    for admission in queued:
+        assert chat.runner.cancel_queued(admission.request_id)
+    assert chat.runner._queue._unfinished_tasks == 0
+
+
+@pytest.mark.asyncio
 async def test_a_cut_turn_goes_on_before_a_full_queue(chat):
     chat.stats.update(total_cost_usd=1, cut_by_spend_limit=1)
     for number in range(chat.runner._queue.maxsize):
