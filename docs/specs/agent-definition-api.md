@@ -32,6 +32,11 @@ their next turn; active skills that remain available stay active.
 
 ## Contract
 
+Startup prompt agent directories contain names and descriptions, not each role's
+skill catalog. Active instructions and inactive skill discovery for the current
+agent remain in its prompt. The existing authenticated bundle and skill catalog
+reads below provide on-demand discovery without changing authorization.
+
 An `agent.json` may provide string `display_name` and `division` fields. The
 agent manager carries them through its runtime objects and metadata cache; a
 missing or empty display name falls back to the title-cased bundle ID and a
