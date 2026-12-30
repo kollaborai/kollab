@@ -77,7 +77,10 @@ import { PhoneLinkPanel } from "./PhoneLinkPanel";
 import { BiometricSettingsPanel } from "./BiometricSettings";
 import { NotificationSettingsPanel } from "./NotificationSettings";
 import { CronJobsPanel } from "./CronJobsPanel";
+import type { VoiceFace } from "./VoiceSetupPage";
 import { WizardSteps, wizardValues } from "./WizardSteps";
+import { useVoiceSetup } from "@/voice/setup-ring";
+import { setupPending } from "@/voice/voice-setup";
 import {
   PANEL_NAME,
   SETTINGS_TABS,
@@ -95,6 +98,7 @@ const AgentAppearance = lazy(() =>
   import("@/components/gems/GemStudio").then((module) => ({ default: module.AgentAppearance })),
 );
 const Providers = lazy(() => import("./Providers").then((module) => ({ default: module.Providers })));
+const VoiceSetupPage = lazy(() => import("./VoiceSetupPage"));
 
 const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }>> = {
   "agent-types": UserTagFilled,
@@ -265,6 +269,7 @@ export function PanelHost({
   appearance,
   onOpenStudio,
   hub,
+  face,
 }: {
   api: EngineApi;
   session: Session;
@@ -293,6 +298,8 @@ export function PanelHost({
   appearance?: { agents: readonly AgentPoolEntry[]; focus: StudioFocus; onOpenStudio?: () => void };
   onOpenStudio?: () => void;
   hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
+  /** Who shows how a voice sounds. */
+  face?: VoiceFace;
 }) {
   const isMobile = useIsMobile();
   const sessionId = session.session_id;
@@ -430,12 +437,17 @@ export function PanelHost({
     [api, sessionId, patchTab],
   );
 
+  // Voice shows its first setup until that is done and closed (#2976). It is about the computer behind this page.
+  const voice = useVoiceSetup();
+  const setsUpVoice = !session.device && (voice.page || setupPending(voice.status));
+  const showsVoiceSetup = tab === "voice" && setsUpVoice;
+
   // Fetch a tab the first time it is shown.
   useEffect(() => {
-    if (open && isDaemonPanel(tab) && tabs[tab].status === "idle") {
+    if (open && isDaemonPanel(tab) && !showsVoiceSetup && tabs[tab].status === "idle") {
       void loadRoot(tab);
     }
-  }, [open, tab, tabs, loadRoot]);
+  }, [open, tab, tabs, loadRoot, showsVoiceSetup]);
 
   // Closing drops everything: drafts, join codes, polls, in-flight answers.
   useEffect(() => {
@@ -1082,6 +1094,7 @@ export function PanelHost({
       : item.id !== "session" && (
         sessionId ||
         sessionlessTabs(!!session.workspace).includes(item.id) ||
+        (item.id === "voice" && setsUpVoice) ||
         (storePhoneApp && !session.device && item.id === "phonelink")
       ),
   ).map((item) => ({
@@ -1106,6 +1119,8 @@ export function PanelHost({
     <BiometricSettingsPanel />
   ) : selectedAppArea === "agent-types" ? (
     <AgentTypes readOnly={remoteReadOnly} api={settingsApi} workspace={session.workspace ?? ""} />
+  ) : selectedAppArea === "voice" && setsUpVoice ? (
+    <Suspense fallback={null}><VoiceSetupPage face={face} onClose={() => handleOpenChange(false)} /></Suspense>
   ) : selectedAppArea === "providers" ? (
     <Suspense fallback={null}><Providers api={api} remote={!!session.device} readOnly={remoteReadOnly} onProfilesChanged={onProfilesChanged} addProviderRequest={!session.device && intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
   ) : selectedAppArea === "prompts" ? (
