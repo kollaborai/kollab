@@ -330,6 +330,9 @@ export class DemoTransport {
     if (path === "/agents/appearance") return jsonResponse(demoFixture.boot.agentAppearance);
     // No installed mascot library in the sample workspace (#2628 added the route).
     if (path === "/agents/mascots") return jsonResponse({ catalogRevision: "demo", items: [], errors: [] });
+    // Voice is on the sample computer: the microphone says that this is a demo and offers no download.
+    if (path === "/voice/setup")
+      return jsonResponse({ state: "ready", problem: null, downloaded: 1, total: 1, seconds_left: null, parts: {}, computer: "", voice: "Carter" });
     // The sample computer is not halted.
     if (path === "/network/halt/connect-halt")
       return jsonResponse({ panel: "connect-halt", title: "Halt and Resume", kind: "picker", rows: [] });
