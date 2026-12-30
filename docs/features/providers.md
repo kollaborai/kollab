@@ -25,7 +25,9 @@ Removal also clears the saved provider and its stored key from personal settings
 and the current project's provider settings. If a settings file cannot be
 updated, removal reports a failure.
 
-Select **Add Provider** to open the three steps:
+Select **Add Provider** to open the three steps. When adapter availability is
+unknown, the dialog stays open and offers Install only after a supported adapter
+is confirmed missing:
 
 1. **Provider**: choose an available harness, direct connection, or custom
    endpoint. Harnesses include Claude Code, Codex, OpenCode, Antigravity CLI,
