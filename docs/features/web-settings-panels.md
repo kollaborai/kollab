@@ -8,6 +8,8 @@ Settings rows, selected choices, and list boxes use theme-aware foreground shade
 Successful panel actions and the Session connected indicator use the theme highlight; failed actions show an error color.
 Tabs are plain words; a line in the theme highlight color marks the active one.
 
+The gear at the bottom of the session model picker opens **Providers** directly. Opening it does not change the session model or provider.
+
 ## App Settings areas
 
 | Area | What it is | Where a change goes |

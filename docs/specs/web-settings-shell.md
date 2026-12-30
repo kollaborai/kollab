@@ -13,7 +13,7 @@ Give Settings a compact left menu with one filled icon per real area and a visib
 Do not add areas without implemented content. Agent Settings remains limited to its existing Appearance and Session areas. Agent type editing, context meter, model picker, AppSidebar, and SessionPanel are outside this change.
 
 ## What people see
-Desktop Settings places the title and scope switch above a vertical area menu, with the selected area's title and content beside it. On a phone, Settings opens to the area list; choosing an item opens its content, and Back returns to the list. Setup step one presents providers as a selectable list with provider marks. Session presents profiles as one-tap choices.
+Desktop Settings places the title and scope switch above a vertical area menu, with the selected area's title and content beside it. A shortcut from the session model picker opens Providers directly, including on a phone. On a phone, Settings otherwise opens to the area list; choosing an item opens its content, and Back returns to the list. Setup step one presents providers as a selectable list with provider marks. Session presents profiles as one-tap choices.
 
 ## Contract
 The shared `SettingsShell` owns the area menu and the phone menu/content transition. `panel-model.ts` owns the area ids, labels, icons, and existing panel mappings. `PanelHost.tsx` maps selected areas to the existing daemon panels and local surfaces; it does not introduce another save or state path. Long provider option labels render as direct choices in `FieldRenderer.tsx`; session profile choices remain controlled by `SessionSettings.tsx` and apply through the existing session API.

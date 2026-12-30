@@ -197,14 +197,14 @@ function useMember(api: EngineApi, member: RoomMember, sessions: Session[]) {
 
 export function RoomChat({
   api, room, sessions, agents, liveAgents, network, onActivity, onUpdate, onClose, onForget, onSelect,
-  profiles, refreshSignal, onSessionUpdated, onOpenSettings, renderViews, SessionButton,
+  profiles, refreshSignal, onSessionUpdated, onOpenSettings, onManageProviders, renderViews, SessionButton,
 }: RoomActions & {
   api: EngineApi; room: Room; sessions: Session[]; agents: AgentPoolEntry[];
   liveAgents: LiveAgent[]; network: AgentNetwork;
   onActivity: (activity: RoomActivity | undefined) => void;
   onClose: () => void; onSelect: (id: string) => void;
   profiles: Profile[]; refreshSignal: number;
-  onSessionUpdated: (session: Session) => void; onOpenSettings: (session: Session) => void;
+  onSessionUpdated: (session: Session) => void; onOpenSettings: (session: Session) => void; onManageProviders: () => void;
   renderViews: (target: Session, view: SessionView, setView: (view: SessionView) => void) => ReactNode;
   SessionButton: ComponentType<{ onClick: () => void }>;
 }) {
@@ -471,6 +471,7 @@ export function RoomChat({
         view={shown} onViewChange={setView} refreshSignal={refreshSignal}
         sheetOpen={sheet} onSheetOpenChange={setSheet} status={status} onStatus={setStatus}
         onOpenSettings={() => onOpenSettings(target)}
+        onManageProviders={onManageProviders}
         onSessionUpdated={(session) => {
           if (!matchesMember(session, room.members[selected])) return;
           peers[selected].setAttached(session);

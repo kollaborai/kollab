@@ -545,6 +545,7 @@ function RuntimeShell({
           onStatus={setStatus}
           onSessionUpdated={onSessionUpdated}
           onOpenSettings={() => onOpenSettings()}
+          onManageProviders={() => onOpenSettings({ tab: "providers" })}
           onHistoryCleared={onHistoryCleared}
           todo={todo}
           view={view}
@@ -2166,6 +2167,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
                 onClose={returnToChat} onUpdate={rooms.update} onForget={rooms.forget}
                 profiles={profiles} refreshSignal={refreshSignal} SessionButton={SessionControlsButton}
                 onSessionUpdated={handleSessionUpdated} onOpenSettings={(target) => openProperties(target.session_id, "chat", target)}
+                onManageProviders={() => openSettings({ tab: "providers" })}
                 onSelect={(id) => { returnToChat(); setSessionView("chat"); void selectSession(id); }}
                 renderViews={(target, shown, setView) => {
                   const agent = liveAgentOf(target, liveAgents);
