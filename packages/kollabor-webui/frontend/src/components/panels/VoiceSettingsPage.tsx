@@ -593,7 +593,17 @@ export default function VoiceSettingsPage({ api, models, onModels, onProviders }
   const say = (tone: Tone) => {
     void save("talk", { personality: tone });
     const url = !kokoro && !own_voice && toneSound(preferences.vibevoice_voice, tone);
-    if (url) void play(tone, url);
+    if (url) {
+      void play(tone, url);
+    } else if ("speechSynthesis" in window) {
+      // Kokoro and a custom voice have no bundled tone clips. Read the example
+      // aloud on this device so choosing a style still has an audible result.
+      const example = TONES.find(([name]) => name === tone)?.[2];
+      if (example) {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(example));
+      }
+    }
   };
   return (
     <div className="@container flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-2.5 pb-6 sm:px-6">
