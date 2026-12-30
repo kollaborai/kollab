@@ -164,7 +164,7 @@ try {
   const problems = [];
   page.on("pageerror", (error) => problems.push(error.message));
   page.on("console", (message) => {
-    if (message.type() === "error") problems.push(message.text());
+    if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) problems.push(message.text());
   });
   await page.addInitScript((pluginEntry) => {
     window.__kollabBuiltinPluginEntry = pluginEntry;

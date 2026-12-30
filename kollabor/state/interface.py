@@ -55,6 +55,23 @@ class ProfileActivationError(ValueError):
         super().__init__(message)
 
 
+class AdapterNotFoundError(ValueError):
+    """A built-in adapter needs installation before a profile can start."""
+
+    ERROR_CODE = "adapter_not_found"
+
+    def __init__(self, *, adapter: str, profile: str, restored: bool = True) -> None:
+        self.restored = restored
+        self.adapter = adapter
+        self.profile = profile
+        self.guidance = (
+            f"{profile} needs one download before an agent can use it. Open Settings > Providers, "
+            f"choose {profile}, and press Check Connection, then Install."
+            + ("" if restored else " The previous harness could not be restarted and none is running.")
+        )
+        super().__init__(self.guidance)
+
+
 def offer_failure(result: Any = None) -> dict[str, str]:
     """A failed join-code offer, keeping a refusal ``reason`` a person can act on.
 

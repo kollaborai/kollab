@@ -203,6 +203,29 @@ Thumbs.db
 
 # Kollab tool directory
 .kollab/
+!/.kollab/
+/.kollab/*
+!/.kollab/agents/
+!/.kollab/skills/
+!/.kollab/rosters/
+!/.kollab/teams/
+/.kollab/agents/*
+/.kollab/skills/*
+/.kollab/rosters/*
+/.kollab/teams/*
+!/.kollab/agents/community/
+!/.kollab/agents/maintainer/
+!/.kollab/agents/pr-shepherd/
+!/.kollab/agents/release-planner/
+!/.kollab/agents/triager/
+!/.kollab/skills/oss-maintainers/
+!/.kollab/skills/backlog-health/
+!/.kollab/skills/github-triage/
+!/.kollab/skills/pr-shepherding/
+!/.kollab/skills/release-planning/
+!/.kollab/skills/community-care/
+!/.kollab/rosters/oss-crew.json
+!/.kollab/teams/open-source.json
 *.bak
 *.deleted
 

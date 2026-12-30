@@ -182,10 +182,22 @@ class AudioIPC:
                     kva.ERROR, code="internal_error", message="Audio stream failed"
                 )
         finally:
-            self.streams.discard(task)
-            writer.close()
-            with contextlib.suppress(Exception):
-                await writer.wait_closed()
+            # Keep the read side open briefly after the final response. Closing
+            # both sides while the room is still writing can discard that response.
+            try:
+                if not task.cancelling():
+                    with contextlib.suppress(ConnectionError, OSError, TimeoutError):
+                        async with asyncio.timeout(1):
+                            if writer.can_write_eof():
+                                writer.write_eof()
+                                await writer.drain()
+                                while await reader.read(65536):
+                                    pass
+            finally:
+                writer.close()
+                self.streams.discard(task)
+                with contextlib.suppress(Exception):
+                    await writer.wait_closed()
 
     def can_hear(self):
         stt = self.service.stt

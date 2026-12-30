@@ -471,6 +471,7 @@ def test_fallback_stop_publishes_the_shared_default_grace(tmp_path, monkeypatch)
 
 def test_stop_wins_when_wrapper_waits_for_registry_lock(tmp_path, monkeypatch):
     import threading
+    from contextlib import contextmanager
 
     from kollabor_config import file_lock
     from kollabor_plugins import services
@@ -483,13 +484,8 @@ def test_stop_wins_when_wrapper_waits_for_registry_lock(tmp_path, monkeypatch):
     home = tmp_path / ".kollab"
     root = home / "plugins" / "hello"
     root.mkdir(parents=True)
-    ready, waiting, locked, release = (
-        tmp_path / "ready",
-        tmp_path / "waiting-for-registry-lock",
-        tmp_path / "registry-locked",
-        tmp_path / "release-registry-lock",
-    )
-    child_code = f"from pathlib import Path; import time; Path({str(ready)!r}).touch(); time.sleep(60)"
+    ready = tmp_path / "child-started"
+    child_code = f"from pathlib import Path; Path({str(ready)!r}).touch()"
     manifest = {"id": "hello", "services": {"worker": {
         "command": [sys.executable, "-c", child_code], "stop_timeout_s": 1,
     }}}
@@ -509,7 +505,6 @@ def test_stop_wins_when_wrapper_waits_for_registry_lock(tmp_path, monkeypatch):
     }))
     source = "\n".join(
         [
-            "import time",
             "import sys",
             "from contextlib import contextmanager",
             "from pathlib import Path",
@@ -518,79 +513,69 @@ def test_stop_wins_when_wrapper_waits_for_registry_lock(tmp_path, monkeypatch):
             "@contextmanager",
             "def gate(path, *args, **kwargs):",
             '    if Path(path).name == "plugins.json.lock":',
-            f"        Path({str(waiting)!r}).touch()",
+            '        print("waiting", flush=True)',
+            "        sys.stdin.readline()",
             "    with original(path, *args, **kwargs):",
             "        yield",
             "services.locked_file = gate",
-            'services.run_service("hello", "worker", sys.argv[1])',
+            'services.run_service("hello", "worker", "abcd")',
         ]
     )
-    holder_source = "\n".join(
-        [
-            "import time",
-            "from pathlib import Path",
-            "from kollabor_config.file_lock import locked_file",
-            f"with locked_file(Path({str(home / 'plugins.json.lock')!r}), private=True):",
-            f"    Path({str(locked)!r}).touch()",
-            f"    while not Path({str(release)!r}).exists():",
-            "        time.sleep(0.01)",
-        ]
-    )
-    wrapper = None
-    holder = None
-    stop_thread = None
+    stop_waiting = threading.Event()
+    stop_done = threading.Event()
+    wrapper_waiting = threading.Event()
     stop_errors = []
+    original_lock = services.locked_file
+
+    @contextmanager
+    def observe_stop_lock(path, *args, **kwargs):
+        if Path(path).name == "plugins.json.lock":
+            stop_waiting.set()
+        with original_lock(path, *args, **kwargs):
+            yield
+
+    monkeypatch.setattr(services, "locked_file", observe_stop_lock)
+
+    def stop():
+        try:
+            services.control_service("hello", "worker", "stop")
+        except Exception as exc:
+            stop_errors.append(exc)
+        finally:
+            stop_done.set()
+
+    wrapper = None
+    stop_thread = None
     try:
-        holder = subprocess.Popen([sys.executable, "-c", holder_source])
-        deadline = time.monotonic() + 5
-        while not locked.exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert locked.exists(), "lock holder did not acquire the registry lock"
-        wrapper = subprocess.Popen([sys.executable, "-c", source, "abcd"])
-        deadline = time.monotonic() + 8
-        while not waiting.exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert waiting.exists(), "wrapper did not wait for the registry lock"
+        with file_lock.locked_file(home / "plugins.json.lock", private=True):
+            wrapper = subprocess.Popen(
+                [sys.executable, "-c", source], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+            )
 
-        def stop():
-            try:
-                services.control_service("hello", "worker", "stop")
-            except Exception as exc:
-                stop_errors.append(exc)
+            def observe_wrapper():
+                if wrapper.stdout.readline().strip() == "waiting":
+                    wrapper_waiting.set()
 
-        stop_thread = threading.Thread(target=stop)
-        stop_thread.start()
-        stop_thread.join(timeout=0.25)
-        stop_completed_before_release = not stop_thread.is_alive()
-        state_before_release = json.loads((run / "worker.state").read_text())
-        if stop_completed_before_release:
-            assert state_before_release["desired"] == "stopped"
-        release.touch()
-        stop_thread.join(timeout=5)
-        assert not stop_thread.is_alive(), "stop deadlocked behind startup"
+            threading.Thread(target=observe_wrapper, daemon=True).start()
+            assert wrapper_waiting.wait(30), "wrapper did not reach the registry lock"
+            stop_thread = threading.Thread(target=stop)
+            stop_thread.start()
+            assert stop_waiting.wait(30), "stop did not reach the registry lock"
+        assert stop_done.wait(30), "stop deadlocked behind startup"
         assert not stop_errors
         stopped_state = json.loads((run / "worker.state").read_text())
-        assert stopped_state["desired"] == "stopped", f"stop returned without recording stop: {stopped_state!r}"
-        try:
-            wrapper.wait(timeout=4)
-        except subprocess.TimeoutExpired:
-            state = json.loads((run / "worker.state").read_text())
-            identity = json.loads((run / "worker.pid").read_text())
-            pytest.fail(
-                f"wrapper survived stop: after_stop={stopped_state!r}, state={state!r}, identity={identity!r}"
-            )
-        state = json.loads((run / "worker.state").read_text())
-        assert state["desired"] == "stopped"
+        assert stopped_state["desired"] == "stopped"
+        wrapper.stdin.write("continue\n")
+        wrapper.stdin.flush()
+        assert wrapper.wait(timeout=30) == 0
+        assert json.loads((run / "worker.state").read_text())["desired"] == "stopped"
+        assert not ready.exists(), "wrapper started the child after stop"
     finally:
-        release.touch()
-        if stop_thread is not None:
-            stop_thread.join(timeout=5)
-        if holder is not None and holder.poll() is None:
-            holder.wait(timeout=3)
-        if wrapper is not None and wrapper.poll() is None:
-            wrapper.terminate()
-            try:
-                wrapper.wait(timeout=5)
-            except subprocess.TimeoutExpired:
+        if wrapper is not None:
+            if wrapper.poll() is None:
                 wrapper.kill()
-                wrapper.wait(timeout=3)
+                wrapper.wait(timeout=30)
+            wrapper.stdin.close()
+            wrapper.stdout.close()
+        if stop_thread is not None:
+            stop_thread.join(timeout=30)

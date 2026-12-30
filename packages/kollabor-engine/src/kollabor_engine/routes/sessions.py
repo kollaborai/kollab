@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request  # type: ignore[import-not
 from fastapi.responses import JSONResponse  # type: ignore[import-not-found]
 from pydantic import BaseModel
 
+from kollabor.state.interface import AdapterNotFoundError
 from kollabor_ai import LLMProfile
 from kollabor_ai.session_naming import generate_session_name
 from kollabor_config.atomic_write import write_text_atomic
@@ -877,12 +878,16 @@ def _knock_summary(value: Any) -> Optional[Dict[str, Any]]:
     """An agent's knock summary, trimmed to what the sidebar shows; None when absent."""
     if not isinstance(value, dict):
         return None
-    ringing = [
-        name[:_KNOCK_NAME_CHARS]
-        for name in value.get("ringing") or []
-        if isinstance(name, str) and name
-    ][:_KNOCK_ROWS]
-    missed = value.get("missed")
+
+    def names(field: str) -> List[str]:
+        rows = value.get(field)
+        return [
+            name[:_KNOCK_NAME_CHARS]
+            for name in (rows if isinstance(rows, list) else [])
+            if isinstance(name, str) and name
+        ][:_KNOCK_ROWS]
+
+    missed, waiting = value.get("missed"), value.get("waiting")
     notices = [
         {"at": row["at"], "text": row["text"][:_KNOCK_LINE_CHARS]}
         for row in value.get("notices") or []
@@ -891,11 +896,14 @@ def _knock_summary(value: Any) -> Optional[Dict[str, Any]]:
         and isinstance(row.get("text"), str)
         and row["text"]
     ][-_KNOCK_ROWS:]
-    return {
-        "ringing": ringing,
+    summary = {
+        "ringing": names("ringing"),
         "missed": missed if type(missed) is int and missed > 0 else 0,
         "notices": notices,
     }
+    if type(waiting) is int and waiting > 0:  # messages held for the owner (#3071)
+        summary |= {"asks": names("asks"), "waiting": waiting}
+    return summary
 
 
 async def _network_snapshot(
@@ -1726,6 +1734,10 @@ async def set_session_profile(session_id: str, body: SetProfileRequest):
             )
     except HTTPException:
         raise
+    except AdapterNotFoundError as exc:
+        return JSONResponse(status_code=400, content={
+            "detail": exc.guidance, "code": exc.ERROR_CODE, "adapter": exc.adapter,
+        })
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:

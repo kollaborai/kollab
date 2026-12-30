@@ -24,6 +24,8 @@ def isolated_prompt_state(tmp_path, monkeypatch):
 @pytest.mark.parametrize("role", sorted(BASELINE["unchanged"]))
 def test_render_matches_issue_base(role):
     role_dir = BUNDLES / role
+    if not role_dir.is_dir():
+        role_dir = BUNDLES.parents[1] / ".kollab" / "agents" / role
     prompt = (role_dir / "system_prompt.md").read_text(encoding="utf-8")
     rendered = PromptRenderer(base_path=role_dir, prompt_bundle=role, skip_volatile=True).render(prompt)
     assert hashlib.sha256(rendered.encode("utf-8")).hexdigest() == BASELINE["unchanged"][role]
@@ -32,6 +34,8 @@ def test_render_matches_issue_base(role):
 @pytest.mark.parametrize("role", sorted(BASELINE["non_coding"]))
 def test_non_coding_roles_use_the_base_without_the_pack(role):
     role_dir = BUNDLES / role
+    if not role_dir.is_dir():
+        role_dir = BUNDLES.parents[1] / ".kollab" / "agents" / role
     prompt = (role_dir / "system_prompt.md").read_text(encoding="utf-8")
     assert "../_base/base_prompt.md" in prompt
     assert "../_base/packs/engineering.md" not in prompt

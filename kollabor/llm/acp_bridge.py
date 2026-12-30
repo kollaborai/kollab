@@ -60,10 +60,12 @@ class ACPError(RuntimeError):
         code: int | None = None,
         error_class: str | None = None,
         cause: str | None = None,
+        adapter: str | None = None,
     ):
         super().__init__(message)
         self.code = code
         self.error_class = error_class
+        self.adapter = adapter
         # Safe cause floor: the original exception's TYPE NAME only, never
         # its message (#720 — the same floor as StructuredErrorInfo.cause).
         self.cause = cause
@@ -357,7 +359,13 @@ class ACPProfile:
         cache = self._read_cache()
         executable = self._find_program(cache)
         if not executable:
-            raise ACPError(f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}")
+            adapter = self.builtin_key("", self.command)
+            install = self.BUILTIN_PROFILES.get(adapter, {}).get("install")
+            raise ACPError(
+                f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}",
+                error_class="adapter_not_found" if install else None,
+                adapter=adapter if install else None,
+            )
         executable = os.path.abspath(executable)
         cwd = str(Path(self.cwd or self.workspace or os.getcwd()).expanduser().resolve())
         if not Path(cwd).is_dir():
@@ -393,7 +401,14 @@ class ACPProfile:
         safe_env["PATH"] = os.pathsep.join(path_prefix + ([original_path] if original_path else []))
         if node_path:
             safe_env.setdefault("ACP_NODE", node_path)
-        for key, value in installed_cli_env(executable).items():
+        cli_env = installed_cli_env(executable)
+        marker = Path(executable).parent.parent.parent / ".kollab-cli-required"
+        if marker.is_file() and not cli_env:
+            raise ACPError(
+                "The installed CLI is missing or out of date. Install the full adapter and try again.",
+                error_class="cli_missing", adapter=self.builtin_key("", self.command),
+            )
+        for key, value in cli_env.items():
             safe_env.setdefault(key, value)
         return (executable, *self.command[1:]), safe_env, cwd
 
@@ -822,6 +837,7 @@ class ACPRunner:
         self.permission_bridge = permission_bridge or ACPPermissionBridge()
         self.update_callback = update_callback
         self.lifecycle_callback = lifecycle_callback
+        self.before_prompt: Callable[[], Awaitable[None]] | None = None
         self.remember_options = remember_options
         self.operation_timeout = operation_timeout
         self.startup_timeout = startup_timeout
@@ -1559,7 +1575,9 @@ class ACPRunner:
         origin: dict[str, Any] | None = None,
         images: tuple[dict[str, str], ...] = (),
         queue_handoff_batch: object | None = None,
+        first: bool = False,
     ) -> ACPAdmission:
+        """Queue a prompt. ``first``: it finishes a turn that was cut, so it goes in front, also into a full queue."""
         # While the harness restarts (after a failed or cancelled prompt) its
         # connection is briefly gone; a request then waits in the queue like one
         # admitted before the failure, and the worker settles it.
@@ -1601,13 +1619,19 @@ class ACPRunner:
         admission = ACPAdmission(
             request_id, source, thread_id, generation, turn_id, text, future, dict(origin or {}), images
         )
-        try:
-            self._queue.put_nowait(admission)
-        except asyncio.QueueFull as exc:
-            raise ACPError(
-                "ACP prompt queue is full", error_class="queue_full",
-                cause=type(exc).__name__,
-            ) from exc
+        if first:
+            self._queue._queue.appendleft(admission)
+            self._queue._unfinished_tasks += 1
+            self._queue._finished.clear()
+            self._queue._wakeup_next(self._queue._getters)
+        else:
+            try:
+                self._queue.put_nowait(admission)
+            except asyncio.QueueFull as exc:
+                raise ACPError(
+                    "ACP prompt queue is full", error_class="queue_full",
+                    cause=type(exc).__name__,
+                ) from exc
         self._queue_changed.set()
         if batch is not None and queue_handoff_batch is batch:
             if batch.prioritize:
@@ -2049,6 +2073,8 @@ class ACPRunner:
             identity = self._worker_identity
         while identity is self._worker_identity:
             await self._queue_release.wait()
+            if self.before_prompt is not None:
+                await self.before_prompt()
             if identity is not self._worker_identity:
                 return
             waiting_for_input = False

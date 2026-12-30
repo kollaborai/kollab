@@ -22,6 +22,7 @@ from typing import Any
 
 from .context import ContextListSnapshot, ConversationContext
 from .interface import (
+    AdapterNotFoundError,
     ProfileActivationError,
     StateService,
     enrollment_result,
@@ -59,6 +60,10 @@ def _raise_for_error(result: dict[str, Any]) -> None:
     """Raise the RPC error result, preserving typed activation/reload failures."""
     error = str(result.get("error") or "")
 
+    if result.get("error_code") == AdapterNotFoundError.ERROR_CODE:
+        raise AdapterNotFoundError(
+            adapter=result["adapter"], profile=result["profile"], restored=result.get("restored") is not False
+        )
     if result.get("error_code") == ProfileActivationError.ERROR_CODE:
         raise ProfileActivationError(
             previous_profile_restored=(
@@ -1134,6 +1139,10 @@ class RemoteStateService(StateService):
             return {"text": _screen_text(result["text"])}
         if isinstance(result, dict) and isinstance(result.get("snapshot"), dict):
             return {"snapshot": result["snapshot"]}
+        if isinstance(result, dict) and isinstance(result.get("summary"), dict):
+            return {"summary": result["summary"]}
+        if isinstance(result, dict) and isinstance(result.get("message", ""), (dict, type(None))):
+            return {"message": result["message"]}  # one Recent row's full text, or gone
         raise ValueError("daemon knock action failed")
 
     # panel_action can wait on a provider (the setup connection test is
