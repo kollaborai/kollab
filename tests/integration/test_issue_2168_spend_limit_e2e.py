@@ -1,8 +1,8 @@
 """The spend limit with a real engine and a real agent whose model costs $1.05 a call (#2168).
 
 The model is a small server in this file. The engine and the agent get a home, a hub folder and a project of their own,
-so nothing here touches this computer's agents, its keyring or the internet. CI does not run this file. It takes about
-half a minute:
+so nothing here touches this computer's agents, its keyring or the internet. CI runs this file only in a pull request
+that changes it. It takes about half a minute:
 
     python -m pytest tests/integration/test_issue_2168_spend_limit_e2e.py
 """
@@ -26,11 +26,15 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("ui_stack", REPO / "scripts" / "readme_shots" / "ui_stack.py")
+SPEC = importlib.util.spec_from_file_location(
+    "ui_stack", REPO / "scripts" / "readme_shots" / "ui_stack.py"
+)
 ui_stack = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ui_stack)
 
-PRICES = {"custom": {"dollar-model": {"prompt_per_million": 250, "completion_per_million": 0}}}
+PRICES = {
+    "custom": {"dollar-model": {"prompt_per_million": 250, "completion_per_million": 0}}
+}
 USAGE = {"prompt_tokens": 4200, "completion_tokens": 10, "total_tokens": 4210}
 
 
@@ -40,7 +44,7 @@ def wait_for(what, ready, seconds=90):
         try:
             if value := ready():
                 return value
-        except (OSError, ValueError):  # the engine or the agent is still starting
+        except OSError, ValueError:  # the engine or the agent is still starting
             pass
         time.sleep(0.1)
     raise AssertionError(f"not after {seconds} seconds: {what}")
@@ -49,6 +53,17 @@ def wait_for(what, ready, seconds=90):
 class Stack:
     """An engine, one agent and their model. The next ``tools`` answers run a command, so each needs another call."""
 
+    profile = "dollar"
+
+    def _profiles(self, _base: Path) -> dict:
+        model = {
+            "provider": "custom",
+            "model": "dollar-model",
+            "api_key": "local",
+            "base_url": f"http://127.0.0.1:{self.model.server_port}/v1",
+        }
+        return {"dollar": model, "home-made": {**model, "model": "home-made-model"}}
+
     def __init__(self, base: Path) -> None:
         self.calls: list[str] = []
         self.replies: list[str] = []
@@ -56,27 +71,47 @@ class Stack:
         self.model = self._start_model()
         self.state = base / "home" / ".kollab-dev" / ".kollab"
         self.state.mkdir(mode=0o700, parents=True)
-        model = {
-            "provider": "custom", "model": "dollar-model", "api_key": "local",
-            "base_url": f"http://127.0.0.1:{self.model.server_port}/v1",
-        }
-        profiles = {"dollar": model, "home-made": {**model, "model": "home-made-model"}}
         (self.state / "pricing.json").write_text(json.dumps(PRICES))
-        (self.state / "config.json").write_text(json.dumps({
-            "application": {"setup_completed": True},
-            "kollabor": {"llm": {"active_profile": "dollar", "default_profile": "dollar", "profiles": profiles}},
-        }))
+        (self.state / "config.json").write_text(
+            json.dumps(
+                {
+                    "application": {"setup_completed": True},
+                    "kollabor": {
+                        "llm": {
+                            "active_profile": self.profile,
+                            "default_profile": self.profile,
+                            "profiles": self._profiles(base),
+                        }
+                    },
+                }
+            )
+        )
         env = ui_stack.stack_env(base / "home", REPO)
         env["KOLLAB_HUB_SOCKET_ROOT"] = str(ui_stack.hub_dir(base))
         self.port = ui_stack.free_port()
         self.log = base / "engine.log"
         with self.log.open("w") as log:
             subprocess.Popen(
-                [sys.executable, "-c", ui_stack.START_ENGINE, "serve", "--port", str(self.port)],
-                cwd=base / "project", env=env, stdout=log, stderr=log, start_new_session=True,
+                [
+                    sys.executable,
+                    "-c",
+                    ui_stack.START_ENGINE,
+                    "serve",
+                    "--port",
+                    str(self.port),
+                ],
+                cwd=base / "project",
+                env=env,
+                stdout=log,
+                stderr=log,
+                start_new_session=True,
             )
         wait_for("the engine", lambda: self.api("GET", "/health"))
-        started = self.api("POST", "/sessions", {"identity": "lapis", "workspace": str(base / "project")})
+        started = self.api(
+            "POST",
+            "/sessions",
+            {"identity": "lapis", "workspace": str(base / "project")},
+        )
         self.chat = f"/sessions/{started['session_id']}"
 
     def _start_model(self) -> ThreadingHTTPServer:
@@ -87,17 +122,35 @@ class Stack:
                 pass
 
             def do_POST(self):
-                stack.calls.append(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                stack.calls.append(
+                    self.rfile.read(int(self.headers["Content-Length"])).decode()
+                )
                 stack.tools -= 1
-                text = "Working.\n<terminal>echo step</terminal>" if stack.tools >= 0 else "Done."
+                text = (
+                    "Working.\n<terminal>echo step</terminal>"
+                    if stack.tools >= 0
+                    else "Done."
+                )
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
                 for part in (
-                    {"choices": [{"index": 0, "delta": {"role": "assistant", "content": text}}]},
-                    {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": USAGE},
+                    {
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"role": "assistant", "content": text},
+                            }
+                        ]
+                    },
+                    {
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                        "usage": USAGE,
+                    },
                 ):
-                    chunk = json.dumps({"id": "x", "object": "chat.completion.chunk", **part})
+                    chunk = json.dumps(
+                        {"id": "x", "object": "chat.completion.chunk", **part}
+                    )
                     self.wfile.write(f"data: {chunk}\n\n".encode())
                 self.wfile.write(b"data: [DONE]\n\n")
 
@@ -127,8 +180,13 @@ class Stack:
         """Send a message; what the engine answers until the turn ends goes to ``replies``."""
 
         def send():
-            with self._open("POST", f"{self.chat}/message", {"content": text}, 600) as reply:
-                self.replies.append(reply.read().decode())
+            try:
+                with self._open(
+                    "POST", f"{self.chat}/message", {"content": text}, 600
+                ) as reply:
+                    self.replies.append(reply.read().decode())
+            except urllib.error.HTTPError as error:
+                print(f"not sent: {text!r}: {error.code} {error.read().decode()}")
 
         threading.Thread(target=send, daemon=True).start()
 
@@ -139,16 +197,19 @@ class Stack:
     def spend(self):
         return self.api("GET", self.chat)["spend_limit"]
 
-    @property
-    def agent_starts(self):
-        """How often the agent's process has started, by its own log."""
-        logs = [path.read_text(errors="replace") for path in self.state.rglob("kollab.log")]
-        return sum(text.count("Application startup complete") for text in logs)
+    def logged(self, line):
+        """How often the agent has written ``line`` into its own log."""
+        logs = [
+            path.read_text(errors="replace") for path in self.state.rglob("kollab.log")
+        ]
+        return sum(text.count(line) for text in logs)
 
 
 @pytest.fixture(scope="module")
 def stack():
-    base = Path(tempfile.mkdtemp(prefix="spend-", dir="/tmp")).resolve()  # short: the agent opens sockets below it
+    base = Path(
+        tempfile.mkdtemp(prefix="spend-", dir="/tmp")
+    ).resolve()  # short: the agent opens sockets below it
     running = None
     try:
         running = Stack(base)
@@ -178,10 +239,13 @@ def test_a_paused_agent_stays_paused_over_a_restart_and_goes_on_after_a_raise(ch
     chat.say("fix the test")
     wait_for("the pause", lambda: chat.spend["paused"])
     wait_for("the end of the reply", lambda: chat.replies)
-    before, starts = chat.spend, chat.agent_starts
+    start = "Application startup complete"
+    before, starts = chat.spend, chat.logged(start)
     chat.api("POST", f"{chat.chat}/restart-agent")
-    wait_for("the agent's second start", lambda: chat.agent_starts == starts + 1)
-    wait_for("the engine's new connection", lambda: chat.api("GET", f"{chat.chat}/context"))
+    wait_for("the agent's second start", lambda: chat.logged(start) == starts + 1)
+    wait_for(
+        "the engine's new connection", lambda: chat.api("GET", f"{chat.chat}/context")
+    )
     assert chat.spend == before
     assert len(chat.calls) == 1
     chat.set_limit(20)
@@ -189,7 +253,12 @@ def test_a_paused_agent_stays_paused_over_a_restart_and_goes_on_after_a_raise(ch
 
 
 def test_it_stops_at_the_limit_keeps_a_message_and_goes_on_after_a_raise(chat):
-    assert chat.spend == {"limit_usd": None, "used_usd": 0.0, "price_known": True, "paused": False}
+    assert chat.spend == {
+        "limit_usd": None,
+        "used_usd": 0.0,
+        "price_known": True,
+        "paused": False,
+    }
     chat.set_limit(2)
     chat.tools = 9
     chat.say("fix the test")
@@ -209,7 +278,11 @@ def test_it_stops_at_the_limit_keeps_a_message_and_goes_on_after_a_raise(chat):
 
     chat.tools = 1
     chat.set_limit(None)
-    wait_for("the last answer", lambda: chat.api("GET", f"{chat.chat}/history")["history"][-1]["content"] == "Done.")
+    wait_for(
+        "the last answer",
+        lambda: chat.api("GET", f"{chat.chat}/history")["history"][-1]["content"]
+        == "Done.",
+    )
     assert len(chat.calls) == 6
 
 
@@ -219,7 +292,12 @@ def test_a_new_chat_starts_at_zero_and_keeps_the_limit(chat):
     wait_for("the pause", lambda: chat.spend["paused"])
     chat.api("DELETE", f"{chat.chat}/history")
     wait_for("a new chat", lambda: chat.spend["used_usd"] == 0)
-    assert chat.spend == {"limit_usd": 1, "used_usd": 0.0, "price_known": True, "paused": False}
+    assert chat.spend == {
+        "limit_usd": 1,
+        "used_usd": 0.0,
+        "price_known": True,
+        "paused": False,
+    }
     chat.say("hello again")
     wait_for("its first call", lambda: len(chat.calls) == 2)
 

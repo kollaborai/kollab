@@ -3506,6 +3506,7 @@ class HubPlugin(BasePlugin):
             "busy": "The receiving agent is busy.",
             "skipped": "The receiving agent skipped this request.",
             "timeout": "The receiving agent timed out.",
+            "spend_limit": "The receiving agent paused at its spend limit.",
             "error": "The receiving agent could not complete this request.",
         }.get(outcome, "The receiving agent could not complete this request.")
 
