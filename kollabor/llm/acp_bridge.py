@@ -60,10 +60,12 @@ class ACPError(RuntimeError):
         code: int | None = None,
         error_class: str | None = None,
         cause: str | None = None,
+        adapter: str | None = None,
     ):
         super().__init__(message)
         self.code = code
         self.error_class = error_class
+        self.adapter = adapter
         # Safe cause floor: the original exception's TYPE NAME only, never
         # its message (#720 — the same floor as StructuredErrorInfo.cause).
         self.cause = cause
@@ -357,7 +359,13 @@ class ACPProfile:
         cache = self._read_cache()
         executable = self._find_program(cache)
         if not executable:
-            raise ACPError(f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}")
+            adapter = self.builtin_key("", self.command)
+            install = self.BUILTIN_PROFILES.get(adapter, {}).get("install")
+            raise ACPError(
+                f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}",
+                error_class="adapter_not_found" if install else None,
+                adapter=adapter if install else None,
+            )
         executable = os.path.abspath(executable)
         cwd = str(Path(self.cwd or self.workspace or os.getcwd()).expanduser().resolve())
         if not Path(cwd).is_dir():
@@ -393,7 +401,14 @@ class ACPProfile:
         safe_env["PATH"] = os.pathsep.join(path_prefix + ([original_path] if original_path else []))
         if node_path:
             safe_env.setdefault("ACP_NODE", node_path)
-        for key, value in installed_cli_env(executable).items():
+        cli_env = installed_cli_env(executable)
+        marker = Path(executable).parent.parent.parent / ".kollab-cli-required"
+        if marker.is_file() and not cli_env:
+            raise ACPError(
+                "The installed CLI is missing or out of date. Install the full adapter and try again.",
+                error_class="cli_missing", adapter=self.builtin_key("", self.command),
+            )
+        for key, value in cli_env.items():
             safe_env.setdefault(key, value)
         return (executable, *self.command[1:]), safe_env, cwd
 

@@ -822,6 +822,7 @@ architecture guidance, see [AGENTS.md](https://github.com/kollaborai/kollab/blob
 - [Telegram Bridge Setup](https://github.com/kollaborai/kollab/blob/main/docs/guides/telegram-bridge-setup.md)
 - [MCP](https://github.com/kollaborai/kollab/blob/main/docs/features/mcp.md)
 - [Permissions](https://github.com/kollaborai/kollab/blob/main/docs/features/permissions.md)
+- [Using Plugins](https://github.com/kollaborai/kollab/blob/main/docs/features/plugins.md)
 - [Plugin Development](https://github.com/kollaborai/kollab/blob/main/docs/plugins/development.md)
 - [Troubleshooting](https://github.com/kollaborai/kollab/blob/main/docs/troubleshooting.md)
 - [Release Process](https://github.com/kollaborai/kollab/blob/main/docs/release-process.md)

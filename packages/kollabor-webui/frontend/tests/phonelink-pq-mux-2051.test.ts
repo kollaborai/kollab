@@ -121,7 +121,7 @@ describe("phone-mux codec, replay window, and PQ KDF (#2051, #2052)", () => {
     await sodium.ready;
     const key = sodium.randombytes_buf(32);
     const pace = new SendPace();
-    const batches: Array<Array<{ type: number; streamId: number }>> = [];
+    const pendingBatches: Array<Promise<Array<{ type: number; streamId: number }>>> = [];
 
     const pump = new MuxOutboundPump({
       key,
@@ -131,9 +131,9 @@ describe("phone-mux codec, replay window, and PQ KDF (#2051, #2052)", () => {
       sendCiphertext: (b64) => {
         expect(b64.length).toBeLessThan(48 * 1024);
         const raw = sodium.from_base64(b64, sodium.base64_variants.ORIGINAL);
-        void openMuxPacket(key, raw).then(({ frames }) => {
-          batches.push(frames.map((f) => ({ type: f.type, streamId: f.streamId })));
-        });
+        pendingBatches.push(
+          openMuxPacket(key, raw).then(({ frames }) => frames.map((f) => ({ type: f.type, streamId: f.streamId }))),
+        );
       },
       onError: () => {},
     });
@@ -145,7 +145,8 @@ describe("phone-mux codec, replay window, and PQ KDF (#2051, #2052)", () => {
     pump.enqueue(bulk2, PRIORITY_BULK);
     pump.enqueue(ping, PRIORITY_HIGH);
 
-    await vi.waitFor(() => expect(batches.length).toBe(2));
+    await vi.waitFor(() => expect(pendingBatches.length).toBe(2));
+    const batches = await Promise.all(pendingBatches);
     expect(batches[0]![0]).toEqual({ type: FRAME_PING, streamId: 0 });
     expect(batches[0]![1]).toEqual({ type: FRAME_HTTP_RES_DATA, streamId: 1 });
     expect(batches[1]).toEqual([{ type: FRAME_HTTP_RES_DATA, streamId: 1 }]);

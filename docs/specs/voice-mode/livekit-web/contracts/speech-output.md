@@ -10,6 +10,11 @@ separate on-screen and spoken text. This module does not own TTS synthesis,
 audio streaming, model lifecycle, or cancellation transport; those have one owner
 in `SpeechAdapter`.
 
+Since #3506 the input is a line the agent says with its speak tool, not its written
+reply: `VoiceControl._speech` cuts the line into speech-ready sentences
+(`spoken_sentences`), publishes the transcript, then hands them to the worker. The
+written reply is never spoken. Where the text below says "response", read "line".
+
 ## SIGNATURE
 
 ```python

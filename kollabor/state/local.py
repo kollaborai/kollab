@@ -32,7 +32,6 @@ from kollabor.user_input_source import (
 )
 from kollabor_agent.runtime import get_agent_tool_scope
 from kollabor_agent.voice_admission import validate_voice_admission_context
-from kollabor_agent.yes_approval import YesApprovals
 from kollabor_ai.message_content import contains_image_content, content_to_text
 from kollabor_ai.model_registry import supports_vision
 from kollabor_ai.profile_manager import redact_profile_endpoint
@@ -42,6 +41,7 @@ from .context_registry import ContextRegistry
 from .interface import (
     ACP_CONVERSATION_BUSY,
     ACP_HARNESS_UNAVAILABLE,
+    AdapterNotFoundError,
     ProfileActivationError,
     StateService,
     enrollment_result,
@@ -269,59 +269,6 @@ def _web_command_output(result: Any, command_name: str) -> str:
     if footer and not rendered_session_list_rows:
         lines.extend(["", f"_{footer}_"])
     return "\n".join(lines)
-
-
-_MIN_MATCH = 3  # words a later reply's start must share with the played text
-
-
-def _played_cut(played: str, replies: list[str]) -> tuple[int, str] | None:
-    """Where playback of a voice turn's replies stopped: (reply index, its heard part).
-
-    `played` is what reached the speaker, the turn's replies in order, up to the
-    talk-over. A later reply is found by its first words, at least _MIN_MATCH
-    of them (all of a shorter one), so a common word at the very end of the
-    played text never starts one. None when nothing was heard.
-    """
-    spans = list(re.finditer(r"\w+", played.lower()))
-    heard = [m.group() for m in spans]
-    cut: tuple[int, int] | None = None  # (reply index, played word it starts at)
-    after = 0  # the first played word past the last reply found
-    for index, reply in enumerate(replies):
-        words = re.findall(r"\w+", reply.lower())
-        if not words or not heard:
-            continue  # a tool call with no prose says nothing
-        start = 0  # playback starts with the first reply that speaks
-        if cut is not None:
-
-            def starts_at(i: int) -> bool:
-                size = min(4, len(words), len(heard) - i)
-                return heard[i : i + size] == words[:size]
-
-            need = min(_MIN_MATCH, len(words))
-            start = next((i for i in range(after, len(heard) - need + 1) if starts_at(i)), None)
-            if start is None:
-                break
-        cut = (index, start)
-        # The next reply starts past the words of this one that were heard, so a
-        # repeated phrase or a short reply never matches inside it.
-        said = 0
-        while said < len(words) and start + said < len(heard) and heard[start + said] == words[said]:
-            said += 1
-        after = start + max(1, said)
-    return None if cut is None else (cut[0], played[spans[cut[1]].start() :])
-
-
-def _reply_text(message: Any) -> str:
-    """What a reply shows and says: an XML tool reply keeps its tags in content."""
-    shown = (message.metadata or {}).get("display_content")
-    return shown if isinstance(shown, str) else content_to_text(message.content)
-
-
-def _set_reply_text(message: Any, text: str) -> None:
-    if "display_content" in (message.metadata or {}):
-        message.metadata["display_content"] = text  # the tags stay for the model
-    else:
-        message.content = text
 
 
 class LocalStateService(StateService):
@@ -2111,8 +2058,8 @@ class LocalStateService(StateService):
             effort: Optional reasoning effort from `--effort`, same.
             loadout: The preset to run on ``name``, when the caller has it. Else
                 ``name`` itself may be the name of one.
-            remember: Whether the next start runs on ``name`` too, as after a
-                person's pick.
+            remember: Whether this activation may save the selection when
+                persistence is requested.
 
         Raises ValueError if the profile name is not registered.
         Returns a ProfileSnapshot of the new active profile on success.
@@ -2120,9 +2067,17 @@ class LocalStateService(StateService):
         if self._profile_manager is None:
             raise ValueError("profile manager not available")
 
-        def select(profile_name: str) -> Any:
-            options = {} if remember else {"persist": False}
-            return self._profile_manager.set_active_profile(profile_name, **options)
+        def select(profile_name: str, *, save: bool = persist and remember) -> Any:
+            return self._profile_manager.set_active_profile(profile_name, persist=save)
+
+        def refresh_profile() -> None:
+            manager = self._profile_manager
+            if hasattr(manager, "as_saved") and hasattr(manager, "hold_profile"):
+                saved = manager.as_saved().get_profile(name)
+                if saved is not None:
+                    manager.hold_profile(saved)
+            else:
+                manager.reload()
 
         # Without a usable provider the target is read again below. What was
         # chosen for this session only outlives that (#3353).
@@ -2134,12 +2089,12 @@ class LocalStateService(StateService):
             chosen = dict(getattr(held, "session_choice", {}))
             ran_model = held.get_model() if chosen else None  # the environment can name another one
         # A client may have created or edited this profile in config while the
-        # daemon's registry was already running. Reload before activation when
+        # daemon's registry was already running. Refresh that entry before activation when
         # the caller explicitly asks for a hot reload (setup/model updates).
         reloaded = False
         if reload_profile and hasattr(self._profile_manager, "reload"):
             try:
-                self._profile_manager.reload()
+                refresh_profile()
                 reloaded = True
             except Exception as e:
                 logger.debug("profile reload before activation failed: %s", e)
@@ -2155,7 +2110,7 @@ class LocalStateService(StateService):
             and hasattr(self._profile_manager, "reload")
         ):
             try:
-                self._profile_manager.reload()
+                refresh_profile()
                 reloaded = True
             except Exception as e:
                 logger.debug("OAuth profile reload before activation failed: %s", e)
@@ -2169,7 +2124,7 @@ class LocalStateService(StateService):
             # this way). Reload once before deciding the name is absent --
             # and before any orchestrator teardown below.
             try:
-                self._profile_manager.reload()
+                refresh_profile()
                 reloaded = True
             except Exception as e:
                 logger.debug("profile reload before activation failed: %s", e)
@@ -2277,7 +2232,9 @@ class LocalStateService(StateService):
                     return False
                 if held_profile is not None:
                     self._profile_manager.hold_profile(held_profile)
-                restored_active = select(previous_profile_name)
+                restored_active = select(
+                    previous_profile_name, save=persist and remember
+                )
                 if restored_active is False:
                     return False
                 # The restoration now owns the selected profile too.
@@ -2409,6 +2366,8 @@ class LocalStateService(StateService):
                         name,
                         type(exc).__name__,
                     )
+                    if getattr(exc, "error_class", None) == AdapterNotFoundError.ERROR_CODE:
+                        raise AdapterNotFoundError(adapter=exc.adapter, profile=name, restored=restored) from None
                     detail = str(exc) or type(exc).__name__
                     raise ValueError(
                         f"ACP profile {name!r} could not be activated ({detail}); verify its "
@@ -2469,7 +2428,7 @@ class LocalStateService(StateService):
             # on the daemon-owned state path without persisting a default.
             try:
                 if not reloaded:
-                    self._profile_manager.reload()
+                    refresh_profile()
                 ok = bool(select(name))
             except Exception as e:
                 logger.debug("profile reload before activation failed: %s", e)
@@ -5088,171 +5047,29 @@ class LocalStateService(StateService):
             )
             return {"success": False, "message": message}
 
-    async def cancel_current_request(self, voice_turn_id: str | None = None) -> dict[str, Any]:
+    async def set_voice_mode(self, on: bool | None, style: str = "") -> dict[str, Any]:
+        """The user listens to this agent now (`on`, renewed while the room lives), or
+        reads it again. None changes nothing: the caller asks if this agent can do it."""
+        voice_mode = self._llm_service.voice_mode
+        if on is True:
+            voice_mode.turn_on(style)
+        elif on is False:
+            voice_mode.turn_off()
+        return {"on": voice_mode.on}
+
+    async def cancel_current_request(self) -> dict[str, Any]:
         """Cancel the currently processing LLM request.
 
         Delegates to LLMCoordinator.cancel_current_request(). Safe to
         call when nothing is processing -- it's a no-op in that case.
-        With `voice_turn_id`, only that voice turn: a typed turn or a hub
-        wake that started after it is not the voice turn's to stop.
         """
         llm = self._llm_service
         if llm is None:
             return {"cancelled": False, "reason": "no llm service"}
-        if voice_turn_id is not None:
-            bus = self._event_bus
-            acp = bus.get_service("acp_orchestrator") if bus is not None else None
-            if acp is not None and acp.active:
-                if acp.runner.cancel_queued(voice_turn_id):  # it never started: nothing runs for it
-                    return {"cancelled": True, "queued": True}
-                running = getattr(getattr(acp.runner, "_active_context", None), "request_id", None)
-            else:
-                running = getattr(getattr(llm, "_queue_processor", None), "open_voice_turn", None)
-            if running != voice_turn_id:
-                return {"cancelled": False}
         was_processing = getattr(llm, "is_processing", False)
         if hasattr(llm, "cancel_current_request"):
             llm.cancel_current_request()
         return {"cancelled": was_processing}
-
-    async def record_interrupted_voice_reply(
-        self, turn_id: str, text: str
-    ) -> dict[str, Any]:
-        """Keep the part of a voice reply that was played before a talk-over.
-
-        The worker posts what reached the speaker, possibly nothing. Once the
-        talked-over turn has finished unwinding, the history holds what the
-        listener heard, once per voice turn: the reply playback stopped in is cut
-        to it and marked interrupted, and the prose after it goes (a later tool
-        call stays, its tools ran). The conversation log gets the same cut.
-
-        Never waits on the turn: RPCs answer in order, so a Stop or an approval
-        answer sent after this one would wait too. The cut is queued on the turn
-        ({"recorded": False, "pending": True}) and lands once no round of it is
-        left, before any later round; open windows hear `voice_reply_cut`.
-        """
-        llm = self._llm_service
-        text = (text or "").strip()
-        if llm is None or not turn_id:
-            return {"recorded": False}
-        approvals = getattr(getattr(llm, "tool_executor", None), "yes_approvals", None)
-        if isinstance(approvals, YesApprovals):
-            approvals.reply_cut(turn_id)  # its ask was never heard whole: no yes answers it
-        # Capture lineage and ticket at RPC admission, before an after_turn
-        # callback or logger await can observe a different conversation cursor.
-        turn_serial = getattr(llm, "_continue_serial", None)
-        admitted_parent_uuid = llm.current_parent_uuid
-        queue = getattr(llm, "_queue_processor", None)
-        if queue is None:
-            return await self._cut_voice_reply(
-                llm,
-                turn_id,
-                text,
-                admitted_parent_uuid=admitted_parent_uuid,
-                turn_serial=turn_serial,
-            )
-
-        def conversation():  # the live one: /resume and a new session change it
-            return getattr(getattr(llm, "conversation_logger", None), "session_id", None)
-
-        session = conversation()
-
-        async def cut() -> None:
-            if conversation() != session:
-                return  # the talked-over turn is not in this conversation
-            if (
-                await self._cut_voice_reply(
-                    llm,
-                    turn_id,
-                    text,
-                    admitted_parent_uuid=admitted_parent_uuid,
-                    turn_serial=turn_serial,
-                )
-            ).get("recorded"):
-                from kollabor_tui.display_tap import publish_semantic
-
-                publish_semantic(self._event_bus, "voice_reply_cut", turn_id=turn_id)
-
-        # Under the turn lock, so the cut never lands between a tool call and its result.
-        queue.after_turn(turn_id, cut)
-        return {"recorded": False, "pending": True}
-
-    async def _cut_voice_reply(
-        self,
-        llm: Any,
-        turn_id: str,
-        text: str,
-        *,
-        admitted_parent_uuid: str | None,
-        turn_serial: int | None,
-    ) -> dict[str, Any]:
-        from kollabor_events.data_models import ConversationMessage
-
-        history = llm.conversation_history
-        if any(
-            m.role == "assistant" and (m.metadata or {}).get("turn_id") == turn_id
-            for m in history
-        ):
-            return {"recorded": False, "duplicate": True}
-        said = [
-            m
-            for m in history
-            if m.role == "assistant" and (m.metadata or {}).get("voice_turn_id") == turn_id
-        ]
-        if said:
-            cut = _played_cut(text, [_reply_text(m) for m in said])
-            edits: dict[int, str | None] = {}  # reply position: its new text, None drops it
-            for position, message in enumerate(said):
-                metadata = message.metadata or {}
-                if cut is not None and position < cut[0]:
-                    continue  # heard whole
-                if cut is not None and position == cut[0]:
-                    _set_reply_text(message, cut[1])
-                    message.metadata = {**metadata, "interrupted": True, "turn_id": turn_id}
-                    edits[position] = cut[1]
-                elif metadata.get("tool_calls") or metadata.get("xml_tool_calls"):
-                    _set_reply_text(message, "")  # never heard, but its tools ran
-                    edits[position] = ""
-                else:
-                    history.remove(message)  # never heard
-                    edits[position] = None
-            rewrite = getattr(llm.conversation_logger, "rewrite_voice_turn", None)
-            if edits and callable(rewrite):
-                try:  # /resume and the engine's disk-seeded history read the log
-                    dropped = await rewrite(turn_id, len(said), edits) or {}
-                except Exception:
-                    logger.warning("could not log a voice talk-over cut", exc_info=True)
-                    dropped = {}
-                # The next record threads under what is left, never a dropped one.
-                # Keep the admission ticket across the await so an older cut
-                # cannot overwrite a cursor published by a newer turn.
-                while llm.current_parent_uuid in dropped:
-                    next_parent_uuid = dropped[llm.current_parent_uuid]
-                    if not llm.publish_cursor(next_parent_uuid, turn_serial):
-                        break
-            return {"recorded": bool(edits), "replaced": bool(edits)}
-        if not text:
-            return {"recorded": False}
-        llm._add_conversation_message(
-            ConversationMessage(
-                role="assistant",
-                content=text,
-                metadata={"interrupted": True, "source": "voice", "turn_id": turn_id},
-            ),
-            parent_uuid=admitted_parent_uuid,
-        )
-        try:  # the JSONL feeds /resume and the engine's disk-seeded history
-            logged_uuid = await llm.conversation_logger.log_assistant_message(
-                text,
-                parent_uuid=admitted_parent_uuid,
-                model=getattr(getattr(llm, "api_service", None), "model", None),
-            )
-            llm.publish_cursor(logged_uuid, turn_serial)
-        except Exception:
-            logger.warning("could not log an interrupted voice reply", exc_info=True)
-        return {"recorded": True}
-
-    # === Resume (phase 4.5 step 7) ===
 
     async def resume_conversation(self, session_id: str) -> dict[str, Any]:
         async with self._conversation_ownership("resume") as (acp, uses_acp, mark_changed):

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Gradle can fail immediately on a transient Maven 429; retry the build with its populated cache.
+set -uo pipefail
+for attempt in 1 2 3; do
+  if cargo tauri android build "$@"; then
+    exit 0
+  else
+    status=$?
+  fi
+  if [ "$attempt" -eq 3 ]; then
+    exit "$status"
+  fi
+  echo "Android build failed; retrying (attempt $((attempt + 1))/3)." >&2
+  sleep $((attempt * 30))
+done

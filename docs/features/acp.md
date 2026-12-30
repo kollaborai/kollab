@@ -7,6 +7,14 @@ commands and pinned adapter install guidance are defined in
 configured command, but their support and qualification depend on that command
 and version.
 
+If a built-in adapter is missing when selecting a model, the current model stays
+active. Open Settings > Providers, choose the provider, and press Check Connection,
+then Install to download its adapter.
+
+When a current Claude Code or Codex CLI is already installed, Kollab skips the
+adapter's bundled CLI download. If that CLI is removed or becomes too old,
+Check Connection offers to install the full adapter with its bundled CLI.
+
 ## Qualification status (2026-10-18)
 
 Qualification applies to the adapter and harness versions that were exercised.
@@ -32,7 +40,9 @@ supported-auth positive qualification remains open. See the
 
 Install the harness, log in on this device, and install its ACP adapter using
 the pinned guidance shown by `/llm`. Built-in profiles are `claude-code`
-and `codex-cli`.
+and `codex-cli`. Concurrent requests for the same managed adapter wait for
+the current installation and reuse its executable. A failed installation can be
+retried; different adapters can install independently.
 
 ```sh
 kollab --as claude --llm claude-code --detached
@@ -108,17 +118,19 @@ folder; EOF detaches and leaves that agent running. A client's cancel targets
 its own request, including while queued, rather than whichever turn the mesh
 happens to be running.
 Attached handles belong to one connection: a fresh connection opens a new
-attached session instead of resuming the old handle. Attached sessions advertise
-close only; load and resume remain available for owned sessions.
+attached session instead of resuming the old handle. Owned sessions support
+`session/resume`; attached sessions cannot be resumed by a different connection.
 
-Owned sessions accept client stdio MCP servers and process-scoped approval
-modes. Attached sessions ignore those MCP servers and refuse mode changes.
-ACP v1 does not show turns started by the mesh outside the client's prompt;
-Kollab's own windows continue to show them. Prompts currently accept text.
+Owned sessions accept client stdio MCP servers and expose approval modes through
+`session/set_config_option`. Attached sessions ignore those MCP servers and do
+not expose a mode option. ACP v2 does not show turns started by the mesh outside
+the client's prompt; Kollab's own windows continue to show them. Prompts
+currently accept text.
 
-`session/load` replays saved text, thoughts and tool cards; `session/resume`
-restores context without replay. Native file edits include diff cards for UTF-8
-text files up to 256 KiB; larger and binary files show their tool result.
+`session/resume` with `replayFrom: {"type": "start"}` replays saved text,
+thoughts and tool cards; ordinary `session/resume` restores context without
+replay. Native file edits include diff cards for UTF-8 text files up to 256 KiB;
+larger and binary files show their tool result.
 
 ## Model and effort picks
 

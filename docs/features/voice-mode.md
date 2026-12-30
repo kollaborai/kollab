@@ -17,11 +17,22 @@ controls, status or decisions.
 ## In the web UI
 
 The microphone in the message box starts voice in the browser, with the browser's
-microphone. The agent greets you, hears you through Parakeet, and speaks its
-answer sentence by sentence with the selected speech engine (Kokoro or VibeVoice)
-while the rest is still being written. Talk over it to stop it: the voice pauses as you start, and once your words come through its turn is cancelled and your words become the next turn. A cough or a short noise only pauses it; after 2 s it carries on.
-The assistant transcript updates while it speaks, then the final text replaces that
-partial line. Responses before and after tool calls remain separate transcript lines.
+microphone. The agent greets you and hears you through Parakeet. You talk to the agent
+itself: it knows that you listen, and it says out loud, with the selected speech engine
+(Kokoro or VibeVoice), only what it chooses to say. The chat shows what it said and
+everything else it writes.
+
+Talk to it while it works. Your words reach it after the step it is on, and the work goes
+on. Before long work it says a short line, and when you have heard nothing for 20 seconds
+it is asked to say one, unless it told you that it will be quiet until it is done.
+
+Talk over it and it stops talking, not working. It is told what you heard of its line and
+what you did not. A cough or a short noise only pauses it; after 2 s it carries on. Say
+"stop" to end the work, and "bye" to end voice. When a line was not for it, such as the
+TV, it stays silent and nothing shows up in the chat.
+
+At its [spend limit](spend-limit.md) the agent says that it paused, and says it again when you
+talk to it. Raise the limit on the screen and it goes on with what you asked.
 
 The buttons at the end of the message box are the whole voice screen. The
 microphone stays in its place and shows what voice does:
@@ -29,7 +40,7 @@ microphone stays in its place and shows what voice does:
 | The microphone | What it means | A press |
 |---|---|---|
 | White | Voice is off | starts voice |
-| Grey with a ring | Voice starts. In the first setup the ring fills with what is downloaded | does nothing; the X stops the start |
+| Grey with a ring | Voice starts, or the first setup runs and the ring fills with what is downloaded | opens the setup while it runs; while voice starts it does nothing, and the X stops the start |
 | Green, breathing | Kollab hears you | mutes the microphone, voice stays on |
 | Green, the glow follows your voice | You are talking | mutes the microphone |
 | Grey with a line through it | The microphone is muted | turns the microphone on again |
@@ -44,8 +55,10 @@ When something goes wrong, one line above the message says so, with the button t
 fixes it: **Start Again** after voice stopped, **Use It Here** when another chat took
 voice (one chat at a time has it), **Allow Microphone** when the microphone is
 blocked. In Kollab.app that button opens the Mac's microphone settings. The line goes
-away when you start to type. While the first start installs and downloads, a line says so
-too.
+away when you start to type.
+
+If a voice room stops while audio is still being sent, the room receives the
+service's reason for stopping so it can show the appropriate recovery action.
 
 Voice waits while you think: a pause ends your turn after 0.7 to 4 seconds, and it learns
 from how you talk where in that range to wait.
@@ -59,14 +72,19 @@ Brief event-stream interruptions reconnect automatically, and healthy voice
 events reset the retry delay. PhoneLink calls stay active while the phone bridge
 is in the LiveKit room, even if its event stream reconnects.
 
-The first start sets voice up. The packages and the models of the selected engines
-come at the same time, and the strip counts them together ("Downloading voice, 2.2 of
-5.0 GB"). On a connection of 220 Mbit/s that takes a bit more than three minutes. Then hearing
-and speaking load at the same time, which is all that a later start does. The X works at any
-point: the installation and the downloads end within about ten seconds, unless another
-chat waits for the same setup. The next start goes on where they stopped. A connection
-that drops for a minute ends nothing: the download goes on from the same byte. When the
-disk has too little space, voice says how much it needs before it downloads anything.
+The first press of the microphone sets voice up. **Settings > Voice** opens on one page, and the
+download runs already: the packages and the models of the selected engines come at the same time,
+counted together. Press a name to hear that voice; the samples come with Kollab. Close the page and
+keep working. A ring at the top right of every screen shows how far it is. Its card shows the three
+parts and the time left, pauses the download, and says what stopped it with the button that helps.
+When everything is here it says **Voice Is Ready**, and **Start Talking** starts voice in the open chat.
+
+The setup belongs to the computer, not to a chat. It goes on when you switch chats, reload the page,
+close it, or restart Kollab. Only **Pause** holds it, until you press **Resume**. On a connection of
+220 Mbit/s the download takes a bit more than three minutes. Then hearing and speaking load at the same
+time, which is all that a later start does. A connection that drops for a minute ends nothing: the
+download goes on from the same byte, and when the internet is away longer Kollab tries again every 30
+seconds. When the disk has too little space, voice says how much it needs before it downloads anything.
 The voice service keeps the code of the
 Kollab that started it, so after an update voice replaces a service running
 other code the next time it starts with no chat using it (`/voice status` shows
@@ -395,13 +413,12 @@ directories and custom voice prompts are user-owned files and are preserved.
 
 ## Voice Prompt settings
 
-Settings → Voice → Voice Prompt in the web UI, or `/voice config` in the terminal, holds three settings. They change
-spoken replies only; typed messages never see them.
+Settings → Voice → Voice Prompt in the web UI, or `/voice config` in the terminal, holds three settings. The agent
+gets them while you listen to it, and never otherwise.
 
-- **Instructions**: text added to the instructions of every spoken reply, up to 32 KiB. Clear it to go back to the
-  default: "You are speaking out loud. Answer in short natural sentences, no markdown, no lists, no code blocks. Say
-  what you did, not how you did it." It is saved as `~/.kollab/prompt-overrides/voice/default.md`, the file the
-  engine's `PUT /voice/settings/prompt` writes.
+- **Instructions**: how the agent should talk, up to 32 KiB. Clear it to go back to the default: "Say what you did, not
+  how you did it." It is saved as `~/.kollab/prompt-overrides/voice/default.md`, the file the engine's
+  `PUT /voice/settings/prompt` writes. How to use the speak tool is not part of it: Kollab tells the agent that itself.
 - **Personality**: Max Gen Z (the default), Neutral or Professional. Saved as `voice.livekit.personality` in
   `~/.kollab/config.json`.
 - **Reasoning**: Off (the default, and the fastest) or Low. Saved as `voice.livekit.reasoning` in

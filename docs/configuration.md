@@ -20,7 +20,7 @@ Profiles define how you connect to LLM providers. Each profile specifies the pro
 | `model` | string | Model identifier (e.g., `gpt-5.6-terra`, `claude-sonnet-5`) |
 | `api_key` | string | API authentication key |
 | `base_url` | string | Custom endpoint URL; starts with `https://`, or with `http://` for a server on this computer (`localhost`, `127.0.0.1`, `[::1]`) |
-| `temperature` | float | Sampling randomness (0.0-2.0, default: 0.7) |
+| `temperature` | float | Sampling randomness (0.0-2.0, default: 0.7; must be a number, not a boolean) |
 | `max_tokens` | int | Maximum output tokens to generate (default: 16384; must be an integer, not a boolean; standard Responses providers send this as `max_output_tokens`, while ChatGPT OAuth/Codex uses its backend default) |
 | `timeout` | float | Request timeout in seconds (default: 60.0) |
 
@@ -54,7 +54,9 @@ Manage provider connections with `/providers` or add one with `/setup`. Use
 
 Provider connections are stored in `config.json` under
 `kollabor.llm.profiles`. Job selections are stored under
-`kollabor.llm.jobs`.
+`kollabor.llm.jobs`. When adding a profile, Kollab checks both the shared and
+project config for names saved by another window and chooses a free name.
+Editing an existing profile continues to update it.
 
 ## Config File Locations
 

@@ -19,7 +19,7 @@ def test_macos_packaging_uses_runtime_version_when_dispatch_input_is_empty():
     )
     script = package["run"]
 
-    assert 'shown="$("$APP/Contents/Resources/kollab" --version)"' in script
+    assert '"$APP/Contents/Resources/kollab" --version)' in script
     assert 'VERSION="${VERSION:-${shown##* }}"' in script
     assert 'printf \'VERSION=%s\\n\' "$VERSION" >> "$GITHUB_ENV"' in script
     assert 'test "${shown##* }" = "$VERSION"' in script

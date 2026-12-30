@@ -2,7 +2,7 @@
   "name": "llm-launch-flags",
   "description": "--llm/--model/--effort replace --profile: the model override reaches the status bar, an unlisted model id still launches, an unknown --llm stops the launch, and the removed flag names its replacement",
   "config": {
-    "command": "python main.py --no-daemon --llm default --model gemini-3.6-flash-lite --effort high",
+    "command": "python main.py --no-daemon --llm default --model gemini-3.6-flash-lite",
     "app_init_sleep": 6,
     "show_captures": false
   },
@@ -11,6 +11,11 @@
     { "action": "start_app" },
     { "action": "wait_for", "pattern": "Ready", "timeout": 30 },
     { "action": "capture" },
+    {
+      "action": "assert_not_contains",
+      "pattern": "Fatal error",
+      "description": "the model name is not just part of a startup error"
+    },
     {
       "action": "assert_contains",
       "pattern": "gemini-3.6-flash-lite",

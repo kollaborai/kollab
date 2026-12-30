@@ -215,6 +215,8 @@ every module whose optional packages are installed imports (numpy and a2a are
 not, so 8 modules are skipped), `--agent-smoke` passes against
 `.venv\Scripts\kollab.exe`, and `scripts/engine_smoke.py` opens a session through
 the engine, gets its state and closes it, leaving no process behind.
+On failure the engine smoke reports filtered diagnostics followed by the last
+40 unfiltered lines of each log, so stalled startup progress is visible.
 The packaged binary, the Windows-gated Rust and the installed desktop app run
 on windows-latest in `binaries.yml`; nothing has run on a person's Windows
 machine yet.
