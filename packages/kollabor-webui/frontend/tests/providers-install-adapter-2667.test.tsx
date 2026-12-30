@@ -65,13 +65,13 @@ describe("Providers offers Install when Check Connection finds no adapter (#2667
     expect(host.textContent).not.toContain("Kollab needs to install");
   });
 
-  it("explains a missing Node.js with a link to nodejs.org", async () => {
-    api.installAcpAdapter.mockResolvedValue({ success: false, error: "node_missing", message: "Node.js was not found." });
+  it("shows the runtime installation failure returned by the route", async () => {
+    api.installAcpAdapter.mockResolvedValue({ success: false, error: "node_install_failed", message: "No internet connection is available to install Node.js." });
     await act(async () => root.render(<Providers api={api as unknown as EngineApi} />));
     await act(async () => {});
     await click("Check Connection");
     await click("Install");
-    expect(host.textContent).toContain("Node.js is needed to install this adapter.");
-    expect(document.querySelector('a[href="https://nodejs.org"]')).not.toBeNull();
+    expect(host.textContent).toContain("No internet connection is available to install Node.js.");
+    expect(document.querySelector('a[href="https://nodejs.org"]')).toBeNull();
   });
 });
