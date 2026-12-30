@@ -41,13 +41,14 @@ status=0
 unshare --user --map-root-user --mount --pid --fork --mount-proc /bin/bash -c '
   set -euo pipefail
   mount --bind "$RUN/tmp" /tmp
-  export HOME="$RUN/home" TMPDIR=/tmp KOLLAB_NO_KEYRING=1 PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1
+  export HOME="$RUN/home" KOLLAB_CONFIG_DIR="$RUN/home/.kollab"
+  export TMPDIR=/tmp KOLLAB_NO_KEYRING=1 PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1
   PP="$W"; for d in "$W"/packages/*/src; do PP="$PP:$d"; done; export PYTHONPATH="$PP"
   cd "$HOME"
   "$PY" -m kollabor_engine serve --port "$KOLLAB_LIVE_ENGINE_PORT" > "$RUN/engine.log" 2>&1 &
   # The second computer: its own HOME and /tmp (hub sockets live there).
   unshare --mount --fork /bin/bash -c "mount --bind \"$RUN/tmp2\" /tmp && cd \"$RUN/home2\" && \
-    HOME=\"$RUN/home2\" exec \"$PY\" -m kollabor_engine serve --port $((KOLLAB_LIVE_ENGINE_PORT + 1))" \
+    HOME=\"$RUN/home2\" KOLLAB_CONFIG_DIR=\"$RUN/home2/.kollab\" exec \"$PY\" -m kollabor_engine serve --port $((KOLLAB_LIVE_ENGINE_PORT + 1))" \
     > "$RUN/engine2.log" 2>&1 &
   "$PY" "$HERE/driver.py" > "$RUN/driver.log" 2>&1
 ' || status=$?

@@ -1721,15 +1721,16 @@ class RelayAgentBridge:
     ) -> dict[str, str]:
         """Submit a private enrollment code through a typed local RPC.
 
-        ``on_submitted`` fires once the relay holds the request. Only the
-        workspace owner can say so; a non-owner window has one blocking RPC to
-        the owner and never calls it.
+        ``on_submitted`` fires once the relay holds the request. A caller that
+        needs it must start and poll enrollment in the workspace owner.
         """
         self._require_human_network_context("remote model turns cannot enroll devices")
         await self._ensure_owner()
         params = {"agent_id": self.identity.agent_id, "domain": domain, "code": code}
         if self.commands is not None:
             return await self._rpc_enroll_device(params, on_submitted=on_submitted)
+        if on_submitted is not None:
+            raise RelayError("workspace relay owner changed; retry")
         record = self.owner.owner()
         if record is None:
             raise RelayError("workspace relay owner is starting; retry shortly")
