@@ -1,4 +1,4 @@
-"""Voice session control API, voice-session SSE and the two worker routes (/turns, /events)."""
+"""Voice session control API, voice-session SSE and the worker routes (/turns, /speech, /events)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 from sse_starlette.sse import EventSourceResponse
 
 from kollabor.state.remote import ReloadNeededError
@@ -19,7 +19,6 @@ from ..voice_types import (
     CreateVoiceSessionRequest,
     JoinVoiceSessionRequest,
     StopVoiceSessionRequest,
-    TurnId,
     VoiceTranscriptSnapshot,
     VoiceTurnRequest,
 )
@@ -72,10 +71,6 @@ class _VoiceEventsBody:
         finally:
             if self._opened:
                 await self._control.listener_closed(self._voice_session_id)
-
-
-class InterruptedReply(BaseModel):
-    text: str
 
 
 def _control(request: Request) -> VoiceControl:
@@ -250,8 +245,9 @@ async def voice_session_events(
 
 @router.post("/voice/sessions/{voice_session_id}/turns")
 async def worker_turn(request: Request, voice_session_id: str, body: VoiceTurnRequest):
-    """Admit a turn and stream the reply as NDJSON speech sentences (see VoiceControl.open_turn)."""
-    try:
+    """Hand the user's words to the agent (see VoiceControl.open_turn)."""
+
+    async def run():
         if body.kind == "speech" and len(body.display_text.encode()) > MAX_FINAL_TRANSCRIPT_BYTES:
             raise RuntimeHostError(
                 "transcript_too_large", 413, "Voice transcript exceeds the size limit."
@@ -260,46 +256,33 @@ async def worker_turn(request: Request, voice_session_id: str, body: VoiceTurnRe
             raise RuntimeHostError(
                 "target_mismatch", 409, "Transcript belongs to another voice session."
             )
-        turn = await _control(request).open_turn(
-            voice_session_id,
-            VoiceTranscriptSnapshot(**body.model_dump(exclude={"kind", "talk_over"})),
-            kind=body.kind,
-            talk_over=body.talk_over,
+        how = {"kind", "talk_over", "heard", "missed"}
+        return JSONResponse(
+            await _control(request).open_turn(
+                voice_session_id,
+                VoiceTranscriptSnapshot(**body.model_dump(exclude=how)),
+                **body.model_dump(include=how),
+            )
         )
-    except ReloadNeededError as exc:
-        # The agent's code changed on disk after it started (#571): say so
-        # instead of letting this fall through as an opaque 500.
-        return error_response(RuntimeHostError("reload_needed", 409, str(exc)))
-    except RuntimeHostError as exc:
-        return error_response(exc)
 
-    async def lines():
-        try:
-            async for item in turn:
-                yield json.dumps(item, ensure_ascii=False) + "\n"
-        finally:
-            # A client that goes away mid-reply closes the turn: that is a barge-in.
-            await turn.aclose()
-
-    return StreamingResponse(lines(), media_type="application/x-ndjson")
+    return await _guard(run)
 
 
-@router.post("/voice/sessions/{voice_session_id}/turns/{turn_id}/interrupted")
-async def worker_interrupted_reply(
-    request: Request, voice_session_id: str, turn_id: TurnId, body: InterruptedReply
-):
-    """A talk-over cut the reply short: the worker posts the part it played."""
+@router.get("/voice/sessions/{voice_session_id}/speech")
+async def worker_speech(request: Request, voice_session_id: str):
+    """What this room says out loud, as NDJSON, until the caller hangs up (see VoiceControl.speech)."""
 
     async def run():
-        if len(body.text.encode()) > MAX_FINAL_TRANSCRIPT_BYTES:
-            raise RuntimeHostError(
-                "transcript_too_large", 413, "Voice transcript exceeds the size limit."
-            )
-        return JSONResponse(
-            await _control(request).record_interrupted_reply(
-                voice_session_id, turn_id, body.text
-            )
-        )
+        speech = await _control(request).speech(voice_session_id)
+
+        async def lines():
+            try:
+                async for item in speech:
+                    yield json.dumps(item, ensure_ascii=False) + "\n"
+            finally:
+                await speech.aclose()
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
 
     return await _guard(run)
 

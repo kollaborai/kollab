@@ -1,7 +1,7 @@
 """The JSONL append is bound to the session it captured (#676 review P2).
 
 ``reset_session`` repoints ``session_file`` without taking the write lock,
-and ``rewrite_voice_turn`` holds that lock across a ``to_thread`` — so an
+and a rewrite of the log holds that lock across a ``to_thread`` — so an
 append that queued behind a rewrite can wake up after the session was
 replaced. Opening whatever ``session_file`` points at THEN would land the
 old-session row (its ``sessionId`` was stamped at call time) inside the
@@ -27,8 +27,8 @@ def test_append_queued_behind_rewrite_does_not_write_into_replaced_session(
         release_rewrite = asyncio.Event()
 
         async def hold_lock_like_rewrite():
-            # rewrite_voice_turn holds the write lock across its to_thread
-            # rewrite; the duration is what opens the window.
+            # A rewrite holds the write lock across its to_thread; the
+            # duration is what opens the window.
             async with logger._write_lock:
                 rewrite_running.set()
                 await release_rewrite.wait()

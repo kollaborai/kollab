@@ -153,7 +153,6 @@ ORDERED_ATTACHED_RPC_METHODS = frozenset(
         "state.send_message",
         "state.send_message_batch",
         "state.cancel_current_request",
-        "state.voice_interrupted_reply",
         # ACP client turns use a separate broker but still require submit/cancel
         # ordering on this connection.
         "state.acp_submit",
