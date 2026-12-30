@@ -166,7 +166,7 @@ most people never need.
 | **Ready** | Voice is set up. **Run Setup Again** opens the setup page | |
 | **Agent Voice** | Press a name: you hear it, and the agent talks with it from its next sentence. A voice that is not on the computer yet comes by itself (2 to 4 MB) | **Speaks With** VibeVoice or Kokoro, VibeVoice's **Steps** and **Guidance**, Kokoro's **Speed**, and **Your Own Voice** |
 | **Microphone** | The microphone of the device in front of you. Each computer and phone keeps its own pick | The list of microphones, and **Test**, whose bars follow your voice |
-| **How It Talks** | Casual (the default), Neutral or Professional. A press plays an example in the picked voice, except in one of your own | **Instructions** and **Thinking** |
+| **How It Talks** | Casual (the default), Neutral or Professional. A press plays an example in the picked voice, except in a server's or one of your own | **Instructions** and **Thinking** |
 | **Only My Voice** | Helps Kollab ignore the TV and other people ([more](#echo-cancellation-and-only-my-voice)) | **How Sure It Must Be** and **Lines Remembered** |
 | **Runs On** | What hears you and speaks. **Change** shows [your computers](#when-another-of-your-computers-hears-you-and-speaks) with the models on the one in use, and [servers](#when-a-server-hears-you-and-speaks) | |
 | **Answers With** | The Profile that answers what you say. **Change in Providers** opens the Voice column | |
