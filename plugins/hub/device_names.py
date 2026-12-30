@@ -17,6 +17,8 @@ from pathlib import Path
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 HANDLE_RE = re.compile(r"(?P<agent>[a-z0-9][a-z0-9-]{0,62})@(?P<device>[a-z0-9][a-z0-9-]{0,62})")
 TRUST_LEVELS = ("open", "agents", "manual")
+# A contact's own level (#3071). `ask` is never a network level: manual governs sending.
+PEER_TRUST_LEVELS = ("open", "agents", "ask")
 DEFAULT_TRUST = "open"
 
 
@@ -87,6 +89,12 @@ def format_handle(agent: str, device: str) -> str:
 def validate_trust(level: str) -> str:
     if level not in TRUST_LEVELS:
         raise ValueError("trust: open, agents or manual")
+    return level
+
+
+def validate_peer_trust(level: str) -> str:
+    if level not in PEER_TRUST_LEVELS:
+        raise ValueError("trust: open, agents or ask")
     return level
 
 
