@@ -63,7 +63,7 @@ def _find_cli(name: str, search_path: str | None, home: Path, fixed_dirs: tuple[
             found = shutil.which(name) or ""
     else:
         found = shutil.which(name, path=search_path) or ""
-        if not _usable(found):
+        if not _usable(found) and executable_resolution.capture_complete():
             found = _login_shell_which(name)
     candidates = [found, str(home / ".local/bin" / name), str(home / ".claude/local" / name)]
     candidates += [str(folder / name) for folder in _managed_dirs(home)]
