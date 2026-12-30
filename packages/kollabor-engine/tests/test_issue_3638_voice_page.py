@@ -65,7 +65,7 @@ class Computer:
         self.root, self.here, self.free = root, {"parakeet", "vibevoice"}, 100 * GB
         self.calls, self.speaker, self.stopped = [], None, 0
 
-    def setup(self, root, parts):
+    def setup(self, root, parts, by_size=False):
         missing = [name for name in parts if name not in self.here]
         total = {"downloaded": (len(parts) - len(missing)) * GB, "total": len(parts) * GB}
         return SimpleNamespace(space=len(missing) * GB, step=lambda _: {**total, "parts": {}})
