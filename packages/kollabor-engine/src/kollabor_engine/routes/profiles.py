@@ -521,12 +521,12 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
         if checked and checked[0] == result["choices_fingerprint"]:
             result["sign_in_status"] = checked[1]
     elif provider in ("openai", "openai_responses") and str(getattr(profile, "auth_type", "")).lower() == "oauth":
-        from kollabor_ai.oauth.token_storage import stored_login_mark
+        from kollabor_ai.oauth.token_storage import stored_login_status
 
         login_name = None if profile.name == "openai-oauth" else profile.name
-        login_mark = stored_login_mark("openai", login_name)
-        if login_mark is not None:
-            result["sign_in_status"] = "signed_in" if login_mark else "not_signed_in"
+        signed_in = stored_login_status("openai", login_name)
+        if signed_in is not None:
+            result["sign_in_status"] = "signed_in" if signed_in else "not_signed_in"
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
     # A harness brings its own sign-in, so only a check that found none speaks against it. It starts by the rule
