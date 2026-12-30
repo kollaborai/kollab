@@ -164,7 +164,7 @@ USE_COMPUTER_NETWORK = "use_computer_network"
 _POLL_SECONDS = 0.5
 _REQUEST_WAIT_SECONDS = 20.0
 _APPROVAL_WAIT_SECONDS = 30.0
-_joining: set = set()
+_joining: set[str] = set()
 
 
 def _no_network(panel: Dict[str, Any]) -> bool:
@@ -266,13 +266,14 @@ async def _poll(check, limit: float):
 
 
 async def _use_computer_network(session: EngineSession, owner_id: str) -> Dict[str, Any]:
-    if session.session_id in _joining:
+    folder = await asyncio.to_thread(os.path.realpath, _folder(session))
+    if folder in _joining:
         return error_result("This folder is already joining a network.")
-    _joining.add(session.session_id)
+    _joining.add(folder)
     try:
         return await _join_computer_network(session, owner_id)
     finally:
-        _joining.discard(session.session_id)
+        _joining.discard(folder)
 
 
 async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[str, Any]:
@@ -292,7 +293,11 @@ async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[
         reason = offer.get("reason") or "try again"
         return error_result(f"Could not create a join code in {where}: {str(reason).rstrip('.')}.")
     offer_id = offer["offer_id"]
-    sent = await session.state.hub_enroll(domain, offer.pop("code"))
+    try:
+        sent = await session.state.hub_enroll(domain, offer.pop("code"))
+    except Exception as exc:
+        logger.warning("Folder join submission failed: %s", type(exc).__name__)
+        return error_result("This folder could not send its join request.")
     if sent.get("status") not in ("pending", "approved"):
         return error_result("This folder could not send its join request.")
     if sent["status"] == "pending":
@@ -317,7 +322,11 @@ async def _join_computer_network(session: EngineSession, owner_id: str) -> Dict[
             status = (await session.state.hub_enroll_status(sent["receipt_id"])).get("status")
             return None if status == "pending" else status
 
-        status = await _poll(approved, _APPROVAL_WAIT_SECONDS)
+        try:
+            status = await _poll(approved, _APPROVAL_WAIT_SECONDS)
+        except Exception as exc:
+            logger.warning("Folder join status check failed: %s", type(exc).__name__)
+            return error_result("Could not check whether this folder connected. Reopen Network for its current status.")
         if status is None:
             return ok_result(
                 f"Accepted in {where}. This folder is still connecting; reopen Network in a moment."

@@ -92,6 +92,8 @@ Agents are named collaborators with instructions and optional skills. A roster
 groups related agents; a team starts several roles together, lead first. Open
 Agents in the sidebar footer to inspect rosters and teams. To start one agent,
 use Session Options beside +, choose Agent, Model and Workspace, then Start Session.
+If Kollab does not answer the request, the start screen explains that and you can
+press Start Session again after a moment.
 Use Agents > Teams > Configure & Launch when the work divides into roles.
 
 For two running agents, choose **New Room** in an agent’s sidebar menu.

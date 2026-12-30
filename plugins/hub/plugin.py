@@ -294,7 +294,11 @@ CONNECT_SUBCOMMANDS = [
         "status", "", "Show network, this device, contact route, online agents"
     ),
     SubcommandInfo("name", "<name>", "Name this device"),
-    SubcommandInfo("trust", "open|agents|manual", "Trust level for this network"),
+    SubcommandInfo(
+        "trust",
+        "open|agents|manual",
+        "Trust level for this network; <device> open|agents|ask for one contact",
+    ),
     SubcommandInfo(
         "knock", '<route> "text"', "Ring a stranger's contact route; redials for an hour"
     ),
@@ -3502,6 +3506,7 @@ class HubPlugin(BasePlugin):
             "busy": "The receiving agent is busy.",
             "skipped": "The receiving agent skipped this request.",
             "timeout": "The receiving agent timed out.",
+            "spend_limit": "The receiving agent paused at its spend limit.",
             "error": "The receiving agent could not complete this request.",
         }.get(outcome, "The receiving agent could not complete this request.")
 
@@ -14456,6 +14461,12 @@ class HubPlugin(BasePlugin):
             )
         if op == "offer":
             return await self._run_connect_enrollment_offer(str(args.get("domain", "")))
+        if op == "enroll":
+            return await self._run_connect_enrollment(
+                args.get("domain"), args.get("code"), from_owner_proxy=True,
+            )
+        if op == "enroll_status":
+            return await self._connect_enrollment_status(args.get("receipt_id"), from_owner_proxy=True)
         if op in ("halt_snapshot", "halt_members", "halt_act"):
             # The halt panels' three context methods (plugins/hub/halt_context.py).
             relay = self._relay_agent
@@ -14919,7 +14930,9 @@ class HubPlugin(BasePlugin):
         network = self._relay_network_name(self._relay_network_domain() or domain)
         return f"joined {network} as {device}. trust: {self._relay_trust_level()}"
 
-    async def _run_connect_enrollment(self, domain: str, code: str) -> dict[str, str]:
+    async def _run_connect_enrollment(
+        self, domain: str, code: str, *, from_owner_proxy: bool = False,
+    ) -> dict[str, str]:
         """Start typed enrollment in the daemon that owns the local identity.
 
         Returns as soon as the relay holds the join request: ``pending`` plus
@@ -14943,6 +14956,20 @@ class HubPlugin(BasePlugin):
             if self._identity is None or self._rpc_server is None:
                 return {"error": "connect enrollment is unavailable"}
             await self._start_relay_agent()
+            owner_socket = self._connect_owner_socket()
+            if owner_socket:
+                if from_owner_proxy:
+                    return failed  # ownership moved before this daemon handled the call
+                self._relay_agent._require_human_network_context(
+                    "remote model turns cannot enroll devices"
+                )
+                from kollabor.state.interface import enrollment_result
+
+                # The owner's callback releases this call before approval.
+                result = await AgentMessenger.request_connect_proxy(
+                    owner_socket, "enroll", {"domain": domain, "code": code}, timeout=60.0,
+                )
+                return enrollment_result(result, allow_failed=True) or failed
             enroll = getattr(self._relay_agent, "enroll_device", None)
             if enroll is None:
                 return {"error": "connect enrollment is unavailable"}
@@ -15006,15 +15033,25 @@ class HubPlugin(BasePlugin):
             return failed if task.cancelled() else task.result()
         return {"status": "pending", "receipt_id": receipt}
 
-    async def _connect_enrollment_status(self, receipt_id: str) -> dict[str, str]:
+    async def _connect_enrollment_status(
+        self, receipt_id: str, *, from_owner_proxy: bool = False,
+    ) -> dict[str, str]:
         """Where a started join stands, without waiting.
 
         ``failed`` means the daemon ended the attempt (the offer expired, was
         used, or the relay refused); an unknown receipt raises, because the
         daemon cannot say what became of a request it no longer tracks.
         """
+        if not isinstance(receipt_id, str) or not 1 <= len(receipt_id) <= 128:
+            raise ValueError("invalid connect receipt")
         task = self.__dict__.get("_connect_joins", {}).get(receipt_id)
         if task is None:
+            if not from_owner_proxy:
+                from kollabor.state.interface import enrollment_result
+
+                ok, result = await self._connect_via_owner("enroll_status", {"receipt_id": receipt_id})
+                if ok and (checked := enrollment_result(result, allow_failed=True)) is not None:
+                    return checked
             raise ValueError("connect request is not tracked")
         if not task.done():
             return {"status": "pending", "receipt_id": receipt_id}
@@ -19744,7 +19781,7 @@ class HubPlugin(BasePlugin):
             return {}
         summary = result.get("summary") if isinstance(result, dict) else None
         if not isinstance(summary, dict) or not any(
-            summary.get(name) for name in ("ringing", "missed", "notices")
+            summary.get(name) for name in ("ringing", "missed", "notices", "waiting")
         ):
             return {}
         return summary

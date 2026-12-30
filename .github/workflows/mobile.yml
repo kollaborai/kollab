@@ -42,6 +42,8 @@ on:
         required: false
       PLAY_SERVICE_ACCOUNT_JSON:
         required: false
+  schedule:
+    - cron: "17 3 * * *"
   pull_request:
     paths:
       - desktop/src-tauri/**
@@ -54,6 +56,7 @@ permissions:
 
 jobs:
   ios:
+    if: github.event_name != 'schedule'
     name: iOS archive
     # Store build numbers come from the clock, so this platform's store builds queue one at a
     # time; pull request rehearsals upload nothing and keep their own group.
@@ -221,7 +224,7 @@ jobs:
     # Store build numbers come from the clock, so this platform's store builds queue one at a
     # time; pull request rehearsals upload nothing and keep their own group.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('mobile-rehearsal-android-{0}', github.run_id) || 'mobile-store-android' }}
+      group: ${{ (github.event_name == 'pull_request' || github.event_name == 'schedule') && format('mobile-rehearsal-android-{0}', github.run_id) || 'mobile-store-android' }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -294,6 +297,7 @@ jobs:
       - name: Build signed Android AAB
         if: >-
           github.event_name != 'pull_request' &&
+          github.event_name != 'schedule' &&
           env.ANDROID_SIGNING_AVAILABLE == 'true'
         working-directory: desktop
         env:
@@ -313,17 +317,18 @@ jobs:
           export KOLLAB_ANDROID_UPLOAD_KEYSTORE_PASSWORD="$ANDROID_UPLOAD_KEYSTORE_PASSWORD"
           export KOLLAB_ANDROID_UPLOAD_KEY_ALIAS="$ANDROID_UPLOAD_KEY_ALIAS"
           export KOLLAB_ANDROID_UPLOAD_KEY_PASSWORD="$ANDROID_UPLOAD_KEY_PASSWORD"
-          cargo tauri android build --target aarch64 --aab --ci
+          ../scripts/ci/android-build-retry --target aarch64 --aab --ci
 
       - name: Build unsigned Android AAB rehearsal
         if: >-
           github.event_name == 'pull_request' ||
+          github.event_name == 'schedule' ||
           env.ANDROID_SIGNING_AVAILABLE != 'true'
         working-directory: desktop
         env:
           KOLLAB_ANDROID_VERSION_CODE: ${{ env.KOLLAB_BUILD_NUMBER }}
           KOLLAB_ANDROID_VERSION_NAME: ${{ env.KOLLAB_RELEASE_VERSION }}
-        run: cargo tauri android build --target aarch64 --aab --ci
+        run: ../scripts/ci/android-build-retry --target aarch64 --aab --ci
 
       - name: Collect AAB and enforce 16 KB native page alignment
         run: |
@@ -339,16 +344,18 @@ jobs:
       - name: Build unsigned Android APK rehearsal
         if: >-
           github.event_name == 'pull_request' ||
+          github.event_name == 'schedule' ||
           env.ANDROID_SIGNING_AVAILABLE != 'true'
         working-directory: desktop
         env:
           KOLLAB_ANDROID_VERSION_CODE: ${{ env.KOLLAB_BUILD_NUMBER }}
           KOLLAB_ANDROID_VERSION_NAME: ${{ env.KOLLAB_RELEASE_VERSION }}
-        run: cargo tauri android build --target aarch64 --apk --debug --ci
+        run: ../scripts/ci/android-build-retry --target aarch64 --apk --debug --ci
 
       - name: Collect APK and enforce 16 KB native page alignment
         if: >-
           github.event_name == 'pull_request' ||
+          github.event_name == 'schedule' ||
           env.ANDROID_SIGNING_AVAILABLE != 'true'
         run: |
           set -euo pipefail
@@ -360,6 +367,7 @@ jobs:
             --llvm-readelf "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name != 'schedule'
         with:
           name: mobile-android
           path: ${{ runner.temp }}/mobile-android/
@@ -371,6 +379,7 @@ jobs:
       - name: Upload AAB to Play internal track
         if: >-
           github.event_name != 'pull_request' &&
+          github.event_name != 'schedule' &&
           inputs.upload == true &&
           env.ANDROID_SIGNING_AVAILABLE == 'true' &&
           env.PLAY_UPLOAD_AVAILABLE == 'true'

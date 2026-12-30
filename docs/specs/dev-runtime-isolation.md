@@ -23,7 +23,7 @@ The dev channel stores global state below `~/.kollab-dev/.kollab/`, project-loca
 - Dev relay systemd units use `kollab-relay:dev-<domain>`; stable units retain `kollab-relay-<domain>`. The colon cannot occur in a stable unit name, so the namespaces cannot overlap even for domains beginning with `dev-`. Generated units and installation instructions preserve the selected channel, and uninstall targets only that channel's unit.
 - The dev global root is `~/.kollab-dev/.kollab/` both before and after private-home preparation; path lookup itself has no side effects.
 - Dev keyring entries use service name `kollab-dev`; stable entries retain `kollab`.
-- Dev global paths, XDG paths, OAuth data, caches, and Hub state resolve under the isolated dev home. Unix Hub IPC uses `/tmp/kollabor-hub-dev`; stable runtimes retain `/tmp/kollabor-hub`.
+- Dev global paths, XDG paths, OAuth data, caches, and Hub state resolve under the isolated dev home. Unix Hub IPC uses `/tmp/kollabor-hub-dev-<uid>`; stable runtimes use `/tmp/kollabor-hub-<uid>`.
 - Dev project config paths use `.kollab-dev`; stable project paths remain `.kollab`.
 - The dev runtime discards inherited provider credential variables, then imports explicitly prefixed `KOLLAB_DEV_*` provider credentials for the current process tree.
 - Preparation is idempotent: a child with an already prepared dev environment retains its mapped dev credentials.

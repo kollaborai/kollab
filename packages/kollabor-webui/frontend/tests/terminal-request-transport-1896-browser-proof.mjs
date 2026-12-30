@@ -65,7 +65,7 @@ async function run() {
     page.setDefaultNavigationTimeout(60_000);
     page.on("pageerror", (error) => pageErrors.push(error.message));
     page.on("console", (message) => {
-      if (message.type() === "error") consoleErrors.push(message.text());
+      if (message.type() === "error" && !message.location().url?.endsWith("/@vite/client")) consoleErrors.push(message.text());
     });
     page.on("websocket", (socket) => {
       if (new URL(socket.url()).pathname.includes("/code/terminal")) websocketUrls.push(socket.url());

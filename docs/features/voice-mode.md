@@ -57,6 +57,9 @@ voice (one chat at a time has it), **Allow Microphone** when the microphone is
 blocked. In Kollab.app that button opens the Mac's microphone settings. The line goes
 away when you start to type.
 
+If a voice room stops while audio is still being sent, the room receives the
+service's reason for stopping so it can show the appropriate recovery action.
+
 Voice waits while you think: a pause ends your turn after 0.7 to 4 seconds, and it learns
 from how you talk where in that range to wait.
 

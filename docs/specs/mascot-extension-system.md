@@ -153,7 +153,8 @@ influences (`JOINTS_0` and `WEIGHTS_0`) on every primitive of a skinned node wit
 skin, triangle indices that are unsigned integers naming the primitive's own vertices in whole triangles, accessors
 on their component boundary, declared POSITION bounds that match the vertices (morph target POSITION bounds are
 required), morph targets (POSITION, NORMAL and COLOR_0, the ones three.js loads) moving the same vertices with mesh
-weights for each target, unit node rotations, keyframe
+weights for each target, unit node rotations and animation rotation keyframes, buffer view strides from 4 to
+252 bytes in multiples of 4 used only by vertex attributes, keyframe
 values shaped for their path and counted per keyframe (per target for weights), one channel per node property,
 non-empty anchor names, dense (not sparse) inverse bind matrices, nodes forming
 trees (one parent each, scene roots listed once), sparse accessors whose views hold their counts and whose indices
