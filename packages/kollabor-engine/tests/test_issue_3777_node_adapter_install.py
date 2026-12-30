@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from kollabor_engine.routes import profiles
 
-from kollabor.llm import node_runtime
+from kollabor.llm import adapter_cli, node_runtime
 
 
 @pytest.fixture(autouse=True)
@@ -17,6 +17,7 @@ def home(monkeypatch, tmp_path):
 @pytest.mark.parametrize("adapter", ["codex-cli", "claude-code"])
 async def test_missing_node_installs_runtime_then_adapter(monkeypatch, adapter):
     calls = []
+    monkeypatch.setattr(adapter_cli, "installed_cli_env", lambda _adapter: {})
     monkeypatch.setattr(node_runtime, "find_node", lambda: "")
     monkeypatch.setattr(node_runtime, "install_node", lambda: calls.append("node") or "/private/bin/node")
     monkeypatch.setattr(node_runtime, "find_npm", lambda node: "/private/bin/npm")
