@@ -53,7 +53,7 @@ async def test_native_npm_shim_runs_and_resumes_old_managed_binding(tmp_path, mo
     monkeypatch.setattr(ACPProfile, "_login_shell_path", lambda self: "")
     original_which = shutil.which
     monkeypatch.setattr(acp_bridge.shutil, "which",
-                        lambda name: None if name == "codex-acp" else original_which(name))
+                        lambda name, path=None: None if name == "codex-acp" else original_which(name, path=path))
     monkeypatch.setenv("KOLLAB_CONFIG_DIR", str(tmp_path / "config"))
     profile = ACPProfile.builtin("codex-cli", cwd=str(home))
     old_runner = ACPRunner(profile)

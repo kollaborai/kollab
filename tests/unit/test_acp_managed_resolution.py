@@ -31,7 +31,7 @@ def environment(tmp_path, monkeypatch):
     monkeypatch.setenv("KOLLAB_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setattr(ACPProfile, "_login_shell_path", lambda self: "")
     monkeypatch.setattr(adapter_cli, "_login_shell_which", lambda name: "")
-    monkeypatch.setattr(acp_bridge.shutil, "which", lambda command: None)
+    monkeypatch.setattr(acp_bridge.shutil, "which", lambda command, path=None: None)
     return home, tmp_path / "config"
 
 
