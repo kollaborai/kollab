@@ -429,6 +429,10 @@ def _validate_openai_config_internal(config: Dict[str, Any]) -> None:
         max_tokens = config["max_tokens"]
         if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
             raise ProfileValidationError("max_tokens must be an integer")
+        if max_tokens < 1:
+            raise ProfileValidationError(
+                f"max_tokens must be at least 1, got {max_tokens}"
+            )
 
 
 # =============================================================================
