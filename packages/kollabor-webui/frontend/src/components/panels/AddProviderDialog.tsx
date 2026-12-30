@@ -166,6 +166,79 @@ export function AddProviderDialog({
   const [installCommand, setInstallCommand] = useState("");
   const [installable, setInstallable] = useState("");
   const [showInstallCommand, setShowInstallCommand] = useState(false);
+  const [harnessAvailability, setHarnessAvailability] = useState<Record<string, "available" | "missing" | "unknown">>({});
+  const [installingHarness, setInstallingHarness] = useState("");
+  const [harnessErrors, setHarnessErrors] = useState<Record<string, string>>({});
+  const availabilityGeneration = useRef(0);
+  const [availabilityRefresh, setAvailabilityRefresh] = useState(0);
+  useEffect(() => {
+    if (!open || step !== "provider" || typeof api.listAcpAvailability !== "function") return;
+    const generation = ++availabilityGeneration.current;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    let pending = false;
+    let unresolved = true;
+    setHarnessAvailability({});
+    const poll = async () => {
+      if (controller.signal.aborted || document.hidden || pending || !unresolved || attempts >= 10) return;
+      pending = true;
+      attempts += 1;
+      const request = new AbortController();
+      const cancelRequest = () => request.abort();
+      controller.signal.addEventListener("abort", cancelRequest, { once: true });
+      const requestDeadline = setTimeout(cancelRequest, 5000);
+      try {
+        const result = await api.listAcpAvailability(request.signal);
+        if (controller.signal.aborted || request.signal.aborted || availabilityGeneration.current !== generation) return;
+        setHarnessAvailability(result.harnesses);
+        setHarnessErrors((previous) => {
+          const next = { ...previous };
+          for (const [adapter, availability] of Object.entries(result.harnesses)) {
+            if (availability === "available") delete next[adapter];
+          }
+          return next;
+        });
+        unresolved = Object.values(result.harnesses).some((value) => value === "unknown");
+        if (unresolved && attempts < 10 && !document.hidden) timer = setTimeout(() => void poll(), 1000);
+      } catch {
+        if (!controller.signal.aborted && availabilityGeneration.current === generation) setHarnessAvailability({});
+        unresolved = false;
+      } finally {
+        clearTimeout(requestDeadline);
+        controller.signal.removeEventListener("abort", cancelRequest);
+        pending = false;
+      }
+    };
+    const visibilityChanged = () => {
+      if (document.hidden) { if (timer) clearTimeout(timer); timer = undefined; }
+      else void poll();
+    };
+    document.addEventListener("visibilitychange", visibilityChanged);
+    void poll();
+    return () => {
+      availabilityGeneration.current += 1;
+      controller.abort();
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibilityChanged);
+    };
+  }, [api, open, step, availabilityRefresh]);
+  const installHarness = async (adapter: string) => {
+    setInstallingHarness(adapter);
+    setHarnessErrors((previous) => ({ ...previous, [adapter]: "" }));
+    try {
+      const result = await api.installAcpAdapter(adapter);
+      if (!result.success) {
+        setHarnessErrors((previous) => ({ ...previous, [adapter]: result.error === "install_timeout" ? "Installation took too long. Try again." : "Installation could not finish. Try again." }));
+      } else {
+        setAvailabilityRefresh((value) => value + 1);
+      }
+    } catch {
+      setHarnessErrors((previous) => ({ ...previous, [adapter]: "Installation failed. Try again." }));
+    } finally {
+      setInstallingHarness((current) => current === adapter ? "" : current);
+    }
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [signInRetrying, setSignInRetrying] = useState(false);
@@ -232,6 +305,7 @@ export function AddProviderDialog({
     setCheckedConnection(false);
     setCommandError("");
     setInstallCommand("");
+    setHarnessErrors({});
     setError("");
     setSignInRetrying(false);
     setStatus("");
@@ -389,8 +463,10 @@ export function AddProviderDialog({
         let discoveryMore = false;
         const catalogWaitDeadline = Date.now() + 10_000;
         let missingCheckedModels = false;
+        let refresh = true;
         do {
-          const choices = await api.listModelChoices("", true);
+          const choices = await api.listModelChoices("", refresh);
+          refresh = false;
           models = choices.choices.filter((item) => item.profile === saved);
           discoveryMore = Boolean(choices.discovery?.[saved]?.more);
           missingCheckedModels = discoveredModels.some((discovered) =>
@@ -499,7 +575,18 @@ export function AddProviderDialog({
       </DialogHeader>
       <div data-dialog-scroll-viewport className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
         {step === "provider" ? <div className="space-y-5">
-          <section><h3 className="text-sm font-semibold">Harnesses</h3><p className="text-muted-foreground mt-1 text-xs">An agent app you already use. Kollab starts it and talks to it over ACP; it keeps its own tools and sign-in.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{HARNESS_CHOICES.map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => { dropMorePick(); setMoreSearch(""); setChoiceId(item.id); setCommand(item.adapter ?? ""); setArgs(item.args ?? ""); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>{tileContent(item.id, item.label, item.subtitle, item.id === "acp" ? "acp" : undefined)}{choiceId === item.id ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button>)}</div></section>
+          <section><h3 className="text-sm font-semibold">Harnesses</h3><p className="text-muted-foreground mt-1 text-xs">An agent app you already use. Kollab starts it and talks to it over ACP; it keeps its own tools and sign-in.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{HARNESS_CHOICES.map((item) => {
+            const adapter = item.id === "codex" ? "codex-cli" : item.id;
+            const missing = ["claude-code", "codex-cli", "opencode"].includes(adapter) && harnessAvailability[adapter] === "missing";
+            return <div key={item.id} className="relative min-w-0">
+              <button type="button" aria-pressed={choiceId === item.id} onClick={() => { dropMorePick(); setMoreSearch(""); setChoiceId(item.id); setCommand(item.adapter ?? ""); setArgs(item.args ?? ""); }} className={`relative h-full w-full rounded-lg p-3 text-left transition-colors ${missing ? "pr-24" : "pr-9"} ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
+                {tileContent(item.id, item.label, item.subtitle, item.id === "acp" ? "acp" : undefined)}
+                {choiceId === item.id ? <TickCircleFilled aria-hidden="true" className={`absolute right-3 size-4 text-highlight ${missing ? "bottom-3" : "top-3"}`} /> : null}
+              </button>
+              {missing ? <Button type="button" size="sm" variant="secondary" aria-label={installingHarness === adapter ? `Installing ${item.label}` : `Install ${item.label}`} aria-busy={installingHarness === adapter || undefined} className="absolute top-2 right-2 pointer-coarse:min-h-11" disabled={Boolean(installingHarness)} onClick={() => void installHarness(adapter)}>{installingHarness === adapter ? "Installing…" : "Install"}</Button> : null}
+              {harnessErrors[adapter] ? <p role="alert" className="px-3 pt-1 text-xs text-destructive">{harnessErrors[adapter]}</p> : null}
+            </div>;
+          })}</div></section>
           <section><h3 className="text-sm font-semibold">Direct Connections</h3><p className="text-muted-foreground mt-1 text-xs">Kollab runs the model itself on its own engine, with its own tools, hooks and agents.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{CHOICES.filter((item) => item.kind !== "harness").map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id && !morePick} onClick={() => { dropMorePick(); setMoreSearch(""); setChoiceId(item.id); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id && !morePick ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>{tileContent(item.id, item.label, item.subtitle, item.id === "custom" ? "custom" : undefined)}{choiceId === item.id && !morePick ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button>)}</div><div ref={moreRef} className="mt-2 space-y-1"><div className="relative"><Input aria-label="More API providers" className="pr-9 pointer-coarse:min-h-11" placeholder="More API providers: Groq, DeepSeek, Mistral, xAI, Together..." value={moreSearch} onChange={(event) => { dropMorePick(); setMoreSearch(event.target.value); }} />{morePick ? <TickCircleFilled aria-hidden="true" className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-highlight" /> : null}</div>{moreSearch.trim() && !morePick ? (moreMatches.length ? <div className="flex flex-col gap-1">{moreMatches.map((item) => <button type="button" key={item.label} onClick={() => pickMore(item)} className="flex w-full min-w-0 items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2 text-left transition-colors hover:bg-muted pointer-coarse:min-h-11"><span className="shrink-0 text-sm font-medium">{item.label}</span><span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{new URL(item.baseUrl).host}</span></button>)}</div> : <p className="px-1 text-xs text-muted-foreground">No provider matches. Custom Endpoint takes any other OpenAI format API.</p>) : null}</div></section>
         </div> : null}
         {step === "name" ? <div className="w-full max-w-[520px] space-y-3"><div className="mb-3 flex w-full items-center justify-between gap-3 rounded-lg bg-muted/50 p-3 text-sm"><div className="flex min-w-0 flex-col"><span className="font-medium">{morePick || choice.label}</span><span className="text-muted-foreground">{morePick ? "Custom Endpoint" : choice.kind === "harness" ? "Harness" : "Direct Connection"}</span></div><Button className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11" size="xs" variant="ghost" onClick={() => setStep("provider")}>Change</Button></div><div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-name">Name</Label><Input id="provider-name" aria-label="Name" className="pointer-coarse:min-h-11" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" /><p className="text-xs text-muted-foreground">Shown in the provider list and every model picker.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-id">ID</Label><Input id="provider-id" aria-label="ID" className="font-mono text-muted-foreground" value={name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")} readOnly /><p className="text-xs text-muted-foreground">Made from the name. Config files and the terminal use it.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-description">Description</Label><Input id="provider-description" aria-label="Description" className="pointer-coarse:min-h-11" placeholder="Optional" value={description} onChange={(event) => setDescription(event.target.value)} /></div></div> : null}

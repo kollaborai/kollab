@@ -42,8 +42,9 @@ def _codex_adapter(root: Path, bundled: str = "0.165.0") -> Path:
 
 @pytest.fixture(autouse=True)
 def quiet_login_shell(monkeypatch):
-    """The person's own login shell must not answer for these tests."""
+    """The person's PATH and login shell must not answer for these tests."""
     monkeypatch.setenv("SHELL", "/usr/bin/false")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
 
 
 @pytest.fixture
@@ -162,7 +163,13 @@ def test_claude_only_the_login_shell_knows_is_used(tmp_path, monkeypatch, cli_en
     """A Dock launch has launchd's PATH; nvm or npm prefixes live only in the login shell's PATH."""
     adapter = _claude_adapter(tmp_path / "adapter")
     claude = _script(tmp_path / "nvm/bin/claude", 'echo "2.1.336 (Claude Code)"')
-    monkeypatch.setenv("SHELL", str(_script(tmp_path / "login-sh", f'echo "{claude}"')))
-    (tmp_path / "bare").mkdir()
+    from kollabor.llm import executable_resolution
 
+    monkeypatch.setenv("SHELL", str(_script(
+        tmp_path / "login-sh", f'printf "__KOLLAB_PATH_BEGIN__{claude.parent}__KOLLAB_PATH_END__"'
+    )))
+    (tmp_path / "bare").mkdir()
+    executable_resolution.invalidate()
+    executable_resolution.search_path()
+    assert executable_resolution.wait_for_capture(2)
     assert cli_env(adapter, str(tmp_path / "bare"), tmp_path) == {"CLAUDE_CODE_EXECUTABLE": str(claude)}
