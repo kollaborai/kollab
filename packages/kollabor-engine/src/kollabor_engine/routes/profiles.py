@@ -131,7 +131,7 @@ def _install_failure(error: str, message: str) -> dict[str, Any]:
 def _run_acp_install(adapter: str) -> dict[str, Any]:
     from kollabor.llm.acp_bridge import ACPProfile
     from kollabor.llm.adapter_cli import _ADAPTERS, _bundled_version, _version, installed_cli_env
-    from kollabor.llm.node_runtime import find_node, find_npm
+    from kollabor.llm.node_runtime import NodeInstallError, find_node, find_npm, install_node
 
     builtin = ACPProfile.BUILTIN_PROFILES[adapter]
     package = str(builtin["install"]).split()[-1]
@@ -154,13 +154,22 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
             node = find_node()
             npm = find_npm(node) if node else ""
             if not node or not npm:
-                return {
-                    "success": False,
-                    "error": "node_missing",
-                    "message": ("Node.js is needed to install this adapter. "
-                                "Install it from https://nodejs.org and try again."),
-                    "path": "",
-                }
+                try:
+                    node = install_node()
+                except NodeInstallError as exc:
+                    messages = {
+                        "offline": "No internet connection is available to install Node.js.",
+                        "no_space": "There is not enough space to install Node.js.",
+                        "checksum": "The Node.js download was damaged. Please try again.",
+                        "unsupported": "This system does not support the Node.js runtime.",
+                    }
+                    return _install_failure(
+                        "node_install_failed",
+                        messages.get(exc.reason, "Node.js could not be installed. Please try again."),
+                    )
+                npm = find_npm(node)
+                if not npm:
+                    return _install_failure("node_install_failed", "Node.js could not be installed. Please try again.")
             env = dict(os.environ)
             env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")]).rstrip(os.pathsep)
             argv = [npm, "install", "--prefix", str(managed), "--no-save", package]
