@@ -69,7 +69,7 @@ The views have on and off switches and limits. Defaults are safe and nothing is 
 | `files.show_hidden` | false | list dot-files and the skipped folders (`node_modules`, `dist`, ...) in the tree; `.git` is never listed and its contents cannot be opened, even through a symlink |
 | `files.search_max_files` | 20000 | files one search scans |
 | `files.extra_roots` | [] | extra absolute folders the editor may reach besides the daemon's folder (`~` is expanded; a relative entry is dropped) |
-| `files.follow_symlinks` | false | true: a symlink inside the folder is read and listed even if it points outside |
+| `files.follow_symlinks` | false | false: file reads and writes through symlinks are refused; true: symlinks are read and listed even if they point outside |
 | `git.allow_outside_workspace` | false | true: commit even when files outside the folder are staged |
 | `git.read_only` | false | true: git writes refused, reads work |
 

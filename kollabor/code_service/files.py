@@ -637,6 +637,8 @@ def read_file(workspace: str, params: dict[str, Any], settings: CodeSettings | N
         lexical = os.path.normpath(os.path.join(base, path))
     except OSError, ValueError:
         return _outside()
+    if not cfg.follow_symlinks and os.path.normcase(full) != os.path.normcase(lexical):
+        return _outside()
     if not os.path.normcase(full).startswith(bases) and not (
         cfg.follow_symlinks and os.path.normcase(lexical).startswith(bases)
     ):
@@ -692,6 +694,8 @@ async def write_file(workspace: str, params: dict[str, Any], settings: CodeSetti
         full = os.path.realpath(os.path.join(base, path))
         lexical = os.path.normpath(os.path.join(base, path))
     except OSError, ValueError:
+        return _outside()
+    if not cfg.follow_symlinks and os.path.normcase(full) != os.path.normcase(lexical):
         return _outside()
     if not os.path.normcase(full).startswith(bases) and not (
         cfg.follow_symlinks and os.path.normcase(lexical).startswith(bases)
@@ -938,6 +942,8 @@ def _openable(base: str, bases: tuple[str, ...], name: str, cfg: CodeSettings) -
         full = os.path.realpath(joined)
         lexical = os.path.normpath(joined)
     except OSError, ValueError:
+        return None
+    if not cfg.follow_symlinks and os.path.normcase(full) != os.path.normcase(lexical):
         return None
     if not os.path.normcase(full).startswith(bases) and not (
         cfg.follow_symlinks and os.path.normcase(lexical).startswith(bases)
