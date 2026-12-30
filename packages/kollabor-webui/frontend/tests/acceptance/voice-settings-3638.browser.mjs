@@ -31,7 +31,7 @@ const SETUP = {
   state: "ready", problem: null, downloaded: 5.03e9, total: 5.03e9, seconds_left: null, computer: "devbox", voice: "Carter", parts: {},
 };
 const SETTINGS = {
-  computer: "devbox",
+  computer: "devbox", system: "Darwin",
   preferences: {
     stt_engine: "parakeet", tts_engine: "vibevoice", vibevoice_voice: "Carter", vibevoice_steps: 5, vibevoice_cfg: 1.5,
     kokoro_voice: "af_heart", kokoro_speed: 1, speaker_gate: false, speaker_threshold: 0.35, context_lines: 10,

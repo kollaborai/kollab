@@ -15,7 +15,7 @@ vi.mock("@/voice/listen", () => ({ listen: vi.fn() }));
 const here = (total: number) => ({ state: "ready" as const, problem: null, downloaded: total, total, use: false });
 const away = (total: number) => ({ ...here(total), state: "needed" as const, downloaded: 0 });
 const saved = (over: Partial<VoiceSettings> = {}): VoiceSettings => ({
-  computer: "devbox",
+  computer: "devbox", system: "Darwin",
   preferences: {
     stt_engine: "parakeet", tts_engine: "vibevoice", vibevoice_voice: "Carter", vibevoice_steps: 5, vibevoice_cfg: 1.5,
     kokoro_voice: "af_heart", kokoro_speed: 1, speaker_gate: true, speaker_threshold: 0.35, context_lines: 10,
@@ -364,7 +364,7 @@ describe("the words", () => {
   it("are about the phone on a phone", async () => {
     window.history.replaceState(null, "", "/relay/v1/phone/");
     await open();
-    expect(document.querySelector("section[aria-label='Runs On']")?.textContent).toContain("devboxyour computer");
+    expect(document.querySelector("section[aria-label='Runs On']")?.textContent).toContain("devboxyour Mac");
   });
 
   it("offer no way to another computer's Providers", async () => {

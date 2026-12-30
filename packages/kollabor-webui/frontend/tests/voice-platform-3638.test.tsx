@@ -14,7 +14,7 @@ afterEach(() => {
 
 it("uses computer instead of Mac in desktop microphone and Runs On labels", async () => {
   const settings = {
-    computer: "Linux workstation",
+    computer: "Linux workstation", system: "Linux",
     preferences: {
       stt_engine: "parakeet", tts_engine: "vibevoice", vibevoice_voice: "Carter", vibevoice_steps: 5,
       vibevoice_cfg: 1.5, kokoro_voice: "af_heart", kokoro_speed: 1, speaker_gate: false,
@@ -31,6 +31,6 @@ it("uses computer instead of Mac in desktop microphone and Runs On labels", asyn
   await act(async () => root.render(
     <VoiceSettingsPage api={api as unknown as EngineApi} models={false} onModels={() => undefined} onProviders={() => undefined} />,
   ));
-  expect(document.body.textContent).toContain("Linux workstation");
+  expect(document.body.textContent).toContain("Linux workstationthis computer");
   expect(document.body.textContent).not.toContain("Mac");
 });

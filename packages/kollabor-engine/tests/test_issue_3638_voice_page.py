@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import platform
 import subprocess
 import sys
 import threading
@@ -151,7 +152,8 @@ async def test_the_page_shows_this_computer_and_no_file_paths(web, page, compute
     save_speech_preferences({"speaker_gate": True}, computer.root)
     said = await web.get("/voice/settings")
     state = said.json()
-    assert state["computer"] and state["voiceprint"] is False and state["own_voice"] is None
+    assert state["computer"] and state["system"] == platform.system()
+    assert state["voiceprint"] is False and state["own_voice"] is None
     assert state["voices"]["vibevoice"][0] == "Carter" and len(state["voices"]["kokoro"]) == 28
     assert state["preferences"]["speaker_gate"] is True and state["preferences"]["speaker_threshold"] == 0.35
     assert (state["instructions"], state["personality"], state["reasoning"]) == (DEFAULT_PROMPT, "casual", "chat")
