@@ -5,13 +5,13 @@
   "topics": {
     "networks": {
       "source_files": {
-        "packages/kollabor-webui/frontend/src/styles.css": "2f218b98e3369196097b293a4ca6bcb4e54fb49ff70327cd97d4525f27d98142",
-        "packages/kollabor-webui/frontend/src/api.ts": "7c0408998ee702db48196d29ed1861ea739501b3875c6611e7f5d703c327b010",
-        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "2f80613a7ce0b514c5db73f6a32d9d35bde725b42aa491d6c12d750049fb46ca",
+        "packages/kollabor-webui/frontend/src/styles.css": "4d56f1f58ff77a5c8c52bf8d1acd39b9fea741ffeec98e50b54bdf81a1f99597",
+        "packages/kollabor-webui/frontend/src/api.ts": "10084a25508b280da5f0865e9fae706641be083d9d095643608024a50c5e2e13",
+        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "d9cf7bec84d8b774d63194af8b36e57ad1744a148284c705dab7dd8f5c0c7f9d",
         "packages/kollabor-webui/frontend/src/components/panels/NetworkPanel.tsx": "852768c8de12c1f1d0ff2c1565a60a96d22582ac28d3e4a889f24c49a9ba1f27",
-        "kollabor/panels/connect.py": "cffee06e04bc249edd9b2d17d690d7a39e98a0693908648e107bb79e368b6c69"
+        "kollabor/panels/connect.py": "e2c8d2a5510655895a7254ea2373d725bfa8d90a2871c2476e1c1fcda0192a95"
       },
-      "recipe_sha256": "afc40b12456accf0e7cd2c6b697820cab38b79009a02b8735dab6d89a3a9dcd6",
+      "recipe_sha256": "ff5b306fb2703cab4855fabdce648230670aed07467709da3a7f1a9b446df8a1",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "captions.vtt": {
@@ -19,8 +19,8 @@
           "sha256": "de21d9dba3777a6ae0ef1253b45e79757d218a6841b869eee10ad813b6a60707"
         },
         "knocks.webp": {
-          "bytes": 14364,
-          "sha256": "9eefd11e271a0be6d6494f98e832919b03521b9bdbf067fabbe6dc36bcf71546"
+          "bytes": 14660,
+          "sha256": "aa35d367856e41952f1a888736ad1e25472cdae1e9e21ad74bd984aa33b9321b"
         },
         "overview.webp": {
           "bytes": 11858,
@@ -37,7 +37,7 @@
         "height": 800,
         "playback_speed": 1
       },
-      "source_sha": "752e0adb873650015b47d74fdf00e9084cfbac71"
+      "source_sha": "5143ae6b88d7b3d059580a605749442992572a40"
     },
     "devices": {
       "source_files": {
@@ -107,20 +107,20 @@
     },
     "profiles": {
       "source_files": {
-        "packages/kollabor-webui/frontend/src/styles.css": "d498155d5b880f1851cecf7e98290e4bcfd0aa097a3ab3e1be62ad702362a364",
-        "packages/kollabor-webui/frontend/src/api.ts": "ee2eac2f50c47291f8fbf78572153e1d9baa99815d065c189a7c60a40460f8ba",
-        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "ef67926312cb08104517a0102b224738e519b0502cedfbf3ee6cba501d0203ef",
-        "packages/kollabor-webui/frontend/src/components/shell/ProfilesDialog.tsx": "5e6c74f739361fc2138ff303e438d961f40f066d28fbf43a436c708f045c35ca"
+        "packages/kollabor-webui/frontend/src/styles.css": "4d56f1f58ff77a5c8c52bf8d1acd39b9fea741ffeec98e50b54bdf81a1f99597",
+        "packages/kollabor-webui/frontend/src/api.ts": "10084a25508b280da5f0865e9fae706641be083d9d095643608024a50c5e2e13",
+        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "d9cf7bec84d8b774d63194af8b36e57ad1744a148284c705dab7dd8f5c0c7f9d",
+        "packages/kollabor-webui/frontend/src/components/panels/Providers.tsx": "7935d508295f3b22f38c9efdbb0cc2dfb343a541d044656550e1a1e315d80b3c"
       },
-      "recipe_sha256": "e554af6bbed6d87e1e4107b197539a500445c546e13e24870b56eacc7eb8ceb8",
+      "recipe_sha256": "8003384b167cdc56bb0134b37dbf3dc6d5ca5970862f489d9554eb77c2103af8",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 19886,
-          "sha256": "d50413e9219758f955e266e09cd68bcee86e0c3b3efcb63fa2497ff8a1c7f174"
+          "bytes": 26322,
+          "sha256": "93fb1871039be1b612a74097eca1a31be5ba21d2f8a66ccdc09617de57a56aba"
         }
       },
-      "source_sha": "5c8428485b7c2be9bc42c4855115328e45b03927"
+      "source_sha": "5143ae6b88d7b3d059580a605749442992572a40"
     },
     "context-compaction": {
       "source_files": {
@@ -202,20 +202,20 @@
     },
     "system-prompts": {
       "source_files": {
-        "packages/kollabor-webui/frontend/src/styles.css": "d498155d5b880f1851cecf7e98290e4bcfd0aa097a3ab3e1be62ad702362a364",
-        "packages/kollabor-webui/frontend/src/api.ts": "9d69604a7604cfdad303876f7416485173157217d43d6cd0b46d3160969f12f3",
-        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "464228b67a5e57a5bc2d440c54cec194659a8e49fb1419ac5a1ef27cf91c495e",
-        "packages/kollabor-webui/frontend/src/components/prompts/PromptsPage.tsx": "a981e221a067f7b7533a2b9bf5abb68d00a6ccc9d2991e22e84a12cea7b46ba3"
+        "packages/kollabor-webui/frontend/src/styles.css": "4d56f1f58ff77a5c8c52bf8d1acd39b9fea741ffeec98e50b54bdf81a1f99597",
+        "packages/kollabor-webui/frontend/src/api.ts": "10084a25508b280da5f0865e9fae706641be083d9d095643608024a50c5e2e13",
+        "packages/kollabor-webui/frontend/src/components/panels/PanelHost.tsx": "d9cf7bec84d8b774d63194af8b36e57ad1744a148284c705dab7dd8f5c0c7f9d",
+        "packages/kollabor-webui/frontend/src/components/prompts/PromptsPage.tsx": "4c9a588c0a5024439b7eb85ff7bbd6f7300590168aceca129a7dd173e3621200"
       },
-      "recipe_sha256": "cd4e968e31bde9cb7c63f4d7dee84dbc6001200d7a2ac43651aceb6562fa7e9b",
+      "recipe_sha256": "29747348ad16d93fd6c070f7ad961800371ea37ad4ab9c57a96a01a330bce260",
       "recorder_sha256": "4bc1690007e0d9387093ec2ae00bad8ef135b03f07407185b792a7e470fba2e8",
       "assets": {
         "overview.webp": {
-          "bytes": 17154,
-          "sha256": "271b8ac44c5f55d12368e329bdb6571b1e94efd3c0b331fcae47392fb66b9354"
+          "bytes": 15216,
+          "sha256": "053b53594b3a8811b89b6cf82f4759180a3a602f277bf47f2196c27477e8e7f5"
         }
       },
-      "source_sha": "ec13f4b9a84c62ad64d05dba8d52ac5dec2624b8"
+      "source_sha": "5143ae6b88d7b3d059580a605749442992572a40"
     },
     "phone-access": {
       "source_files": {
