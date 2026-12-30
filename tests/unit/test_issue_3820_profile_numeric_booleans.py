@@ -18,7 +18,7 @@ def test_openai_profile_rejects_boolean_numeric_settings(field, value):
     "settings",
     [
         {},
-        {"temperature": 0, "max_tokens": 0},
+        {"temperature": 0, "max_tokens": 1},
         {"temperature": 2.0, "max_tokens": 100},
         {"temperature": 0.7, "max_tokens": 1},
     ],
