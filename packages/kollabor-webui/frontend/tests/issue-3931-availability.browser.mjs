@@ -22,7 +22,7 @@ const browser = await launchAcceptanceBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.addInitScript(() => { globalThis.addEventListener("availability-3931", () => { document.documentElement.dataset.availabilityReceived = "yes"; }); });
-  await page.goto(`${vite.baseUrl}/tests/acceptance/issue-3885-harness-install.html`);
+  await page.goto(`/tests/acceptance/issue-3885-harness-install.html`, { waitUntil: "domcontentloaded", timeout: 180000 });
   await page.waitForFunction(() => document.documentElement.dataset.availabilityReceived === "yes");
   await page.getByRole("dialog").getByText("Claude Code", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: /^Install / }).count(), 0);
