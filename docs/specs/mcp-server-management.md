@@ -1,7 +1,7 @@
 ---
 title: "Cross-Surface MCP Server Management"
 created: 2026-09-20
-modified: 2026-12-29
+modified: 2026-12-30
 status: proposed
 author: maintainers
 ---
@@ -43,8 +43,8 @@ surfaces are split:
   config validation/write behavior, do not expose the full `args` shape, and
   do not apply a new definition to an existing daemon session.
 - `packages/kollabor-webui/frontend/src/components/shell/SessionPanel.tsx`
-  contains the current assistant-ui MCP controls, which expose
-  `listMcpServers()` plus per-session connect/disconnect.
+  contains current assistant-ui MCP controls with `listMcpServers()`, add,
+  edit, and delete server definitions, plus per-session connect/disconnect.
 - `kollabor/state/local.py` and `kollabor/state/remote.py` expose enable,
   disable, test, and reload operations. They do not yet expose CRUD operations
   needed by an attached CLI manager.
