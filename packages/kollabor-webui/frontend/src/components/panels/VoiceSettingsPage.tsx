@@ -638,7 +638,7 @@ export default function VoiceSettingsPage({ api, models, onModels, onProviders }
           <Setting name="Runs On">
             <Line>
               <span className="text-sm">{settings.computer}</span>
-              <span className={NOTE}>{phone ? "your computer" : "this computer"}</span>
+              <span className={NOTE}>{`${phone ? "your" : "this"} ${settings.system === "Darwin" ? "Mac" : "computer"}`}</span>
               <Button type="button" size="sm" variant="secondary" className="ml-auto" onClick={onModels}>Models<ArrowRight2Filled className="size-3" aria-hidden="true" /></Button>
             </Line>
           </Setting>

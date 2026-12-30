@@ -8,8 +8,9 @@ export type Tone = "casual" | "neutral" | "professional";
 export type Thinking = "chat" | "low" | "off";
 export type VoiceModel = "parakeet" | "whisper" | "vibevoice" | "kokoro" | "match";
 export type VoiceSettings = {
-  /** The name of the computer. */
+  /** The computer that hears and speaks: its name, and what it is ("Darwin" is a Mac). */
   computer: string;
+  system: string;
   preferences: {
     stt_engine: "parakeet" | "whisper";
     tts_engine: "vibevoice" | "kokoro";

@@ -94,7 +94,7 @@ says Models. They also show a Mac. On Windows and Linux the page says computer i
 | Microphone | Its name, and "the one your Mac uses" or "only on this computer" | Same as This Mac, every microphone, Test |
 | How It Talks | Casual, Neutral, Professional, and the example that a press plays | Instructions, Thinking: Same as Chat, Low, Off (Fastest) |
 | Only My Voice | A switch. On: Record Your Voice, or Record Again and Delete | How Sure It Must Be, Lines Remembered |
-| Runs On | The computer's name, Models | |
+| Runs On | The computer's name, "this Mac" or "this computer", Models | |
 | Answers With | "The agent itself", with the pick in the Voice column, Change in Providers | |
 
 | State | What the person reads |

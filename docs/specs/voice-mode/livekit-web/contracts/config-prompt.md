@@ -31,6 +31,7 @@ PUT    /voice/settings/prompt         JSON VoicePrompt -> VoicePrompt
 ```text
 VoicePageState = {
   computer: string,
+  system: string,                       # what it runs on: "Darwin" is a Mac, "Linux", "Windows"
   preferences: {
     stt_engine: "parakeet" | "whisper", tts_engine: "vibevoice" | "kokoro",
     vibevoice_voice: string, vibevoice_steps: 1..20, vibevoice_cfg: 1..3,
