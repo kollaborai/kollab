@@ -32,8 +32,6 @@ export function VoiceRoomProvider({
       const callPacket = (window as Window & { __KOLLAB_PHONE_CALL__?: PhoneTransport["callPacket"] }).__KOLLAB_PHONE_CALL__;
       const phoneAudio = inPhoneApp(window.location.pathname)
         ? createPhoneAudio({
-            // The store app's page policy refuses blob: scripts, so scripts/build-store.mjs ships this one as a file.
-            workletUrl: __KOLLAB_STORE_BUILD__ ? "/dist/phonelink/app/phone-audio-worklet.js" : undefined,
             checkAvailable: () => { if (!callPacket) throw new Error("Phone voice needs an updated PhoneLink connection service."); },
             transport: phoneCallTransport({ callPacket: callPacket ?? (async () => { throw new Error("PhoneLink is disconnected."); }) }),
           })
@@ -50,7 +48,8 @@ export function VoiceRoomProvider({
 
 const NO_SUBSCRIBE = () => () => undefined;
 
-const REACHABLE = typeof window !== "undefined" &&
+/** Whether this page can hold a talk: with the microphone of its own computer, or of the phone. */
+export const REACHABLE = typeof window !== "undefined" &&
   (roomReachable(window.location.hostname) || inPhoneApp(window.location.pathname));
 
 export function useVoiceRoom() {
@@ -117,14 +116,8 @@ export function useMicrophone(): Microphone | null {
   }, [ctx, room, setup, status]);
 }
 
-/** Pick Parakeet v3 for this computer, the same save as Settings > Voice. The start after it downloads the model. */
-async function pickSpeechModel({ api, sessionId }: Ctx) {
-  const saved = await api.panelAction(sessionId, "voice", "save", { target: "device", changes: { stt_engine: "parakeet" } });
-  if (!saved.ok) throw new Error(saved.errors?.stt_engine ?? saved.message ?? "Could not select Parakeet v3.");
-}
-
-/** Ask for the microphone once more. If the answer stays no, say where to change it. */
-async function allowMicrophone(controller: VoiceRoomController, again: () => Promise<unknown>) {
+/** Ask for the microphone once more. `again` says whether the answer stayed no; then `denied` says where to change it. */
+export async function allowMicrophone(again: () => Promise<boolean>, denied: () => void) {
   // Kollab.app has the Mac's own page for it; macOS never asks a second time.
   const settings = (window as Window & { kollabDesktop?: { microphone?: string } }).kollabDesktop?.microphone;
   if (settings) {
@@ -132,11 +125,7 @@ async function allowMicrophone(controller: VoiceRoomController, again: () => Pro
     return;
   }
   const asked = await navigator.permissions?.query({ name: "microphone" as PermissionName }).catch(() => null);
-  if (asked?.state !== "denied") {
-    await again();
-    if (controller.getState().trouble !== "blocked") return;
-  }
-  controller.denied();
+  if (asked?.state === "denied" || (await again())) denied();
 }
 
 /** What went wrong, or what a first start is setting up: one line above the message. Whoever types on is done with it. */
@@ -155,12 +144,11 @@ export function VoiceNotice({ typed }: { typed: string }) {
   if (!notice) return null;
   const start = () => controller.start(ctx.sessionId, null);
   const toggle = () => controller.toggleMicrophone();
-  const press = {
-    start,
-    toggle,
-    allow: () => allowMicrophone(controller, isActive(room) ? toggle : start),
-    install: () => controller.start(ctx.sessionId, null, () => pickSpeechModel(ctx)),
+  const again = async () => {
+    await (isActive(room) ? toggle : start)();
+    return controller.getState().trouble === "blocked";
   };
+  const press = { start, toggle, allow: () => allowMicrophone(again, () => controller.denied()) };
   return (
     <VoiceNoticeLine
       line={notice.line}

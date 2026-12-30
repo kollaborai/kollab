@@ -243,7 +243,6 @@ describe("one line and one button when something is wrong", () => {
     ["the worker died", "Voice worker exited before joining.", "Voice stopped.", "Start Again"],
     ["another chat took voice", "Voice is active in another chat", "Voice is on in another chat.", "Use It Here"],
     ["the setup failed", "Voice setup failed: Not enough space. Voice needs 6.4 GB.", "Not enough space. Voice needs 6.4 GB.", "Try Again"],
-    ["no speech model is picked", "Voice needs a speech model on this computer.", "Voice needs a speech model.", "Install (2.5 GB)"],
     ["the computer cannot run voice", "Voice needs an Apple silicon Mac to hear you.", "Voice cannot run on this computer.", null],
     ["the engine says the same in other words", "Voice mode requires an Apple Silicon macOS host.", "Voice cannot run on this computer.", null],
   ] as const)("%s", (_, error, line, button) => {

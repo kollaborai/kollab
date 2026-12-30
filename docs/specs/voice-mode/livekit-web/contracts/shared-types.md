@@ -69,9 +69,9 @@ VoiceSessionState = "idle" | "starting" | "ready" | "requesting_permission" |
 RuntimeStatus = {state: "starting"|"ready"|"degraded"|"error"|"stopping",
   component: "livekit_server"|"agent_worker"|"speech_service",
   progress: float | null, detail: string, retryable: boolean}
-SpeechReadiness = {stt_state: "idle"|"starting"|"downloading"|"ready"|"degraded"|"error",
-  stt_engine: string, tts_state: "idle"|"starting"|"downloading"|"ready"|"degraded"|"error",
-  tts_engine: string, detail: string | null, progress: float | null}
+SpeechReadiness = {state: "idle"|"starting"|"downloading"|"ready"|"error"|"resource_shortage",
+  detail: string, model: string | null, bytes_done: int | null, bytes_total: int | null,
+  retryable: boolean}
 CreateVoiceSessionRequest = {selected_thread_id: ThreadId | null}
 JoinVoiceSessionRequest = {generation: Generation}
 StopReason = "user" | "session_switch" | "disconnect" | "shutdown" | "error"

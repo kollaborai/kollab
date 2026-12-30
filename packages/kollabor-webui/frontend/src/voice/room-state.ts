@@ -28,6 +28,8 @@ export type VoiceRoomState = {
   micError: string | null;
   /** Why there is no microphone: it is blocked, the browser will not ask again (denied), or there is none. */
   trouble: "blocked" | "denied" | "missing" | null;
+  /** The picked microphone is not connected, so another one hears the person (#3638). */
+  instead: { wanted: string; used: string } | null;
   error: string | null;
   /** Last applied (generation, sequence), for resuming the event stream. */
   cursor: { generation: number; sequence: number } | null;
@@ -49,6 +51,7 @@ export const initialRoomState: VoiceRoomState = {
   micPending: false,
   micError: null,
   trouble: null,
+  instead: null,
   error: null,
   cursor: null,
   voiceSessionId: null,
@@ -183,6 +186,3 @@ export function reduceVoiceEvent(s: VoiceRoomState, e: VoiceEventEnvelope): Voic
       return { ...s, cursor };
   }
 }
-
-/** The engine's "no speech model yet" state (speech_adapter.map_readiness): a setup step, not a failure. */
-export const needsSpeechModel = (error: string | null) => !!error?.includes("needs a speech model on this computer");

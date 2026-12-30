@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 PROGRESS_AFTER_S = (8, 17)  # still-working lines while the agent has said nothing
 # A stopped delivery tries again on its own, waiting longer each time (seconds).
 OBSERVER_RETRY_S, OBSERVER_RETRY_MAX_S = 5, 120
-# Settings > Voice, Record Voiceprint: how often the recording is checked, and how long it goes on
+# Voice Configuration, Record Your Voice: how often the recording is checked, and how long it goes on
 # after the last Settings screen stopped asking about it (seconds).
 RECORDING_TICK_S, RECORDING_UNWATCHED_S = 0.35, 15
 # Read aloud to make a voiceprint. It covers most English sounds, and one reading lasts longer than
@@ -244,7 +244,7 @@ class VoicePlugin(BasePlugin):
             "Voice enrollment: talk for 30 seconds, alone in a quiet room. Read this "
             "aloud, or say anything:\n\n" + ENROLL_PASSAGE + "\n\nNothing you say "
             "reaches the agent until it finishes; the status row counts the seconds. "
-            "Only the voiceprint is kept, never the audio. Turn on Speaker Gate in "
+            "Only the voiceprint is kept, never the audio. Turn on Only My Voice in "
             "/voice config to use it."
         )
 
@@ -347,16 +347,8 @@ class VoicePlugin(BasePlugin):
     async def forget_voiceprint(self):
         """Delete the voiceprint, with or without the voice service running."""
         from kollabor_voice.client import VoiceClient
-        from kollabor_voice.control import service_root
 
-        try:
-            result = await (self._client or VoiceClient()).call("speaker_forget")
-            forgotten = result["forgotten"]
-        except OSError, TimeoutError, ValueError, RuntimeError:
-            # Not running, or a service from before the speaker gate.
-            path = service_root() / "voiceprint.json"
-            forgotten = path.exists()
-            path.unlink(missing_ok=True)
+        forgotten = await (self._client or VoiceClient()).forget_voiceprint()
         self._refresh()
         return "Voiceprint deleted" if forgotten else "No voiceprint was saved"
 
