@@ -1,11 +1,9 @@
 from pathlib import Path
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPEC = REPO_ROOT / "docs/specs/mcp-server-management.md"
 SESSION_PANEL = (
-    REPO_ROOT
-    / "packages/kollabor-webui/frontend/src/components/shell/SessionPanel.tsx"
+    REPO_ROOT / "packages/kollabor-webui/frontend/src/components/shell/SessionPanel.tsx"
 )
 
 
