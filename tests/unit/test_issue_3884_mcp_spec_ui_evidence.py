@@ -29,3 +29,16 @@ def test_mcp_current_evidence_lists_the_existing_ui_actions():
         "api.deleteMcpServer(",
     ):
         assert api_method in component
+
+
+def test_mcp_phase_four_extends_existing_webui_controls():
+    spec = SPEC.read_text(encoding="utf-8")
+    phase_four = spec.split("### phase 4: engine and WebUI parity", 1)[1].split(
+        "\n### phase 5:", 1
+    )[0]
+    phase_four = " ".join(phase_four.split())
+
+    assert (
+        "Extend the existing assistant-ui Add/Edit/Delete controls in `SessionPanel` "
+        "with the full config shape and active-session reload." in phase_four
+    )
