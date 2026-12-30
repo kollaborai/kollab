@@ -325,9 +325,9 @@ function MicrophoneSetting({ phone }: { phone: boolean }) {
   };
   const away = list && picked && !list.all.some(({ id }) => id === picked.id) ? picked : null;
   const now = picked && !away ? picked.label : list?.own;
-  const device = phone ? "phone" : "Mac";
+  const device = phone ? "phone" : "computer";
   const choices: { microphone: DeviceMicrophone | null; label: string; note?: string }[] = [
-    { microphone: null, label: `Same as This ${phone ? "Phone" : "Mac"}`, note: list ? `${list.own} right now` : undefined },
+    { microphone: null, label: `Same as This ${phone ? "Phone" : "Computer"}`, note: list ? `${list.own} right now` : undefined },
     ...(list?.all ?? []).map((microphone) => ({ microphone, label: microphone.label })),
     ...(away ? [{ microphone: away, label: away.label, note: "not connected" }] : []),
   ];
@@ -648,7 +648,7 @@ export default function VoiceSettingsPage({ api, models, onModels, onProviders }
           <Setting name="Runs On">
             <Line>
               <span className="text-sm">{settings.computer}</span>
-              <span className={NOTE}>{phone ? "your Mac" : "this Mac"}</span>
+              <span className={NOTE}>{phone ? "your computer" : "this computer"}</span>
               <Button type="button" size="sm" variant="secondary" className="ml-auto" onClick={onModels}>Models<ArrowRight2Filled className="size-3" aria-hidden="true" /></Button>
             </Line>
           </Setting>
