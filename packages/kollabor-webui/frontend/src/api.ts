@@ -2227,7 +2227,7 @@ export class EngineApi {
 
   /** Availability is device-local. Unknown must never be treated as missing (#3885). */
   listAcpAvailability(signal?: AbortSignal) {
-    return this.json<{ harnesses: Record<string, "available" | "missing" | "unknown"> }>(
+    return this.json<{ harnesses?: Record<string, "available" | "missing" | "unknown"> }>(
       "/profiles/acp/availability", signal ? { signal } : undefined,
     );
   }
