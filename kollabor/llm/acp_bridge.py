@@ -10,11 +10,10 @@ import logging
 import os
 import re
 import secrets
-import shlex
 import shutil
 import signal
 import socket
-import subprocess
+import subprocess  # noqa: F401 - retained for existing resolution fixtures
 import sys
 import time
 from dataclasses import dataclass, field
@@ -35,6 +34,7 @@ from acp.schema import (
 
 from kollabor.version import __version__
 
+from . import executable_resolution
 from .acp_state import ACPBinding
 from .acp_v2 import V2Connection
 from .adapter_cli import installed_cli_env
@@ -196,15 +196,7 @@ class ACPProfile:
         return path
 
     def _login_shell_path(self) -> str:
-        shell = os.environ.get("SHELL") or "/bin/sh"
-        try:
-            result = subprocess.run(
-                [shell, "-lc", f"command -v {shlex.quote(self.command[0])}"],
-                check=False, capture_output=True, text=True, timeout=3,
-            )
-            return result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
-        except (OSError, subprocess.SubprocessError):
-            return ""
+        return executable_resolution.which(self.command[0])
 
     @staticmethod
     def _is_executable_file(path: str) -> bool:
@@ -316,6 +308,15 @@ class ACPProfile:
             path for path in previous_managed
             if path.lower().endswith(".cmd") == _on_windows()
         )
+        # A managed fallback selected while the interactive PATH was pending
+        # must not hide the user's shell-selected adapter after it arrives.
+        if (cached_command == self.command[0] and preferred_managed and executable
+                and os.path.normcase(os.path.abspath(executable))
+                == os.path.normcase(os.path.abspath(preferred_managed))
+                and executable_resolution.capture_complete()):
+            shell_choice = self._login_shell_path()
+            if self._is_executable_file(shell_choice):
+                executable = shell_choice
         # A cached path to the formerly managed pin is not an explicit custom
         # command. Adopt the new pin when present, but honor a shell/PATH
         # selection first. Paths cached outside our managed directory stay put.
@@ -392,7 +393,7 @@ class ACPProfile:
         path_prefix = [resolved_dir]
         if node_path:
             path_prefix.append(os.path.dirname(node_path))
-        original_path = os.environ.get("PATH", "")
+        original_path = executable_resolution.search_path()
         safe_env = {
             key: value for key, value in os.environ.items()
             if key not in self._PROVIDER_KEYS or key in self.pass_env
@@ -401,20 +402,19 @@ class ACPProfile:
         safe_env["PATH"] = os.pathsep.join(path_prefix + ([original_path] if original_path else []))
         if node_path:
             safe_env.setdefault("ACP_NODE", node_path)
-        for key, value in installed_cli_env(executable).items():
+        cli_env = installed_cli_env(executable)
+        marker = Path(executable).parent.parent.parent / ".kollab-cli-required"
+        if marker.is_file() and not cli_env:
+            raise ACPError(
+                "The installed CLI is missing or out of date. Install the full adapter and try again.",
+                error_class="cli_missing", adapter=self.builtin_key("", self.command),
+            )
+        for key, value in cli_env.items():
             safe_env.setdefault(key, value)
         return (executable, *self.command[1:]), safe_env, cwd
 
     def _login_shell_node(self) -> str:
-        shell = os.environ.get("SHELL") or "/bin/sh"
-        try:
-            result = subprocess.run(
-                [shell, "-lc", "command -v node"],
-                check=False, capture_output=True, text=True, timeout=3,
-            )
-            return result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
-        except (OSError, subprocess.SubprocessError):
-            return ""
+        return executable_resolution.which("node")
 
     def sdk_mcp_servers(self) -> list[Any]:
         servers = []
@@ -830,6 +830,7 @@ class ACPRunner:
         self.permission_bridge = permission_bridge or ACPPermissionBridge()
         self.update_callback = update_callback
         self.lifecycle_callback = lifecycle_callback
+        self.before_prompt: Callable[[], Awaitable[None]] | None = None
         self.remember_options = remember_options
         self.operation_timeout = operation_timeout
         self.startup_timeout = startup_timeout
@@ -1567,7 +1568,9 @@ class ACPRunner:
         origin: dict[str, Any] | None = None,
         images: tuple[dict[str, str], ...] = (),
         queue_handoff_batch: object | None = None,
+        first: bool = False,
     ) -> ACPAdmission:
+        """Queue a prompt. ``first``: it finishes a turn that was cut, so it goes in front, also into a full queue."""
         # While the harness restarts (after a failed or cancelled prompt) its
         # connection is briefly gone; a request then waits in the queue like one
         # admitted before the failure, and the worker settles it.
@@ -1609,13 +1612,19 @@ class ACPRunner:
         admission = ACPAdmission(
             request_id, source, thread_id, generation, turn_id, text, future, dict(origin or {}), images
         )
-        try:
-            self._queue.put_nowait(admission)
-        except asyncio.QueueFull as exc:
-            raise ACPError(
-                "ACP prompt queue is full", error_class="queue_full",
-                cause=type(exc).__name__,
-            ) from exc
+        if first:
+            self._queue._queue.appendleft(admission)
+            self._queue._unfinished_tasks += 1
+            self._queue._finished.clear()
+            self._queue._wakeup_next(self._queue._getters)
+        else:
+            try:
+                self._queue.put_nowait(admission)
+            except asyncio.QueueFull as exc:
+                raise ACPError(
+                    "ACP prompt queue is full", error_class="queue_full",
+                    cause=type(exc).__name__,
+                ) from exc
         self._queue_changed.set()
         if batch is not None and queue_handoff_batch is batch:
             if batch.prioritize:
@@ -2057,6 +2066,8 @@ class ACPRunner:
             identity = self._worker_identity
         while identity is self._worker_identity:
             await self._queue_release.wait()
+            if self.before_prompt is not None:
+                await self.before_prompt()
             if identity is not self._worker_identity:
                 return
             waiting_for_input = False

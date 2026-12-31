@@ -65,6 +65,8 @@ def _acp_test_error(exc: BaseException) -> tuple[str, str]:
     if isinstance(exc, ValueError):
         return "adapter_not_configured", "Configure a non-empty ACP adapter command and retry."
     if isinstance(exc, ACPError):
+        if exc.error_class == "cli_missing":
+            return "cli_missing", "The installed CLI is missing or out of date. Install the full adapter to continue."
         if exc.error_class == "authentication":
             return "authentication_required", (
                 "ACP authentication is required. Log in to the configured harness and retry."
@@ -112,6 +114,14 @@ def _acp_installable_adapter(command: list[str]) -> Optional[str]:
     return None
 
 
+@router.get("/acp/availability")
+async def acp_availability() -> dict[str, dict[str, str]]:
+    """Return the shared resolver's device-local, nonblocking snapshot (#3885)."""
+    from kollabor.llm.acp_discovery import harness_availability
+
+    return {"harnesses": await harness_availability()}
+
+
 class AcpInstallRequest(BaseModel):
     """Only a built-in adapter key; the package and version never come from here."""
 
@@ -128,7 +138,8 @@ def _install_failure(error: str, message: str) -> dict[str, Any]:
 
 def _run_acp_install(adapter: str) -> dict[str, Any]:
     from kollabor.llm.acp_bridge import ACPProfile
-    from kollabor.llm.node_runtime import find_node, find_npm
+    from kollabor.llm.adapter_cli import _ADAPTERS, _bundled_version, _version, installed_cli_env
+    from kollabor.llm.node_runtime import NodeInstallError, find_node, find_npm, install_node
 
     builtin = ACPProfile.BUILTIN_PROFILES[adapter]
     package = str(builtin["install"]).split()[-1]
@@ -136,31 +147,84 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
         return _install_failure("install_failed", "This adapter has no installable package.")
     managed = Path.home() / ".local" / "share" / "kollab" / "acp-adapters" / str(builtin["managed_dir"])
     adapter_path = managed / "node_modules" / ".bin" / str(builtin["command"][0])
-    node = find_node()
-    npm = find_npm(node) if node else ""
-    if not node or not npm:
-        return {
-            "success": False,
-            "error": "node_missing",
-            "message": "Node.js is needed to install this adapter. Install it from https://nodejs.org and try again.",
-            "path": "",
-        }
-    env = dict(os.environ)
-    env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")]).rstrip(os.pathsep)
-    argv = [npm, "install", "--prefix", str(managed), "--no-save", package]
+    marker = managed / ".kollab-cli-required"
+    if os.name == "nt":
+        adapter_path = adapter_path.with_name(adapter_path.name + ".cmd")
+    from kollabor_config.file_lock import locked_file
+
     try:
-        managed.mkdir(parents=True, exist_ok=True)
-        completed = subprocess.run(
-            argv, capture_output=True, text=True, timeout=_ACP_INSTALL_TIMEOUT_SECONDS, env=env, check=False,
-        )
-    except subprocess.TimeoutExpired:
+        managed.parent.mkdir(parents=True, exist_ok=True)
+        with locked_file(managed.with_name(managed.name + ".lock"), private=True,
+                         timeout=_ACP_INSTALL_TIMEOUT_SECONDS):
+            needs_full = marker.is_file() and not installed_cli_env(str(adapter_path))
+            if adapter_path.is_file() and os.access(adapter_path, os.X_OK) and not needs_full:
+                return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
+            node = find_node()
+            npm = find_npm(node) if node else ""
+            if not node or not npm:
+                try:
+                    node = install_node()
+                except NodeInstallError as exc:
+                    messages = {
+                        "offline": "No internet connection is available to install Node.js.",
+                        "no_space": "There is not enough space to install Node.js.",
+                        "checksum": "The Node.js download was damaged. Please try again.",
+                        "unsupported": "This system does not support the Node.js runtime.",
+                    }
+                    return _install_failure(
+                        "node_install_failed",
+                        messages.get(exc.reason, "Node.js could not be installed. Please try again."),
+                    )
+                npm = find_npm(node)
+                if not npm:
+                    return _install_failure("node_install_failed", "Node.js could not be installed. Please try again.")
+            env = dict(os.environ)
+            env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")]).rstrip(os.pathsep)
+            argv = [npm, "install", "--prefix", str(managed), "--no-save", package]
+            slim = not needs_full and bool(installed_cli_env(str(adapter_path)))
+            if slim:
+                argv.insert(-1, "--omit=optional")
+            elif needs_full:
+                argv.insert(-1, "--include=optional")
+            managed.mkdir(parents=True, exist_ok=True)
+            if slim:
+                marker.touch()
+            try:
+                completed = subprocess.run(
+                    argv, capture_output=True, text=True, timeout=_ACP_INSTALL_TIMEOUT_SECONDS, env=env, check=False,
+                )
+            except (subprocess.TimeoutExpired, OSError):
+                adapter_path.unlink(missing_ok=True)
+                raise
+            if completed.returncode != 0:
+                adapter_path.unlink(missing_ok=True)
+                detail = (completed.stderr or completed.stdout or "").strip().splitlines()
+                tail = " ".join(line.strip() for line in detail[-3:])[:400]
+                return _install_failure("install_failed", f"npm could not install the adapter. {tail}".strip())
+            if slim:
+                _, _, cli_package, field = _ADAPTERS[str(builtin["command"][0])]
+                bundled = _bundled_version(str(adapter_path), cli_package, field)
+                if not _version(bundled or "") or not installed_cli_env(str(adapter_path)):
+                    argv.remove("--omit=optional")
+                    argv.insert(-1, "--include=optional")
+                    try:
+                        completed = subprocess.run(
+                            argv, capture_output=True, text=True, timeout=_ACP_INSTALL_TIMEOUT_SECONDS, env=env,
+                            check=False,
+                        )
+                    except (subprocess.TimeoutExpired, OSError):
+                        adapter_path.unlink(missing_ok=True)
+                        raise
+                    if completed.returncode != 0:
+                        adapter_path.unlink(missing_ok=True)
+                        return _install_failure("install_failed", "npm could not install the full adapter.")
+                    marker.unlink(missing_ok=True)
+            elif needs_full:
+                marker.unlink(missing_ok=True)
+    except (TimeoutError, subprocess.TimeoutExpired):
         return _install_failure("install_timeout", "The install took too long and was stopped. Try again.")
     except OSError as exc:
         return _install_failure("install_failed", f"The install could not start: {exc.strerror or exc}")
-    if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
-        tail = " ".join(line.strip() for line in detail[-3:])[:400]
-        return _install_failure("install_failed", f"npm could not install the adapter. {tail}".strip())
     return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
 
 
@@ -171,7 +235,12 @@ async def install_acp_adapter(body: AcpInstallRequest) -> dict[str, Any]:
 
     if body.adapter not in ACPProfile.BUILTIN_PROFILES:
         raise HTTPException(status_code=400, detail="Unknown adapter.")
-    return await asyncio.to_thread(_run_acp_install, body.adapter)
+    result = await asyncio.to_thread(_run_acp_install, body.adapter)
+    if result.get("success"):
+        from kollabor.llm import executable_resolution
+
+        executable_resolution.invalidate()
+    return result
 
 
 def _choices_fingerprint_key() -> bytes:
@@ -465,12 +534,12 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
         if checked and checked[0] == result["choices_fingerprint"]:
             result["sign_in_status"] = checked[1]
     elif provider in ("openai", "openai_responses") and str(getattr(profile, "auth_type", "")).lower() == "oauth":
-        from kollabor_ai.oauth.token_storage import stored_login_mark
+        from kollabor_ai.oauth.token_storage import stored_login_status
 
         login_name = None if profile.name == "openai-oauth" else profile.name
-        login_mark = stored_login_mark("openai", login_name)
-        if login_mark is not None:
-            result["sign_in_status"] = "signed_in" if login_mark else "not_signed_in"
+        signed_in = stored_login_status("openai", login_name)
+        if signed_in is not None:
+            result["sign_in_status"] = "signed_in" if signed_in else "not_signed_in"
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
     # A harness brings its own sign-in, so only a check that found none speaks against it. It starts by the rule
@@ -808,10 +877,11 @@ async def check_provider(body: CreateProfileRequest):
         except Exception as exc:  # noqa: BLE001 - convert adapter failures to safe UI data
             error, message = _acp_test_error(exc)
             result = {"success": False, "error": error, "message": message, "models": []}
-            if error == "adapter_not_found":
+            if error in {"adapter_not_found", "cli_missing"}:
                 install = _acp_install_command(command)
                 if install:
-                    result["install_command"] = install
+                    if error == "adapter_not_found":
+                        result["install_command"] = install
                     builtin = _acp_installable_adapter(command)
                     if builtin:
                         result["installable"] = builtin
@@ -1582,7 +1652,7 @@ async def _run_profile_test(name: str) -> Dict[str, Any]:
                 "error": error,
                 "message": message,
             }
-            if error == "adapter_not_found":
+            if error in {"adapter_not_found", "cli_missing"}:
                 builtin = _acp_installable_adapter(list(getattr(profile, "command", None) or []))
                 if builtin:
                     result["installable"] = builtin

@@ -1,4 +1,4 @@
-"""Voice settings/prompt routes, worker interpreter resolution, thread validation."""
+"""Voice prompt routes, worker interpreter resolution, thread validation."""
 
 from __future__ import annotations
 
@@ -16,13 +16,11 @@ import httpx
 import kollabor_voice
 import pytest
 from fastapi import FastAPI
-from kollabor_engine import voice_settings as voice_settings_module
 from kollabor_engine.routes import voice as voice_routes
 from kollabor_engine.voice_control import VoiceControl
 from kollabor_engine.voice_livekit import LiveKitRuntime
 from kollabor_engine.voice_runtime_host import RuntimeHostError
 from kollabor_engine.voice_settings import DEFAULT_PROMPT, VoiceSettingsService
-from kollabor_engine.voice_types import SpeechReadiness
 from kollabor_voice import module_runtime
 from kollabor_voice.client import VoiceClient
 from kollabor_voice.control import VoiceError, install_identity, manifest
@@ -43,40 +41,12 @@ class FakeConfig:
         return True
 
 
-class FakeSecrets:
-    def __init__(self):
-        self.keys = {}
-
-    async def get_key(self, name):
-        return self.keys.get(name)
-
-    async def store_key(self, name, value):
-        self.keys[name] = value
-
-    async def delete_key(self, name):
-        self.keys.pop(name, None)
-
-
-async def _ready():
-    return SpeechReadiness(
-        stt_state="ready", stt_engine="parakeet", tts_state="ready", tts_engine="vibevoice"
-    )
-
-
 @pytest.fixture
 def rig(tmp_path):
     session = FakeSession()
     session.known_thread_ids = {"t1"}
-    config, secrets = FakeConfig(), FakeSecrets()
-    settings = VoiceSettingsService(
-        config=config,
-        secrets=secrets,
-        profiles=lambda name: SimpleNamespace(name=name, provider="openai", base_url="https://x.test/v1")
-        if name == "voice-profile"
-        else None,
-        prompts=PromptOverrideStore(tmp_path / "prompts"),
-        readiness=_ready,
-    )
+    config = FakeConfig()
+    settings = VoiceSettingsService(config=config, prompts=PromptOverrideStore(tmp_path / "prompts"))
     runtime = LiveKitRuntime(
         engine_url=lambda: "http://127.0.0.1:1", engine_token=lambda: "tok"
     )
@@ -91,7 +61,7 @@ def rig(tmp_path):
     app.include_router(voice_routes.router)
     http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
     return SimpleNamespace(
-        http=http, config=config, secrets=secrets, settings=settings, control=control, runtime=runtime
+        http=http, config=config, settings=settings, control=control, runtime=runtime
     )
 
 
@@ -397,113 +367,12 @@ async def _never_start(binding):
     await asyncio.sleep(60)
 
 
-# --- settings ---
-
-
-async def test_settings_roundtrip_hides_key(rig):
-    got = (await rig.http.get("/voice/settings")).json()
-    assert got["reasoning"] == "off" and got["api_key_configured"] is False
-    assert got["readiness"]["stt_state"] == "ready"
-
-    res = await rig.http.put(
-        "/voice/settings",
-        json={
-            "base_url": "https://api.example.com/v1",
-            "model": "m1",
-            "reasoning": "low",
-            "api_key_action": "set",
-            "api_key_value": "sk-secret-123",
-        },
-    )
-    assert res.status_code == 200
-    assert "sk-secret-123" not in res.text
-    body = res.json()
-    assert (body["model"], body["reasoning"], body["api_key_configured"]) == ("m1", "low", True)
-    assert body["llm_is_remote"] is True
-    assert rig.secrets.keys == {"voice-livekit": "sk-secret-123"}
-    assert "sk-secret-123" not in json.dumps(rig.config.data)
-
-    # keep leaves the key; omitted fields are unchanged
-    res = await rig.http.put("/voice/settings", json={"model": "m2"})
-    assert res.json()["model"] == "m2" and res.json()["api_key_configured"] is True
-    res = await rig.http.put("/voice/settings", json={"api_key_action": "clear"})
-    assert res.json()["api_key_configured"] is False and not rig.secrets.keys
-
-
-async def test_readiness_reports_the_device_engines_and_transcription_state(monkeypatch):
-    status = {
-        "state": "ready",
-        "transcription": {"state": "loading", "engine": "whisper"},
-        "speech": {"state": "ready", "engine": "kokoro"},
-    }
-
-    async def call(_client, op):
-        assert op == "status"
-        return status
-
-    monkeypatch.setattr(VoiceClient, "call", call)
-
-    config = FakeConfig()
-    config.data[voice_settings_module.PREFIX + "tts_engine"] = "vibevoice"
-    settings = VoiceSettingsService(config=config, secrets=FakeSecrets())
-    response = await settings.get_settings()
-    readiness = response["readiness"]
-
-    assert response["tts_engine"] == "vibevoice"
-    assert readiness["stt_state"] == "starting"
-    assert readiness["tts_engine"] == "kokoro"
-    assert readiness["stt_engine"] == "whisper"
-
-
-async def test_readiness_without_voice_service_does_not_claim_engines(monkeypatch):
-    async def call(_client, op):
-        assert op == "status"
-        raise OSError("service unavailable")
-
-    monkeypatch.setattr(VoiceClient, "call", call)
-
-    readiness = await voice_settings_module._default_readiness()
-
-    assert readiness.stt_state == "error"
-    assert readiness.tts_state == "error"
-    assert readiness.stt_engine == "unknown"
-    assert readiness.tts_engine == "unknown"
-
-
-async def test_settings_validation_keeps_last_good_and_never_echoes_key(rig):
-    await rig.http.put("/voice/settings", json={"model": "good"})
-    for bad in (
-        {"reasoning": "high"},
-        {"base_url": "ftp://x"},
-        {"provider_profile_id": "missing"},
-        {"api_key_action": "set", "api_key_value": ""},
-        {"api_key_action": "keep", "api_key_value": "sk-leak-me"},
-        {"api_key_action": "clear", "api_key_value": "sk-leak-me"},
-        {"owner_id": "x"},
-    ):
-        res = await rig.http.put("/voice/settings", json={"model": "bad", **bad})
-        assert res.status_code == 400, bad
-        assert res.json()["code"] == "invalid_request"
-        assert "sk-leak-me" not in res.text
-    assert (await rig.http.get("/voice/settings")).json()["model"] == "good"
-    assert not rig.secrets.keys
-
-
-async def test_voice_profile_scopes_to_voice_turns_only(rig):
-    await rig.http.put("/voice/settings", json={"provider_profile_id": "voice-profile"})
-    target = await rig.control.host._session_resolver.resolve("owner", "s1", None)  # noqa: SLF001
-    assert target.voice_provider_profile_id == "voice-profile"
-    assert rig.control.router is not None
-    # the live chat session keeps its own profile
-    assert rig.control._registry()["s1"].profile.name == "p1"  # noqa: SLF001
-
-
 # --- prompt overlay ---
 
 
 async def test_prompt_overlay_is_per_agent_and_leaves_chat_prompt_alone(rig, tmp_path):
     got = (await rig.http.get("/voice/settings/prompt?session_id=s1")).json()
-    assert got == {"text": DEFAULT_PROMPT, "personality": "max_gen_z"}
+    assert got == {"text": DEFAULT_PROMPT, "personality": "casual"}
     before = rig.settings.prompt_revision("lapis")
 
     res = await rig.http.put(

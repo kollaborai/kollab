@@ -1,6 +1,6 @@
 # Kollab Voice Mode Architecture (Spec)
 
-Status: Historical draft. Superseded by issue 301: the intent classifier is no longer part of voice and every final transcript goes straight to the agent turn (see features/voice-mode.md). The classifier modules stay for other features.
+Status: Historical draft. Superseded by issue 301: the intent classifier is no longer part of voice and every final transcript goes straight to the agent turn (see features/voice-mode.md). The classifier modules stay for other features. Superseded by issue 3506 too: there is no fast responder. The agent itself hears you while it works and says what you should hear with its speak tool (specs/issue-3506-talk-to-the-agent.md).
 Author: Marco (dictated), written up by his supervising agent session.
 
 ## Goal
@@ -33,24 +33,7 @@ flowchart LR
 
 ## 2. Fast responder model
 
-**Built (#388):** words said while a turn runs get an answer from the Quick Model
-(`kollabor/llm/voice_aside.py`), on a provider of its own, within 2.5 s. Its snapshot
-is each tool's name and state from the display tap (`kollabor_voice.responder`), never
-a command or a path. It replies `ANSWER` (the voice turn's whole reply) or `FORWARD`
-(one line now, then the words queue for their own turn). No Quick Model, a timeout or
-a reply that does not parse says the newest tool's state and queues the words. One
-call runs at a time, ten in five minutes. An open ask wins: a yes or no goes to it.
-
-**Built (#388, part 2):** the worker reads each turn's stream in a task of its own
-(`TurnReader` in `kollabor_voice/livekit_worker.py`). A reply quiet for `HAND_BACK_S`
-(3 s) hands the floor back: LiveKit has no speech to interrupt, so words said then are
-a new voice turn and reach the aside, and the turn's later sentences are announced
-(`session.say`) once nobody speaks. Talking over the agent's voice, a reply or an
-announcement, still stops its turn: the stream closes and the Engine reads that as a
-talk-over. A spoken stop needs no model (`responder.is_stop`: "stop", "cancel that",
-"abort"), and the Quick Model can say `STOP` too ("never mind" is its call). Either stops the running turn
-as ESC does; the Engine marks the line (`"stop": true`) and the worker stops every
-turn still running there. The words of a stop are not queued.
+Built in #388 and removed in #3506: the helper had no tools and no history, so it could not answer what people asked.
 
 - A separate fast, cheap model instance (for example Haiku or a similar small model). Its only job is to talk to the human quickly in voice mode.
 - Right before each reply, it gets a snapshot of the UI activity view. That is the same summarized view the human sees (for example "ran git status", "editing src/foo.py", "tests passing"). It does NOT get full file reads, raw command text, or tool output.

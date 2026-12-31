@@ -434,8 +434,10 @@ def test_an_accessor_without_a_buffer_view_loads_as_zeros():
     # glTF: an accessor with neither bufferView nor sparse holds zeros, as three.js loads it.
     def zero_target(document):
         target = document["accessors"][_morphed(document)[1]["targets"][0]["POSITION"]]
-        del target["bufferView"]
+        view_index = target.pop("bufferView")
         target.pop("byteOffset", None)
+        if not any(accessor.get("bufferView") == view_index for accessor in document["accessors"]):
+            document["bufferViews"][view_index].pop("byteStride", None)
         target["min"], target["max"] = [0, 0, 0], [0, 0, 0]
 
     mascot_catalog.validate_glb(_edited(zero_target))

@@ -51,3 +51,8 @@ Owning files: `packages/kollabor-webui/frontend/src/components/shell/ModelPicker
 
 ## Open questions
 None.
+
+## First-provider discovery refresh
+
+After saving the first harness provider, request discovery refresh once. Later
+polls observe its progress without repeatedly bypassing discovery backoff.

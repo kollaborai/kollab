@@ -10,6 +10,7 @@ import pytest
 
 from kollabor_agent.agent_manager import Agent, AgentManager
 from kollabor_agent.agent_types import AgentTypeStore
+from kollabor_ai.prompt_renderer import PromptRenderer
 from kollabor_ai.system_prompt_builder import SystemPromptBuilder
 from kollabor_config.config_utils import get_bundled_agents_dir, get_config_directory
 
@@ -90,7 +91,8 @@ def test_nonmatching_provider_uses_base_text(tmp_path):
 
 
 def test_untyped_prompt_and_bundled_agent_are_unchanged(tmp_path, monkeypatch):
-    # The prompt runs `git status` in the current folder. In a checkout, files of other tests change what it prints.
+    # Keep command output stable so this compares prompt composition only.
+    monkeypatch.setattr(PromptRenderer, "_execute_command", lambda self, command: "fixed output")
     monkeypatch.chdir(tmp_path)
     bundled = get_bundled_agents_dir() / "default"
     original = Agent.from_directory(bundled, source="bundled").get_full_system_prompt()

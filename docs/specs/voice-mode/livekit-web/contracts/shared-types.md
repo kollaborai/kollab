@@ -69,9 +69,9 @@ VoiceSessionState = "idle" | "starting" | "ready" | "requesting_permission" |
 RuntimeStatus = {state: "starting"|"ready"|"degraded"|"error"|"stopping",
   component: "livekit_server"|"agent_worker"|"speech_service",
   progress: float | null, detail: string, retryable: boolean}
-SpeechReadiness = {stt_state: "idle"|"starting"|"downloading"|"ready"|"degraded"|"error",
-  stt_engine: string, tts_state: "idle"|"starting"|"downloading"|"ready"|"degraded"|"error",
-  tts_engine: string, detail: string | null, progress: float | null}
+SpeechReadiness = {state: "idle"|"starting"|"downloading"|"ready"|"error"|"resource_shortage",
+  detail: string, model: string | null, bytes_done: int | null, bytes_total: int | null,
+  retryable: boolean}
 CreateVoiceSessionRequest = {selected_thread_id: ThreadId | null}
 JoinVoiceSessionRequest = {generation: Generation}
 StopReason = "user" | "session_switch" | "disconnect" | "shutdown" | "error"
@@ -227,9 +227,8 @@ Engine/WebUI wire format is UTF-8 JSON:
 VoiceEventEnvelope = {
   schema_version: 1,
   event_id: UUIDv4 string,
-  event: "voice.state" | "voice.transcript" | "voice.tool" |
-          "voice.permission" | "voice.metrics" | "voice.error" |
-          "voice.cursor_reset",
+  event: "voice.state" | "voice.transcript" | "voice.metrics" |
+          "voice.error" | "voice.cursor_reset",
   control_session_id: SessionId,
   conversation_session_id: SessionId,
   voice_session_id: VoiceSessionId,
@@ -313,8 +312,8 @@ uses `voice.error` and connection close, never an HTTP response; `provider_error
 `internal_error` 500. `cursor_expired` is an SSE `voice.cursor_reset`, not a
 failed HTTP stream. `duplicate_turn` is a successful idempotent receipt;
 `cancelled` is a normal terminal state. Tool policy outcomes (`command_blocked`,
-`unsafe_syntax`, confirmation states) are `voice.tool`/`voice.permission`
-events, not HTTP errors.
+`unsafe_syntax`, confirmation states) are tool results the agent reads, not HTTP
+errors.
 
 ## BUDGET REF
 

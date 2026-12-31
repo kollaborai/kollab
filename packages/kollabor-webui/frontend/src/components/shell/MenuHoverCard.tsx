@@ -1,5 +1,6 @@
 import { type CSSProperties, type ElementType, type ReactElement, useRef, useState } from "react";
 import { HoverCard as HoverCardPrimitive } from "radix-ui";
+import { useHoverCardOpenChange } from "@/components/shell/useHoverCardOpenChange";
 import { SIDEBAR_BREAKPOINT, useIsMobile } from "@/hooks/use-mobile";
 import {
   CategoryFilled,
@@ -174,6 +175,12 @@ export const MENU_CARDS = {
     icon: Microphone2Filled,
     color: MENU_COLORS.session,
   },
+  voiceSetup: {
+    title: "Voice Is Setting Up",
+    description: "Press to see the setup again.",
+    icon: Microphone2Filled,
+    color: MENU_COLORS.session,
+  },
   voiceMute: {
     title: "Mute",
     description: "Kollab hears you now.",
@@ -219,12 +226,13 @@ export function MenuHoverCard({
   const Icon = card.icon;
   const [open, setOpen] = useState(false);
   const pressed = useRef(false);
+  const onOpenChange = useHoverCardOpenChange((next) => setOpen(next && !pressed.current));
   // Below the sidebar breakpoint the menu lives in a sheet across most of the screen: a card beside it would
   // run off the edge and under the sheet, so the rows go without.
   const narrow = useIsMobile(SIDEBAR_BREAKPOINT);
   if (narrow) return children;
   return (
-    <HoverCardPrimitive.Root openDelay={220} closeDelay={120} open={open && !off} onOpenChange={(next) => setOpen(next && !pressed.current)}>
+    <HoverCardPrimitive.Root openDelay={220} closeDelay={120} open={open && !off} onOpenChange={onOpenChange}>
       {/* Pressing the row shuts its card until the pointer comes back for a new hover. The pointer-enter and the
           press's focus each start Radix's open timer and only the second is ever cleared, so the first would open
           the card under the dialog the row opens; the focus handed back when that dialog closes would too. */}

@@ -3,7 +3,7 @@
 The server takes signaling and ICE over UDP on 127.0.0.1 on free ports, with a
 per-run key and secret that live only in this process and the server's
 environment. One worker process joins each room and calls back into the engine
-(/turns, /events); the engine never pushes to it. Stop is SIGTERM to the
+(/turns, /speech, /events); the engine never pushes to it. Stop is SIGTERM to the
 worker's process group; a worker that exits by itself ends its session
 (EngineRuntimeHost waits on wait_exited), and so does a room its user left
 (wait_abandoned asks the server who is in it).
@@ -482,16 +482,25 @@ class LiveKitRuntime:
         that Kollab's code, so an idle one is replaced. An injected worker or
         KOLLAB_VOICE_PYTHON means voice is run by hand.
         """
+        await self.bring_server(progress)
+        if self._worker_argv or os.environ.get("KOLLAB_VOICE_PYTHON"):
+            return
+        await self.ensure_service(progress)
+
+    async def bring_server(self, progress: Callable[[str], None]) -> None:
+        """Get livekit-server, without which no room is possible here."""
         if self._binary() is None:
             progress("Installing voice support (first time only, a few minutes)")
             await self._install_server()
-        if self._worker_argv or os.environ.get("KOLLAB_VOICE_PYTHON"):
-            return
+
+    @staticmethod
+    async def ensure_service(progress: Callable[[str], None]) -> None:
+        """Start the voice service, which hears and speaks. Rooms on other computers use it too (#904)."""
         from kollabor_voice.bootstrap import prepared_runtime_python
         from kollabor_voice.client import VoiceClient
 
         client = VoiceClient()
-        await self._retire_stale_service(
+        await LiveKitRuntime._retire_stale_service(
             client, runtime_ready=prepared_runtime_python() is not None
         )
         try:
@@ -570,9 +579,9 @@ class LiveKitRuntime:
         # engine's interpreter has neither. KOLLAB_VOICE_PYTHON overrides.
         python = os.environ.get("KOLLAB_VOICE_PYTHON")
         if not python:
-            from kollabor_voice.bootstrap import prepared_runtime_python
+            from kollabor_voice.bootstrap import room_python
 
-            prepared = prepared_runtime_python()
+            prepared = room_python()
             if prepared is None:
                 raise RuntimeHostError(
                     "voice_runtime_not_ready",
@@ -631,6 +640,7 @@ class LiveKitRuntime:
             "generation": binding.generation,
             "engine_url": self._engine_url(),
             "engine_token": self._engine_token(),
+            "computer": binding.computer.name if binding.computer else "",
         }
         env = self._child_env(cmd_env)
         env.pop("KOLLAB_VOICE_WORKER_CONFIG", None)

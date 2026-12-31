@@ -10,6 +10,8 @@ A PR that changes what users see adds one file here. It does not edit `CHANGELOG
   [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) headings.
 - The file holds the entry as it will read in the changelog: a `- ` bullet in plain language that ends with the
   issue reference. A longer entry continues on lines indented by two spaces.
+- Each file holds one entry. The check reports multiple top-level bullets and suggests a separate filename;
+  indented bullets remain part of their entry.
 
 Example, `changes/835.security.md`:
 

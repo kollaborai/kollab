@@ -38,6 +38,7 @@ status: active
 
 ## Plugins
 
+- [Using Plugins](features/plugins.md) - Install and manage plugins, permissions, secrets and agent runs
 - [Overview](plugins/overview.md) - What plugins can do
 - [Development Guide](plugins/development.md) - How to write a plugin
 - [Hooks Reference](plugins/hooks-reference.md) - Event types, priorities, context objects

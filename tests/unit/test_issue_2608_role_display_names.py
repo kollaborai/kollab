@@ -136,5 +136,8 @@ def test_bundled_roles_have_titles_and_divisions():
         "triager": ("Triager", "Kollab Maintainers"),
     }
     for name, values in expected.items():
-        metadata = json.loads((agents_dir / name / "agent.json").read_text(encoding="utf-8"))
+        role_dir = agents_dir / name
+        if not role_dir.exists():
+            role_dir = agents_dir.parents[1] / ".kollab" / "agents" / name
+        metadata = json.loads((role_dir / "agent.json").read_text(encoding="utf-8"))
         assert (metadata.get("display_name"), metadata.get("division")) == values, name
