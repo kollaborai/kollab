@@ -1,12 +1,13 @@
 // Run after npm run build: node tests/tool-group-3900-browser-proof.mjs <output folder>
-// Publishes a completed mixed group into the real chat store; saves desktop and narrow screenshots.
+// Publishes a completed mixed group into the real chat store; saves both themes at 1280, 820, and 390px.
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { openChatStoreHarness, publish } from "./acceptance/chat-store-browser.mjs";
 
-const output = path.resolve(process.argv[2] ?? "tool-group-3900-proof");
 const verifyOnly = process.argv.includes("--verify-only");
+const outputArg = process.argv.slice(2).find((argument) => argument !== "--verify-only");
+const output = path.resolve(outputArg ?? "tool-group-3900-proof");
 if (!verifyOnly) mkdirSync(output, { recursive: true });
 const harness = await openChatStoreHarness("turn-settle", { search: "harness", viewport: { width: 1280, height: 900 }, readyTimeoutMs: 90000, navigationTimeoutMs: 90000 });
 try {
@@ -33,6 +34,7 @@ try {
     { name: "820", width: 820, height: 900 },
     { name: "390", width: 390, height: 844 },
   ];
+  await setTheme("dark");
   await assertTheme("dark");
   assert.match(await group.innerText(), /10 steps/);
   assert.match(await group.innerText(), /1 failed/);
@@ -45,16 +47,20 @@ try {
       assert.ok(await group.getByText("10 steps").isVisible(), `${theme} success count missing at ${viewport.width}px`);
       assert.ok(await group.getByText("1 failed").isVisible(), `${theme} failure count missing at ${viewport.width}px`);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `horizontal overflow at ${viewport.width}px`);
+      if (!verifyOnly) {
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        });
+        await page.screenshot({
+          path: path.join(output, `tool-group-3900-${theme}-${viewport.name}.png`),
+          animations: "disabled",
+        });
+      }
     }
   }
-  if (!verifyOnly) await page.screenshot({ path: path.join(output, "tool-group-3900-desktop.png"), animations: "disabled" });
-  await page.setViewportSize({ width: 390, height: 844 });
-  assert.ok(await group.getByText("10 steps").isVisible());
-  assert.ok(await group.getByText("1 failed").isVisible());
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  if (!verifyOnly) await page.screenshot({ path: path.join(output, "tool-group-3900-narrow.png"), animations: "disabled" });
   assert.deepEqual(harness.pageErrors, []);
-  console.log("PASS: mixed group shows separate success and failure counts on desktop and narrow screens.");
+  console.log("PASS: mixed group shows separate success and failure counts at 1280, 820, and 390px in both themes.");
 } finally {
   await harness.close();
 }
