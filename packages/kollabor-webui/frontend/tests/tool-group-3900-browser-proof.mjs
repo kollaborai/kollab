@@ -1,5 +1,5 @@
 // Run after npm run build: node tests/tool-group-3900-browser-proof.mjs <output folder>
-// Publishes a completed mixed group into the real chat store; saves both themes at 1280, 820, and 390px.
+// Publishes a completed mixed group into the real chat store; saves both themes at 1440, 820, and 390px.
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -30,7 +30,7 @@ try {
     document.documentElement.classList.toggle("dark", mode === "dark");
   }, theme);
   const viewports = [
-    { name: "desktop", width: 1280, height: 900 },
+    { name: "1440", width: 1440, height: 900 },
     { name: "820", width: 820, height: 900 },
     { name: "390", width: 390, height: 844 },
   ];
@@ -49,6 +49,7 @@ try {
     await assertTheme(theme);
     for (const viewport of viewports) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await group.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest" }));
       for (const [label, count] of [["success", "10 steps"], ["failure", "1 failed"]]) {
         const bounds = await group.getByText(count).boundingBox();
         assert.ok(
@@ -70,7 +71,7 @@ try {
     }
   }
   assert.deepEqual(harness.pageErrors, []);
-  console.log("PASS: mixed group shows separate success and failure counts at 1280, 820, and 390px in both themes.");
+  console.log("PASS: mixed group shows separate success and failure counts at 1440, 820, and 390px in both themes.");
 } finally {
   await harness.close();
 }
