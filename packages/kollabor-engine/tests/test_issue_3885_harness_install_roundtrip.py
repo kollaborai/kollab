@@ -46,6 +46,7 @@ async def test_install_changes_real_resolver_from_missing_to_available(monkeypat
         assert capture_started.wait(1)
         assert during_capture["harnesses"]["codex-cli"] == "available"
         assert during_capture["harnesses"]["claude-code"] == "unknown"
+        assert during_capture["harnesses"]["opencode"] == "unknown"
 
         finish_capture.set()
         assert executable_resolution.wait_for_capture(2)
@@ -53,6 +54,7 @@ async def test_install_changes_real_resolver_from_missing_to_available(monkeypat
         assert before_install["harnesses"] == {
             "claude-code": "missing",
             "codex-cli": "available",
+            "opencode": "missing",
         }
 
         monkeypatch.setattr(node_runtime, "find_node", lambda: str(path_dir / "node"))
@@ -81,10 +83,12 @@ async def test_install_changes_real_resolver_from_missing_to_available(monkeypat
         assert Path(install_result["path"]) == installed_harness
         assert len(install_calls) == 1
 
+        assert executable_resolution.wait_for_capture(2)
         after_install = await profiles.acp_availability()
         assert after_install["harnesses"] == {
             "claude-code": "available",
             "codex-cli": "available",
+            "opencode": "missing",
         }
     finally:
         finish_capture.set()
