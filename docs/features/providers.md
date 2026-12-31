@@ -25,7 +25,9 @@ Removal also clears the saved provider and its stored key from personal settings
 and the current project's provider settings. If a settings file cannot be
 updated, removal reports a failure.
 
-Select **Add Provider** to open the three steps:
+Select **Add Provider** to open the three steps. When adapter availability is
+unknown, the dialog stays open and offers Install only after a supported adapter
+is confirmed missing:
 
 1. **Provider**: choose an available harness, direct connection, or custom
    endpoint. Harnesses include Claude Code, Codex, OpenCode, Antigravity CLI,
@@ -54,7 +56,8 @@ Select **Add Provider** to open the three steps:
    The connection description stays visible while the Connect details scroll,
    including when a connection check shows an installation result.
    ChatGPT sign-in retries temporary connection failures automatically. If the
-   sign-in expires, select **Sign In With ChatGPT** to start again.
+   sign-in is refused, its provider shows **Not Signed In**; select **Sign In With ChatGPT** to start again.
+   Temporary connection and server errors do not change the sign-in status.
 
 When adding the first harness Provider, Kollab uses the models found by the
 successful connection check while the saved Provider's model catalog refreshes.

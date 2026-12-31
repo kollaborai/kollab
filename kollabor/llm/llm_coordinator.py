@@ -3989,6 +3989,7 @@ class LLMService:
                 spoken=spoken,
                 heard=str(said.get("voice_heard") or ""),
                 missed=str(said.get("voice_missed") or ""),
+                left_out=said.get("voice_left_out") or (),
             )
             if said.get("voice_hidden") is True and self._active_acp() is None and self._queue_processor.spend_paused:
                 self.voice_mode.paused()  # no greeting waits for the limit, to be said long after

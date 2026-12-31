@@ -1,4 +1,4 @@
-"""Verified, resumable model cache. Only the singleton installer writes it."""
+"""Verified, resumable model cache. One process at a time writes a model; the others wait for it."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from . import file_lock
 from .control import manifest
 
 logger = logging.getLogger(__name__)
@@ -27,8 +28,12 @@ class Damaged(RuntimeError):
     """The bytes are not the pinned file's."""
 
 
+def same_size(path: Path, item: dict) -> bool:
+    return path.is_file() and path.stat().st_size == item["size"]
+
+
 def verified(path: Path, item: dict) -> bool:
-    if not path.is_file() or path.stat().st_size != item["size"]:
+    if not same_size(path, item):
         return False
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest() == item["sha256"]
@@ -38,9 +43,9 @@ def partial_of(path: Path) -> Path:
     return path.with_suffix(path.suffix + ".part")
 
 
-def kept(path: Path, item: dict) -> int:
-    """How many verified bytes are here, or how many bytes of the partial download."""
-    if verified(path, item):
+def kept(path: Path, item: dict, here=verified) -> int:
+    """How many bytes of the file are here, or of its partial download. `here` says whether this is the file."""
+    if here(path, item):
         return item["size"]
     partial = partial_of(path)
     return min(partial.stat().st_size, item["size"]) if partial.is_file() else 0
@@ -125,12 +130,12 @@ def hub_folder() -> Path:
     return Path(os.environ.get("HF_HOME") or "~/.cache/huggingface").expanduser() / "hub"
 
 
-def shared_copy(bundle: dict, item: dict) -> Path | None:
-    """The copy of the file that Hugging Face tools left here, by its size alone. reuse checks the content."""
+def shared_copy(bundle: dict, item: dict, here=verified) -> Path | None:
+    """The copy of the file that Hugging Face tools left here."""
     if not bundle.get("hf_cache"):
         return None
     path = hub_folder() / bundle["hf_cache"] / item["name"]
-    return path if verified(path, item) else None
+    return path if here(path, item) else None
 
 
 def reuse(source: Path, path: Path, item: dict) -> bool:
@@ -148,10 +153,15 @@ def reuse(source: Path, path: Path, item: dict) -> bool:
 
 
 def ensure_models(root: Path, progress, bundles=None) -> dict[str, Path]:
-    paths = {}
-    for key, bundle in (bundles or manifest()["bundles"]).items():
-        target = root / "models" / key / bundle["revision"]
-        target.mkdir(parents=True, exist_ok=True)
+    return {
+        key: ensure_model(root, progress, key, bundle) for key, bundle in (bundles or manifest()["bundles"]).items()
+    }
+
+
+def ensure_model(root: Path, progress, key: str, bundle: dict) -> Path:
+    target = root / "models" / key / bundle["revision"]
+    target.mkdir(parents=True, exist_ok=True)
+    with file_lock.locked_file(root / "models" / f"{key}.lock"):
         for item in bundle["files"]:
             path = target / item["name"]
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -178,12 +188,11 @@ def ensure_models(root: Path, progress, bundles=None) -> dict[str, Path]:
                 bundle["base_url"] + item["name"],
                 path,
                 item,
-                lambda done, total, key=key, item=item: progress(
+                lambda done, total, item=item: progress(
                     state="downloading",
                     detail=f"{key} / {item['name']}",
                     downloaded=done,
                     total=total,
                 ),
             )
-        paths[key] = target
-    return paths
+    return target

@@ -10,11 +10,10 @@ import logging
 import os
 import re
 import secrets
-import shlex
 import shutil
 import signal
 import socket
-import subprocess
+import subprocess  # noqa: F401 - retained for existing resolution fixtures
 import sys
 import time
 from dataclasses import dataclass, field
@@ -35,6 +34,7 @@ from acp.schema import (
 
 from kollabor.version import __version__
 
+from . import executable_resolution
 from .acp_state import ACPBinding
 from .acp_v2 import V2Connection
 from .adapter_cli import installed_cli_env
@@ -196,15 +196,7 @@ class ACPProfile:
         return path
 
     def _login_shell_path(self) -> str:
-        shell = os.environ.get("SHELL") or "/bin/sh"
-        try:
-            result = subprocess.run(
-                [shell, "-lc", f"command -v {shlex.quote(self.command[0])}"],
-                check=False, capture_output=True, text=True, timeout=3,
-            )
-            return result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
-        except (OSError, subprocess.SubprocessError):
-            return ""
+        return executable_resolution.which(self.command[0])
 
     @staticmethod
     def _is_executable_file(path: str) -> bool:
@@ -316,6 +308,15 @@ class ACPProfile:
             path for path in previous_managed
             if path.lower().endswith(".cmd") == _on_windows()
         )
+        # A managed fallback selected while the interactive PATH was pending
+        # must not hide the user's shell-selected adapter after it arrives.
+        if (cached_command == self.command[0] and preferred_managed and executable
+                and os.path.normcase(os.path.abspath(executable))
+                == os.path.normcase(os.path.abspath(preferred_managed))
+                and executable_resolution.capture_complete()):
+            shell_choice = self._login_shell_path()
+            if self._is_executable_file(shell_choice):
+                executable = shell_choice
         # A cached path to the formerly managed pin is not an explicit custom
         # command. Adopt the new pin when present, but honor a shell/PATH
         # selection first. Paths cached outside our managed directory stay put.
@@ -392,7 +393,7 @@ class ACPProfile:
         path_prefix = [resolved_dir]
         if node_path:
             path_prefix.append(os.path.dirname(node_path))
-        original_path = os.environ.get("PATH", "")
+        original_path = executable_resolution.search_path()
         safe_env = {
             key: value for key, value in os.environ.items()
             if key not in self._PROVIDER_KEYS or key in self.pass_env
@@ -413,15 +414,7 @@ class ACPProfile:
         return (executable, *self.command[1:]), safe_env, cwd
 
     def _login_shell_node(self) -> str:
-        shell = os.environ.get("SHELL") or "/bin/sh"
-        try:
-            result = subprocess.run(
-                [shell, "-lc", "command -v node"],
-                check=False, capture_output=True, text=True, timeout=3,
-            )
-            return result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
-        except (OSError, subprocess.SubprocessError):
-            return ""
+        return executable_resolution.which("node")
 
     def sdk_mcp_servers(self) -> list[Any]:
         servers = []

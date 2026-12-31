@@ -1,5 +1,5 @@
-import { cloneElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
-import { Microphone2Filled, MicrophoneSlashFilled, PlayCircleFilled, TickCircleFilled } from "@aliimam/icons";
+import { cloneElement, useEffect, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { Microphone2Filled, MicrophoneSlashFilled, TickCircleFilled } from "@aliimam/icons";
 import type { MascotAvatar } from "@/components/agents/Avatar";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -7,14 +7,10 @@ import { cn } from "@/lib/utils";
 import { inPhoneApp } from "@/utils/page-route";
 import { Bar, useVoiceSetup } from "@/voice/setup-ring";
 import { CrossMark } from "@/voice/voice-buttons";
-import { amount, roughly, shareOf, timeLeft, trouble, type VoiceSetupStatus } from "@/voice/voice-setup";
+import { useSound, VoiceNames, VOICES } from "@/voice/voice-names";
+import { voiceLine } from "@/voice/voice-settings";
+import { amount, elsewhere, roughly, shareOf, timeLeft, trouble, type Away, type VoiceSetupStatus } from "@/voice/voice-setup";
 
-/** Every voice says the same line. The files come with Kollab, so they play before anything is downloaded. */
-const SAMPLES = import.meta.glob<string>("../../voice/samples/*.mp3", { eager: true, query: "?url", import: "default" });
-const VOICES = Object.entries(SAMPLES).map(([file, url]) => {
-  const name = file.slice(file.lastIndexOf("/") + 1, -".mp3".length);
-  return { name: name[0].toUpperCase() + name.slice(1), url };
-});
 const SAMPLE_LINE = "This is how I sound. What are we building today?";
 
 export type VoiceFace = ReactElement<ComponentProps<typeof MascotAvatar>>;
@@ -30,60 +26,26 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 
 function PickVoice({ picked, onPick, face }: { picked: string | null; onPick: (voice: string) => void; face?: VoiceFace }) {
   const mobile = useIsMobile();
-  const sound = useRef<HTMLAudioElement>(null);
-  const [playing, setPlaying] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const play = async (voice: (typeof VOICES)[number]) => {
-    onPick(voice.name);
-    const audio = sound.current;
-    if (!audio) return;
-    audio.src = voice.url;
-    setFailed(false);
-    setPlaying(voice.name);
-    try {
-      await audio.play();
-    } catch (error) {
-      // Another name was pressed before this one could start.
-      if ((error as Error).name === "AbortError") return;
-      setPlaying(null);
-      setFailed(true);
-    }
-  };
-  useEffect(() => {
-    const audio = sound.current;
-    return () => audio?.pause();
-  }, []);
+  const { playing, failed, play, element } = useSound();
   return (
     <Part title="Pick a Voice">
-      <div role="group" aria-label="Agent Voice" className="grid grid-cols-2 gap-1 sm:grid-cols-[repeat(auto-fill,minmax(6.75rem,1fr))]">
-        {VOICES.map((voice) => {
-          const yours = voice.name === picked;
-          return (
-            <button
-              key={voice.name}
-              type="button"
-              aria-pressed={yours}
-              onClick={() => void play(voice)}
-              className={cn(
-                "text-muted-foreground hover:text-foreground focus-visible:ring-ring flex h-9.5 items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium outline-none focus-visible:ring-2 pointer-coarse:h-11",
-                yours && "bg-foreground/[0.1] text-foreground",
-              )}
-            >
-              {playing === voice.name ? <span className="voice-bars text-highlight" aria-hidden="true"><i /><i /><i /></span>
-                : yours ? <TickCircleFilled className="text-highlight size-4.5" aria-hidden="true" />
-                : <PlayCircleFilled className="size-4.5" aria-hidden="true" />}
-              {voice.name}
-            </button>
-          );
-        })}
-      </div>
+      <VoiceNames
+        names={VOICES.map(({ name }) => name)}
+        picked={picked}
+        playing={playing}
+        onPick={(name) => {
+          onPick(name);
+          void play(name, VOICES.find((voice) => voice.name === name)!.url);
+        }}
+        className="grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(6.75rem,1fr))]"
+      />
       <div className="flex items-center gap-3 sm:pt-2">
         {face ? <span className="-ml-3 flex shrink-0 sm:-ml-5">{cloneElement(face, { size: mobile ? 96 : 184, state: playing ? "speaking" : "idle" })}</span> : null}
         <p role="status" className={cn("bg-foreground/[0.06] min-w-0 rounded-2xl px-4 py-3 text-[15px]", !playing && "text-muted-foreground")}>
           {failed ? "This sample cannot play here." : playing ? SAMPLE_LINE : "Press a name to hear it."}
         </p>
       </div>
-      <audio ref={sound} onEnded={() => setPlaying(null)} />
+      {element}
     </Part>
   );
 }
@@ -97,7 +59,7 @@ function Sign({ className, icon, children }: { className: string; icon: ReactNod
   );
 }
 
-function HowItWorks({ computer, phone }: { computer: string; phone: boolean }) {
+function HowItWorks({ computer, stays, phone }: { computer: string; stays: boolean; phone: boolean }) {
   return (
     <Part title="How It Works">
       <ul className="flex flex-col gap-4 text-sm">
@@ -113,7 +75,7 @@ function HowItWorks({ computer, phone }: { computer: string; phone: boolean }) {
         <Sign className="bg-secondary" icon={<CrossMark />}>The X turns voice off.</Sign>
       </ul>
       <p className="text-muted-foreground text-[13px]">
-        {phone ? `Your voice goes to ${computer}, your own computer, and stays there.` : "Your voice stays on this computer."}{" "}
+        {voiceLine(computer, stays)}{" "}
         Only the words go to the agent's model, the same as when you type.
       </p>
     </Part>
@@ -121,10 +83,12 @@ function HowItWorks({ computer, phone }: { computer: string; phone: boolean }) {
 }
 
 function headline(status: VoiceSetupStatus, phone: boolean, canTalk: boolean): string {
+  const other = elsewhere(status);
   if (status.state === "ready") return canTalk ? "Press Start Talking. That is all." : "Open a chat and press its microphone. That is all.";
-  if (status.state === "needed") return "Talk to your agents instead of typing.";
+  if (status.state === "needed") return `Talk to your agents instead of typing.${other ? ` ${other} hears you and speaks.` : ""}`;
   if (status.state === "running") {
     if (status.downloaded >= status.total) return "Everything is here. Kollab gets it ready now.";
+    if (other) return `${other} hears you and speaks. Kollab gets both computers ready, only this once. Pick a voice meanwhile, or close this.`;
     return phone
       ? `Voice downloads to ${status.computer}, not to this phone. Pick a voice meanwhile, or close this.`
       : `Kollab is downloading voice, ${roughly(status.total)}, only this once. Pick a voice meanwhile, or close this and keep working.`;
@@ -132,14 +96,39 @@ function headline(status: VoiceSetupStatus, phone: boolean, canTalk: boolean): s
   return status.downloaded < status.total ? "The download is paused." : "Everything is here, but voice did not start.";
 }
 
+const WHY_AWAY: Record<Away, [string, string]> = {
+  off: ["Is Off", "Turn it on, or pick another computer."],
+  closed: ["Is Closed to Other Computers", "In Kollab on that computer, open Settings, then Network, and set Trust to Open. Or pick another computer."],
+  old: ["Needs a Newer Kollab", "Update Kollab there, or pick another computer."],
+};
+
+/** No computer hears and speaks for this one: it cannot run voice itself, or the other one does not answer (#904). */
+function Nowhere({ status, phone, onChoose }: { status: VoiceSetupStatus; phone: boolean; onChoose: () => void }) {
+  const [why, help] = WHY_AWAY[status.problem?.kind as Away] ?? WHY_AWAY.off;
+  const away = status.state === "away";
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-start gap-4 overflow-y-auto px-4 pt-1 pb-6 sm:px-6">
+      <div>
+        <h3 className="text-2xl font-semibold tracking-tight break-words">{away ? `${status.computer} ${why}` : `Voice Cannot Run on ${phone ? "Your" : "This"} Computer`}</h3>
+        <p className="text-muted-foreground mt-1.5 text-sm">
+          {away ? `Voice runs there. ${help}` : "It needs a Mac with an Apple chip. Another of your computers can hear you and speak."}
+        </p>
+      </div>
+      <Button type="button" onClick={onChoose}>Choose Where It Runs</Button>
+    </div>
+  );
+}
+
 /** The whole first setup on one page, in Settings > Voice (#2976). */
 export default function VoiceSetupPage({ face, onClose }: { face?: VoiceFace; onClose: () => void }) {
   const { setup, status, canTalk } = useVoiceSetup();
   const phone = inPhoneApp(window.location.pathname);
+  const nowhere = status?.state === "away" || status?.state === "unsupported";
   useEffect(() => {
-    setup?.shown();
-  }, [setup]);
+    if (!nowhere) setup?.shown();
+  }, [setup, nowhere]);
   if (!setup || !status) return null;
+  if (nowhere) return <Nowhere status={status} phone={phone} onChoose={setup.chooseComputer} />;
   const ready = status.state === "ready";
   const stopped = trouble(status);
   return (
@@ -151,7 +140,7 @@ export default function VoiceSetupPage({ face, onClose }: { face?: VoiceFace; on
         </div>
         <div className="grid gap-x-11 gap-y-7 xl:grid-cols-2">
           {status.voice ? <PickVoice picked={status.voice} onPick={(voice) => void setup.pick(voice)} face={face} /> : null}
-          <HowItWorks computer={status.computer} phone={phone} />
+          <HowItWorks computer={status.computer} stays={!phone && !elsewhere(status)} phone={phone} />
         </div>
       </div>
       <footer className="bg-sidebar text-muted-foreground flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 text-[13px] tabular-nums sm:px-6">

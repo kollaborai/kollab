@@ -7,15 +7,17 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from kollabor_voice import voice_file
 from pydantic import BaseModel, ValidationError
 from sse_starlette.sse import EventSourceResponse
 
 from kollabor.state.remote import ReloadNeededError
 
+from ..voice_computers import VoiceComputers
 from ..voice_control import VoiceControl, WorkerEvent, encode_cursor
+from ..voice_page import VoicePage
 from ..voice_runtime_host import RuntimeHostError
 from ..voice_session_router import MAX_FINAL_TRANSCRIPT_BYTES
-from ..voice_setup import VoiceSetup
 from ..voice_types import (
     CreateVoiceSessionRequest,
     JoinVoiceSessionRequest,
@@ -25,6 +27,8 @@ from ..voice_types import (
 )
 
 router = APIRouter(tags=["voice"])
+
+MAX_SOUND_BYTES = 64 * 1024  # two seconds of a reading; the page sends half a second at a time
 
 
 class _VoiceEventsBody:
@@ -77,6 +81,15 @@ class _VoiceEventsBody:
 class PickedVoice(BaseModel):
     voice: str
 
+
+class WantedModel(BaseModel):
+    use: bool = False
+
+
+class PickedComputer(BaseModel):
+    id: str  # empty: Kollab picks
+
+
 def _control(request: Request) -> VoiceControl:
     control = getattr(request.app.state, "voice", None)
     if control is None:
@@ -121,11 +134,27 @@ def _settings(request: Request):
     return settings
 
 
-def _setup(request: Request) -> VoiceSetup:
-    setup = getattr(request.app.state, "voice_setup", None)
-    if setup is None:
+def _computers(request: Request) -> VoiceComputers:
+    computers = getattr(request.app.state, "voice_computers", None)
+    if computers is None:
         raise RuntimeHostError("runtime_unavailable", 503, "Voice is not available in this engine.")
-    return setup
+    return computers
+
+
+def _page(request: Request) -> VoicePage:
+    page = getattr(request.app.state, "voice_page", None)
+    if page is None:
+        raise RuntimeHostError("runtime_unavailable", 503, "Voice is not available in this engine.")
+    return page
+
+
+async def _body(request: Request, limit: int) -> bytes:
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > limit:
+            raise RuntimeHostError("too_large", 413, "This file is too large.")
+    return bytes(data)
 
 
 def _prompt_agent(request: Request, session_id: str | None, thread_id: str | None):
@@ -145,10 +174,10 @@ def _prompt_agent(request: Request, session_id: str | None, thread_id: str | Non
 
 @router.get("/voice/setup")
 async def get_voice_setup(request: Request):
-    """How far this computer's voice setup is (voice_setup.py)."""
+    """How far the voice setup is, on this computer or on the one that hears and speaks for it (voice_computers.py)."""
 
     async def run():
-        return JSONResponse(await _setup(request).status())
+        return JSONResponse(await _computers(request).setup())
 
     return await _guard(run)
 
@@ -156,7 +185,7 @@ async def get_voice_setup(request: Request):
 @router.post("/voice/setup/start")
 async def start_voice_setup(request: Request):
     async def run():
-        return JSONResponse(await _setup(request).start())
+        return JSONResponse(await _computers(request).start())
 
     return await _guard(run)
 
@@ -164,7 +193,7 @@ async def start_voice_setup(request: Request):
 @router.post("/voice/setup/pause")
 async def pause_voice_setup(request: Request):
     async def run():
-        return JSONResponse(await _setup(request).pause())
+        return JSONResponse(await _computers(request).pause())
 
     return await _guard(run)
 
@@ -172,15 +201,35 @@ async def pause_voice_setup(request: Request):
 @router.post("/voice/setup/voice")
 async def pick_voice(request: Request, body: PickedVoice):
     async def run():
-        return JSONResponse(await _setup(request).pick_voice(body.voice))
+        return JSONResponse(await _computers(request).pick_voice(body.voice))
+
+    return await _guard(run)
+
+
+@router.get("/voice/computers")
+async def get_voice_computers(request: Request):
+    """The person's computers, how voice is on each, and which one hears and speaks."""
+
+    async def run():
+        return JSONResponse(await _computers(request).list())
+
+    return await _guard(run)
+
+
+@router.put("/voice/computers")
+async def pick_voice_computer(request: Request, body: PickedComputer):
+    async def run():
+        return JSONResponse(await _page(request).runs_on(body.id))
 
     return await _guard(run)
 
 
 @router.get("/voice/settings")
 async def get_voice_settings(request: Request):
+    """Everything that Settings > Voice shows (voice_page.py). Each change below answers with the same."""
+
     async def run():
-        return JSONResponse(await _settings(request).get_settings())
+        return JSONResponse(await _page(request).state())
 
     return await _guard(run)
 
@@ -188,7 +237,66 @@ async def get_voice_settings(request: Request):
 @router.put("/voice/settings")
 async def put_voice_settings(request: Request, payload: dict = Body(...)):
     async def run():
-        return JSONResponse(await _settings(request).update_settings(payload))
+        return JSONResponse(await _page(request).save(payload))
+
+    return await _guard(run)
+
+
+@router.post("/voice/models/{name}")
+async def bring_voice_model(request: Request, name: str, body: WantedModel):
+    async def run():
+        return JSONResponse(await _page(request).bring(name, body.use))
+
+    return await _guard(run)
+
+
+@router.post("/voice/own-voice")
+async def add_own_voice(request: Request, name: str = Query(...)):
+    async def run():
+        return JSONResponse(await _page(request).own_voice(name, await _body(request, voice_file.MAX_BYTES)))
+
+    return await _guard(run)
+
+
+@router.delete("/voice/own-voice")
+async def forget_own_voice(request: Request):
+    async def run():
+        return JSONResponse(await _page(request).forget_own_voice())
+
+    return await _guard(run)
+
+
+@router.post("/voice/voiceprint")
+async def record_voiceprint(request: Request):
+    """Start a reading for Only My Voice. The page sends its sound to /voice/voiceprint/sound."""
+
+    async def run():
+        return JSONResponse(await _page(request).record())
+
+    return await _guard(run)
+
+
+@router.post("/voice/voiceprint/sound")
+async def read_voiceprint(request: Request):
+    async def run():
+        return JSONResponse(await _page(request).read(await _body(request, MAX_SOUND_BYTES)))
+
+    return await _guard(run)
+
+
+@router.delete("/voice/voiceprint/reading")
+async def cancel_voiceprint(request: Request):
+    async def run():
+        await _page(request).cancel()
+        return JSONResponse({"ok": True})
+
+    return await _guard(run)
+
+
+@router.delete("/voice/voiceprint")
+async def forget_voiceprint(request: Request):
+    async def run():
+        return JSONResponse(await _page(request).forget())
 
     return await _guard(run)
 
@@ -301,7 +409,7 @@ async def worker_turn(request: Request, voice_session_id: str, body: VoiceTurnRe
             raise RuntimeHostError(
                 "target_mismatch", 409, "Transcript belongs to another voice session."
             )
-        how = {"kind", "talk_over", "heard", "missed"}
+        how = {"kind", "talk_over", "heard", "missed", "left_out"}
         return JSONResponse(
             await _control(request).open_turn(
                 voice_session_id,
@@ -328,6 +436,16 @@ async def worker_speech(request: Request, voice_session_id: str):
                 await speech.aclose()
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+    return await _guard(run)
+
+
+@router.post("/voice/sessions/{voice_session_id}/link")
+async def worker_link(request: Request, voice_session_id: str):
+    """The room asks for a link to the computer that hears and speaks for it: the path of a socket for one use."""
+
+    async def run():
+        return JSONResponse({"path": await _control(request).link(voice_session_id)})
 
     return await _guard(run)
 
