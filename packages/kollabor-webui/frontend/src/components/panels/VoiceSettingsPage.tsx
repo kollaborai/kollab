@@ -543,7 +543,7 @@ export default function VoiceSettingsPage({ api, runsOn, onNetwork, onProviders 
   if (runsOn) {
     return (
       <div className="@container flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pt-2.5 pb-6 sm:px-6">
-        <p className="text-muted-foreground text-sm">Pick the computer that hears you and speaks. Your agents can be on any of your computers.</p>
+        <p className="bg-background sticky top-0 z-10 py-1 text-muted-foreground text-sm">Pick the computer that hears you and speaks. Your agents can be on any of your computers.</p>
         <Computers api={api} phone={phone} onChange={another} onNetwork={onNetwork} />
         {settings && !settings.server && !away && status?.state === "ready" ? <Models page={{ ...state, settings, phone }} /> : null}
         {settings && !away && status?.state !== "unsupported" ? <p className={NOTE}>{voiceLine(goesTo(settings, phone))}</p> : null}
