@@ -32,6 +32,8 @@ kollab --attach koordinator
 ```
 
 Detach with Ctrl+Z (daemon keeps running). Reattach anytime with --attach.
+The `--attach` option requires a non-empty agent identity; an empty value is
+rejected, including when using `kollab acp --attach`.
 
 ## Launch Flags
 
