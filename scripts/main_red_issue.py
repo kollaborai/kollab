@@ -81,6 +81,8 @@ def _issue_body(
     run_url: str,
     failed_jobs: list[str],
     pull: dict[str, Any] | None,
+    *,
+    runner_lost: bool = False,
 ) -> str:
     job_lines = [f"- {name}" for name in failed_jobs]
     if not job_lines:
@@ -101,18 +103,16 @@ def _issue_body(
                 f"Pull request: [#{pull['number']}]({pull['html_url']})",
             ]
         )
-    lines.extend(
-        [
-            "",
-            "Try reverting the merge with:",
-            "",
-            f"`git revert -m 1 {sha}`",
-        ]
-    )
+    if runner_lost:
+        lines.extend(["", "The runner lost communication with the server again after a retry."])
+    else:
+        lines.extend(["", "Try reverting the merge with:", "", f"`git revert -m 1 {sha}`"])
     return "\n".join(lines)
 
 
-def open_main_red_issue(repo: str, run_id: str, *, gh: Gh = _run_gh) -> dict[str, Any]:
+def open_main_red_issue(
+    repo: str, run_id: str, *, gh: Gh = _run_gh, attempt: int | None = None
+) -> dict[str, Any]:
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo, flags=re.ASCII):
         raise ValueError("repo must be in owner/repo form")
     if not re.fullmatch(r"[1-9][0-9]*", str(run_id)):
@@ -126,16 +126,41 @@ def open_main_red_issue(repo: str, run_id: str, *, gh: Gh = _run_gh) -> dict[str
     if not isinstance(run_url, str) or not run_url:
         raise ValueError("workflow run did not include a URL")
 
+    if attempt is not None and (run.get("run_attempt") != attempt or run.get("status") != "completed"):
+        print("Run has moved on; skipping stale event.")
+        return {}
+
     jobs_payload = _api(
         gh,
         f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100",
         paginate=True,
     )
-    failed_jobs = [
-        str(job["name"])
-        for job in _rows(jobs_payload, "jobs")
-        if job.get("conclusion") == "failure" and job.get("name")
-    ]
+    failed = [job for job in _rows(jobs_payload, "jobs") if job.get("conclusion") == "failure"]
+    failed_jobs = [str(job["name"]) for job in failed if job.get("name")]
+    actual_failures = [job for job in failed if job.get("name") != "ci/tests"]
+    runner_lost = bool(actual_failures) and type(run.get("run_attempt")) is int and run["run_attempt"] > 0
+    for job in actual_failures:
+        steps = job.get("steps")
+        job_id = job.get("id")
+        if (not isinstance(steps, list) or any(
+            not isinstance(step, dict) or step.get("conclusion") == "failure" for step in steps
+        ) or not isinstance(job_id, int) or job_id <= 0):
+            runner_lost = False
+            break
+    for job in actual_failures if runner_lost else []:
+        annotations = _api(
+            gh, f"repos/{repo}/check-runs/{job['id']}/annotations?per_page=100", paginate=True
+        )
+        if not any(
+            "lost communication with the server" in str(row.get("message", "")).lower()
+            for row in _rows(annotations)
+        ):
+            runner_lost = False
+            break
+    if runner_lost and run["run_attempt"] == 1:
+        _api(gh, f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs", method="POST")
+        print("Requested a retry after runner communication was lost.")
+        return {}
 
     pulls_payload = _api(
         gh,
@@ -158,7 +183,7 @@ def open_main_red_issue(repo: str, run_id: str, *, gh: Gh = _run_gh) -> dict[str
     ]
     if existing:
         keep = min(existing, key=lambda row: row["number"])
-        body = _issue_body(sha, run_url, failed_jobs, pull)
+        body = _issue_body(sha, run_url, failed_jobs, pull, runner_lost=runner_lost)
         fields = {"body": body} if keep.get("body") != body else {}
         if keep.get("state") == "closed":
             fields["state"] = "open"
@@ -185,7 +210,7 @@ def open_main_red_issue(repo: str, run_id: str, *, gh: Gh = _run_gh) -> dict[str
     title = f"main CI red at {sha[:7]}"
     if pull:
         title += f" after #{pull['number']}"
-    body = _issue_body(sha, run_url, failed_jobs, pull)
+    body = _issue_body(sha, run_url, failed_jobs, pull, runner_lost=runner_lost)
     issue_payload = _api(
         gh,
         f"repos/{repo}/issues",
@@ -274,11 +299,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--close", action="store_true")
+    parser.add_argument("--attempt", type=int)
     args = parser.parse_args(argv)
     if args.close:
         close_main_red_issues(args.repo, args.run_id, gh=_run_gh)
     else:
-        open_main_red_issue(args.repo, args.run_id)
+        open_main_red_issue(args.repo, args.run_id, attempt=args.attempt)
     return 0
 
 
