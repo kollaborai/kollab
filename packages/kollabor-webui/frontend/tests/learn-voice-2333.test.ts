@@ -5,14 +5,16 @@ import { getLearnTopic } from "../src/learn/catalog.ts";
 const workflow = (id: string) => getLearnTopic("voice").workflows.find((one) => one.id === id)!;
 
 test("the voice lesson begins at the microphone, and tells muting and ending a talk apart (#2333)", () => {
-  const [start, talk, mute, end, ...rest] = workflow("start-and-stop-voice").steps;
+  const { steps, recovery } = workflow("start-and-stop-voice");
+  const [start, talk, mute, end, ...rest] = steps;
   assert.match(start.action, /^Press the microphone in the message box/);
   assert.match(talk.expect ?? "", /answers out loud/);
   assert.match(mute.action, /^Press the microphone again to mute it\. Press it once more to go on\.$/);
   assert.match(mute.expect ?? "", /no sound leaves your computer or phone\. The talk goes on/);
-  assert.match(end.action, /^Press the X beside the microphone to end the talk\. In the terminal, type \/voice off\. It has no mute\.$/);
+  assert.match(end.action, /^Press the X beside the microphone to end the talk\.$/);
   assert.match(end.expect ?? "", /lets go of the microphone and stops speaking/);
   assert.deepEqual(rest, []);
+  assert.doesNotMatch([...steps, ...(recovery ?? [])].map((one) => one.action).join(" "), /terminal|type \/voice/i);
 });
 
 test("the voice lesson lets a server hear and speak without a terminal (#3685)", () => {
