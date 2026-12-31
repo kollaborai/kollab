@@ -286,6 +286,14 @@ try {
       })}`));
       await own.scrollIntoViewIfNeeded();
       await shoot("12-own-server");
+      // The page scrolls to the form, and nothing lies over the place it belongs to.
+      await place("Your Own Server").scrollIntoViewIfNeeded();
+      const over = await place("Your Own Server").getByText("Your Own Server", { exact: true }).evaluate((name) => {
+        const box = name.getBoundingClientRect();
+        const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return name.closest("button").contains(top) ? null : top?.textContent;
+      });
+      assert.equal(over, null, `${where}: "${over}" lies over Your Own Server`);
 
       // The settings are about the server now.
       await button("Back to Voice").click();
