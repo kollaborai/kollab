@@ -2,14 +2,14 @@ import { createContext, useContext, useEffect, useMemo, useState, useSyncExterna
 import type { EngineApi } from "../api";
 import { createLiveKitRoom } from "./livekit-room";
 import {
-  microphoneLook, setupLine, setupShare, talkLine, voiceFace, voiceNotice, type Microphone,
+  microphoneLook, NOT_SET_UP, setupLine, setupShare, talkLine, voiceFace, voiceNotice, type Microphone,
 } from "./microphone";
 import { VoiceRoomController } from "./room-controller";
 import { isActive, roomReachable } from "./room-state";
 import { voiceApi } from "./voice-api";
 import { useVoiceSetup } from "./setup-ring";
 import { VoiceNoticeLine } from "./voice-buttons";
-import { ringShare, setupPending, trouble } from "./voice-setup";
+import { elsewhere, ringShare, setupPending, trouble } from "./voice-setup";
 import { createPhoneAudio, phoneCallTransport } from "./phone-audio";
 import type { PhoneTransport } from "../phonelink/phone-transport";
 import { inPhoneApp } from "../utils/page-route";
@@ -98,20 +98,18 @@ export function useMicrophone(): Microphone | null {
         about: talkLine(null, inPhoneApp(window.location.pathname)),
       };
     }
-    const start = () => status?.state === "unsupported"
-      ? controller.refuse("Voice needs an Apple silicon Mac to hear you.")
-      : void controller.start(sessionId, null);
     return {
       look,
       share: setupShare(room),
       talking: look === "on" && (room.userSpeaking || room.state === "hearing"),
       press:
         look === "starting" ? null
-        : look === "off" ? { does: "talk", run: start }
+        // Where voice cannot run, the engine says so. It looks for another computer first.
+        : look === "off" ? { does: "talk", run: () => void controller.start(sessionId, null) }
         : { does: look === "on" ? "mute" : "unmute", run: () => void controller.toggleMicrophone() },
       turnOff: look === "off" ? null : () => void controller.stop(),
       level: controller.level,
-      about: talkLine(room.view, inPhoneApp(window.location.pathname)),
+      about: talkLine(room.view, inPhoneApp(window.location.pathname), elsewhere(status)),
     };
   }, [ctx, room, setup, status]);
 }
@@ -131,16 +129,23 @@ export async function allowMicrophone(again: () => Promise<boolean>, denied: () 
 /** What went wrong, or what a first start is setting up: one line above the message. Whoever types on is done with it. */
 export function VoiceNotice({ typed }: { typed: string }) {
   const { ctx, room } = useVoiceRoom();
+  const { setup, status } = useVoiceSetup();
   const controller = ctx?.controller;
   useEffect(() => {
     if (typed) controller?.forget();
   }, [typed, controller]);
+  const missing = room?.error === NOT_SET_UP;
+  useEffect(() => {
+    if (!missing || !setup) return;
+    controller?.forget();
+    void setup.refresh().then(setup.open);
+  }, [missing, setup, controller]);
   if (!ctx || !controller || !room || !REACHABLE) return null;
   if (microphoneLook(room) === "starting") {
     const line = setupLine(room);
     return line && <VoiceNoticeLine line={line} />;
   }
-  const notice = voiceNotice(room, inPhoneApp(window.location.pathname));
+  const notice = voiceNotice(room, inPhoneApp(window.location.pathname), elsewhere(status));
   if (!notice) return null;
   const start = () => controller.start(ctx.sessionId, null);
   const toggle = () => controller.toggleMicrophone();
@@ -148,7 +153,11 @@ export function VoiceNotice({ typed }: { typed: string }) {
     await (isActive(room) ? toggle : start)();
     return controller.getState().trouble === "blocked";
   };
-  const press = { start, toggle, allow: () => allowMicrophone(again, () => controller.denied()) };
+  const choose = () => {
+    controller.forget();
+    setup?.chooseComputer();
+  };
+  const press = { start, toggle, choose, allow: () => allowMicrophone(again, () => controller.denied()) };
   return (
     <VoiceNoticeLine
       line={notice.line}

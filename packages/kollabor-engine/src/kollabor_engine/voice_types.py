@@ -91,6 +91,13 @@ class VoiceSessionView(_FrozenModel):
     remote_llm_host: str | None = None
 
 
+class Computer(_FrozenModel):
+    """One of the person's computers (voice_computers.py)."""
+
+    id: str
+    name: str
+
+
 class VoiceSessionBinding(_FrozenModel):
     owner_id: OwnerId
     voice_session_id: VoiceSessionId
@@ -103,6 +110,7 @@ class VoiceSessionBinding(_FrozenModel):
     voice_tool_policy: VoiceToolPolicy
     generation: Generation
     service_lease_epoch: ServiceLeaseEpoch
+    computer: Computer | None = None  # the one that hears and speaks, when it is not this one
 
 
 class VoiceSessionTicket(_FrozenModel):

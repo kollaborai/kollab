@@ -16,7 +16,7 @@ from functools import partial
 from pathlib import Path
 
 from . import file_lock
-from .assets import ensure_models, kept, shared_copy
+from .assets import ensure_models, kept, same_size, shared_copy, verified
 from .control import SetupWanted, atomic_json, end_setup_processes, manifest, prepare_root, service_root
 from .module_runtime import isolated_env, module_command
 from .parts import model_parts, setup_parts
@@ -112,6 +112,16 @@ def prepared_runtime_python(root=None, pins=None):
     return python if ready.get("requirements") == pins and python.exists() else None
 
 
+def room_python(root=None):
+    """The interpreter for a talk's room. A computer that neither hears nor speaks has a smaller one (#904)."""
+    return prepared_runtime_python(root) or prepared_runtime_python(root, manifest()["room"]["runtime"])
+
+
+def room_parts(root: Path) -> dict:
+    """What a room needs while another computer hears and speaks. All of voice has it, too."""
+    return {"support": (manifest() if prepared_runtime_python(root) else manifest()["room"], {})}
+
+
 def start_with(root: Path, packages: dict, start, progress, detail: str):
     """start(python) with an engine's packages, after installing them when they are missing.
 
@@ -142,8 +152,10 @@ def start_with(root: Path, packages: dict, start, progress, detail: str):
 class Setup:
     """Parts of voice (parts.py), brought onto this computer all at the same time (#3004)."""
 
-    def __init__(self, root: Path, parts: dict):
+    def __init__(self, root: Path, parts: dict, by_size: bool = False):
+        """by_size: only a look at what is here, fast enough for every second. It reads no model and changes no file."""
         self.root, self.space = root, 0  # space: the bytes of the disk that the missing things take
+        self.by_size = by_size
         self.jobs, self.failed = {}, set()  # a job is (part, name)
         self.size, self.here = {}, {}  # job -> {file: bytes}, all of them and those on this computer
         for part, (packages, bundles) in parts.items():
@@ -167,9 +179,12 @@ class Setup:
         items = {f"{key} / {item['name']}": item for item in bundle["files"]}  # the names ensure_models reports
         self.size[job] = {name: item["size"] for name, item in items.items()}
         self.here[job] = {}
+        here = same_size if self.by_size else verified
         for name, item in items.items():
-            shared = shared_copy(bundle, item)
-            if shared:
+            shared = shared_copy(bundle, item, here)
+            if shared and self.by_size:
+                self.here[job][name] = item["size"]  # ensure_models takes it from there
+            elif shared:
                 destination = folder / item["name"]
                 if kept(destination, item) == item["size"]:
                     self.here[job][name] = item["size"]
@@ -182,7 +197,7 @@ class Setup:
                 else:
                     self.here[job][name] = item["size"]
             else:
-                self.here[job][name] = kept(folder / item["name"], item)
+                self.here[job][name] = kept(folder / item["name"], item, here)
         self.space += sum(self.size[job].values()) - sum(self.here[job].values())
         if self.here[job] != self.size[job]:
 
@@ -247,7 +262,9 @@ class Setup:
 
 def install(root: Path, preferences: dict, report) -> Path:
     """Bring what is missing. report(**step) gets what setup.json says meanwhile. Returns the service's Python."""
-    return Setup(root, setup_parts(preferences)).run(report)
+    parts = setup_parts(preferences)
+    setup = Setup(root, parts, by_size=True)  # the service compares the content of each model when it loads it
+    return (Setup(root, parts) if setup.missing else setup).run(report)
 
 
 def end_when_unwanted(root: Path, seconds: float) -> None:
@@ -267,10 +284,16 @@ def readable(exc: Exception) -> str:
 
 
 def bring(root: Path, model: str) -> None:
-    """Bring one model while the voice that is here goes on (#3638). Changes no setting. Prints what failed."""
+    """Bring one model while the voice that is here goes on (#3638). Changes no setting. Prints what failed.
+
+    "room" is no model, but what a talk needs here when another computer hears and speaks (#904).
+    """
     preferences = load_speech_preferences(root)
     try:
-        parts = {"support": setup_parts(preferences)["support"], model: model_parts(preferences)[model]}
+        if model == "room":
+            parts = room_parts(root)
+        else:
+            parts = {"support": setup_parts(preferences)["support"], model: model_parts(preferences)[model]}
         Setup(root, parts).run(lambda **_: None)
     except Exception as exc:
         print(json.dumps({"error": readable(exc)}), flush=True)

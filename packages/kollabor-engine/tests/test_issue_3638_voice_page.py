@@ -16,11 +16,13 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi import FastAPI
-from kollabor_engine import phone_link, voice_page, voice_setup
+from kollabor_engine import phone_link, voice_computers, voice_here, voice_setup
 from kollabor_engine.routes import voice as voice_routes
+from kollabor_engine.voice_computers import VoiceComputers
+from kollabor_engine.voice_here import HereVoice
 from kollabor_engine.voice_page import VoicePage
 from kollabor_engine.voice_settings import DEFAULT_PROMPT, PERSONALITY_LINES, VoiceSettingsService
-from kollabor_engine.voice_setup import VoiceSetup
+from kollabor_engine.voice_setup import RoomSetup
 from kollabor_voice.assets import DROPPED
 from kollabor_voice.control import manifest
 from kollabor_voice.speech_settings import KOKORO_VOICES, load_speech_preferences, save_speech_preferences
@@ -63,7 +65,7 @@ class Computer:
         self.root, self.here, self.free = root, {"parakeet", "vibevoice"}, 100 * GB
         self.calls, self.speaker, self.stopped = [], None, 0
 
-    def setup(self, root, parts):
+    def setup(self, root, parts, by_size=False):
         missing = [name for name in parts if name not in self.here]
         total = {"downloaded": (len(parts) - len(missing)) * GB, "total": len(parts) * GB}
         return SimpleNamespace(space=len(missing) * GB, step=lambda _: {**total, "parts": {}})
@@ -115,8 +117,15 @@ def computer(tmp_path, monkeypatch):
     monkeypatch.setattr(voice_setup.shutil, "disk_usage", lambda _: usage(0, 0, computer.free))
     monkeypatch.setattr(voice_setup.VoiceClient, "bring", lambda client, model: computer.bring(client, model))
     monkeypatch.setattr(voice_setup.VoiceClient, "call", lambda client, op, **k: computer.call(client, op, **k))
-    monkeypatch.setattr(voice_page, "ensure_models", lambda *_: computer.calls.append("voice file"))
+    monkeypatch.setattr(voice_here, "ensure_models", lambda *_: computer.calls.append("voice file"))
+    monkeypatch.setattr(voice_computers, "network_daemons", nobody)
     return computer
+
+
+async def nobody(_skip):
+    """No other computer."""
+    for row in ():
+        yield row
 
 
 @pytest.fixture
@@ -126,7 +135,8 @@ def page(computer, tmp_path):
         config=config, profiles=lambda: Profiles(), prompts=PromptOverrideStore(tmp_path / "prompts")
     )
     control = SimpleNamespace(settings=settings, stop_all=computer.stop_all, runtime=computer)
-    page = VoicePage(control, VoiceSetup(computer.ensure_runtime, computer.root))
+    here, room = HereVoice(computer.ensure_runtime, computer.root), RoomSetup(computer.ensure_runtime, computer.root)
+    page = VoicePage(control, VoiceComputers(here, room, settings, dict))
     page.config = config
     return page
 
@@ -138,7 +148,7 @@ async def web(page):
     app.state.voice_page = page
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://engine") as client:
         yield client
-    await page.close()
+    await page.computers.close()
 
 
 async def until(web, name, state):
@@ -223,9 +233,9 @@ async def test_a_picked_voice_speaks_when_its_file_is_here(web, page, computer, 
     def dropped(*_):
         raise RuntimeError(DROPPED)
 
-    monkeypatch.setattr(voice_page, "ensure_models", dropped)
+    monkeypatch.setattr(voice_here, "ensure_models", dropped)
     refused = await web.put("/voice/settings", json={"vibevoice_voice": "Grace"})
-    assert refused.status_code == 503 and refused.json()["detail"] == voice_page.NO_VOICE
+    assert refused.status_code == 503 and refused.json()["detail"] == voice_here.NO_VOICE
     assert load_speech_preferences(computer.root)["vibevoice_voice"] == "Emma"
 
 
@@ -264,9 +274,9 @@ async def test_a_new_engine_goes_on_with_a_model(web, page, computer):
     await web.post("/voice/models/kokoro", json={"use": True})
     await computer.started("kokoro")
     first = computer.process
-    await page.close()  # the engine ends, and the download with it
+    await page.computers.close()  # the engine ends, and the download with it
     assert await asyncio.to_thread(first.wait, 5) != 0
-    await page.resume()
+    await page.computers.resume()
     await computer.started("kokoro", "kokoro")
     computer.end()
     await until(web, "kokoro", "ready")
@@ -284,7 +294,7 @@ async def test_a_download_that_just_starts_ends_with_the_engine_too(web, page, c
     monkeypatch.setattr(voice_setup.VoiceClient, "bring", slow_start)
     await web.post("/voice/models/kokoro", json={})
     await computer.started("kokoro")
-    ending = asyncio.create_task(page.close())
+    ending = asyncio.create_task(page.computers.close())
     await asyncio.sleep(0)  # the download is told to stop before the engine holds its process
     told.set()
     await ending
@@ -324,9 +334,9 @@ def checked(monkeypatch):
 
     def check(path):
         if not path.read_bytes().startswith(b"voice"):
-            raise ValueError(voice_page.voice_file.NOT_A_VOICE)
+            raise ValueError(voice_here.voice_file.NOT_A_VOICE)
 
-    monkeypatch.setattr(voice_page.voice_file, "check", check)
+    monkeypatch.setattr(voice_here.voice_file, "check", check)
 
 
 async def test_a_voice_of_ones_own_speaks_in_place_of_the_seven(web, page, computer, checked):
@@ -362,7 +372,7 @@ async def test_a_file_cannot_leave_the_voice_folder(web, page, computer, checked
 
 
 async def test_a_file_that_is_too_large_is_refused_while_it_arrives(web, page, computer, monkeypatch):
-    monkeypatch.setattr(voice_page.voice_file, "MAX_BYTES", 10)
+    monkeypatch.setattr(voice_here.voice_file, "MAX_BYTES", 10)
     assert (await web.post("/voice/own-voice?name=me.pt", content=b"voice" * 9)).status_code == 413
 
 
