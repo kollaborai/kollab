@@ -19,7 +19,7 @@ The issue title is `main CI red at <short SHA> after #<PR number>` when a merged
 ## Contract
 
 - `.github/workflows/main-red.yml` listens for completed runs of `CI` and processes failed and successful runs whose head branch is `main` and whose event was `push` or `workflow_dispatch`.
-- The job checks out the repository default branch, with checkout credentials disabled. Its permissions are `contents: read`, `issues: write`, `pull-requests: read`, and `actions: read`.
+- The job checks out the repository default branch, with checkout credentials disabled. Its permissions are `contents: read`, `issues: write`, `pull-requests: write`, and `actions: read`.
 - `scripts/main_red_issue.py` reads the run, failed jobs, and associated PR; it creates an issue marked with `<!-- main-red:<full SHA> -->` and applies `bug`, `priority/p0`, and `area/ci` labels.
 - The marker deduplicates across open and closed issues. For overlapping calls, the lowest numbered matching issue remains open; duplicate issues are closed. Before returning, processing ensures the surviving issue is linked from the PR comment when the comment API is available.
 - If no merged PR is found, the issue is still created without a PR link or comment.
