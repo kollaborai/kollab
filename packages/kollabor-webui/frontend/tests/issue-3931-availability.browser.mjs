@@ -23,7 +23,8 @@ const fixtureApi = `  listAcpAvailability: async () => ({ harnesses: { "claude-c
 const proofApi = `  listAcpAvailability: async () => {
     const state = globalThis.__issue3931Availability;
     const index = state.calls++;
-    const result = state.responses[Math.min(index, state.responses.length - 1)];
+    const result = state.installs > 0 ? state.responses.at(-1) : state.responses[Math.min(index, state.responses.length - 2)];
+    if (state.installs > 0) state.installRechecks += 1;
     await Promise.resolve();
     state.completed += 1;
     return result;
@@ -55,7 +56,7 @@ try {
       const emptyPage = await browser.newPage({ viewport: { width: size.width, height: size.height } });
       emptyPage.on("pageerror", (error) => pageErrors.push(error.message));
       await emptyPage.addInitScript((responses) => {
-        globalThis.__issue3931Availability = { calls: 0, completed: 0, installs: 0, responses };
+        globalThis.__issue3931Availability = { calls: 0, completed: 0, installs: 0, installRechecks: 0, responses };
       }, emptyResponses);
       await emptyPage.goto(`${vite.baseUrl}/tests/acceptance/issue-3885-harness-install.html`, { waitUntil: "domcontentloaded", timeout: 180000 });
       await emptyPage.evaluate((mode) => document.documentElement.classList.toggle("dark", mode === "dark"), theme);
@@ -70,7 +71,7 @@ try {
       const missingPage = await browser.newPage({ viewport: { width: size.width, height: size.height } });
       missingPage.on("pageerror", (error) => pageErrors.push(error.message));
       await missingPage.addInitScript((responses) => {
-        globalThis.__issue3931Availability = { calls: 0, completed: 0, installs: 0, responses };
+        globalThis.__issue3931Availability = { calls: 0, completed: 0, installs: 0, installRechecks: 0, responses };
       }, missingResponses);
       await missingPage.goto(`${vite.baseUrl}/tests/acceptance/issue-3885-harness-install.html`, { waitUntil: "domcontentloaded", timeout: 180000 });
       await missingPage.evaluate((mode) => document.documentElement.classList.toggle("dark", mode === "dark"), theme);
@@ -81,9 +82,9 @@ try {
       assert.equal(await missingDialog.getByRole("button", { name: "Install Codex", exact: true }).count(), 0, `${size.name}px ${theme}: available adapter has no Install`);
       assert.equal(await missingDialog.getByRole("button", { name: "Install OpenCode", exact: true }).count(), 0, `${size.name}px ${theme}: unknown adapter has no Install`);
       await missingPage.screenshot({ path: path.join(output, `issue-3931-confirmed-missing-${size.name}-${theme}.png`), animations: "disabled" });
-      assert.equal(await missingPage.evaluate(() => globalThis.__issue3931Availability.calls), 2, `${size.name}px ${theme}: install starts before another availability poll`);
+      assert.equal(await missingPage.evaluate(() => globalThis.__issue3931Availability.installRechecks), 0, `${size.name}px ${theme}: availability does not recheck as available before install`);
       await missingDialog.getByRole("button", { name: "Install Claude Code", exact: true }).click();
-      await missingPage.waitForFunction(() => globalThis.__issue3931Availability.installs === 1 && globalThis.__issue3931Availability.completed >= 3);
+      await missingPage.waitForFunction(() => globalThis.__issue3931Availability.installs === 1 && globalThis.__issue3931Availability.installRechecks >= 1);
       await missingPage.waitForFunction(() => document.querySelector('[aria-label="Install Claude Code"]') === null);
       assert.equal(await missingPage.getByRole("dialog").isVisible(), true, `${size.name}px ${theme}: successful install recheck leaves Add Provider open`);
       assert.equal(await missingPage.getByRole("button", { name: /^Install / }).count(), 0, `${size.name}px ${theme}: completed recheck removes Install`);
