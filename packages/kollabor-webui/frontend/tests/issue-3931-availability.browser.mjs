@@ -81,6 +81,7 @@ try {
       assert.equal(await missingDialog.getByRole("button", { name: "Install Codex", exact: true }).count(), 0, `${size.name}px ${theme}: available adapter has no Install`);
       assert.equal(await missingDialog.getByRole("button", { name: "Install OpenCode", exact: true }).count(), 0, `${size.name}px ${theme}: unknown adapter has no Install`);
       await missingPage.screenshot({ path: path.join(output, `issue-3931-confirmed-missing-${size.name}-${theme}.png`), animations: "disabled" });
+      assert.equal(await missingPage.evaluate(() => globalThis.__issue3931Availability.calls), 2, `${size.name}px ${theme}: install starts before another availability poll`);
       await missingDialog.getByRole("button", { name: "Install Claude Code", exact: true }).click();
       await missingPage.waitForFunction(() => globalThis.__issue3931Availability.installs === 1 && globalThis.__issue3931Availability.completed >= 3);
       await missingPage.waitForFunction(() => document.querySelector('[aria-label="Install Claude Code"]') === null);
