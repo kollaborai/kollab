@@ -157,7 +157,7 @@ def test_workflow_runs_only_for_failed_main_ci_and_checks_out_the_default_branch
     assert job["permissions"] == {
         "contents": "read",
         "issues": "write",
-        "pull-requests": "read",
+        "pull-requests": "write",
         "actions": "write",
         "checks": "read",
     }
