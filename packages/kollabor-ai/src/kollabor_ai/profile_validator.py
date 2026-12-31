@@ -350,6 +350,15 @@ def validate_profile_config(config: Dict[str, Any]) -> CommandResult:
         # Validate provider type
         _validate_provider_type_internal(provider)
 
+        if "max_tokens" in config:
+            max_tokens = config["max_tokens"]
+            if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
+                raise ProfileValidationError("max_tokens must be an integer")
+            if max_tokens < 1:
+                raise ProfileValidationError(
+                    f"max_tokens must be >= 1, got {max_tokens}"
+                )
+
         # Provider-specific validation
         if provider == "openai":
             _validate_openai_config_internal(config)
@@ -423,13 +432,6 @@ def _validate_openai_config_internal(config: Dict[str, Any]) -> None:
             raise ProfileValidationError(
                 f"temperature must be between 0.0 and 2.0, got {temperature}"
             )
-
-    # Validate max_tokens if present
-    if "max_tokens" in config:
-        max_tokens = config["max_tokens"]
-        if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
-            raise ProfileValidationError("max_tokens must be an integer")
-
 
 # =============================================================================
 # Profile Builder

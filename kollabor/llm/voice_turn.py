@@ -1,9 +1,9 @@
 """Voice settings for the model calls of one LiveKit voice turn, and no other turn.
 
-The engine puts its voice settings in the turn's origin context (reasoning, voice
-provider profile). The Voice column in Settings → Providers → Profiles comes from
-config instead, and names a loadout so its provider's own credentials carry the
-call. This applies them around that turn's model calls only; the stored
+The engine puts its voice settings in the turn's origin context (reasoning). The
+Voice column in Settings → Providers → Profiles comes from config instead, and
+names a loadout so its provider's own credentials carry the call. This applies
+them around that turn's model calls only; the stored
 conversation, the system prompt and normal chat are never edited. Anything that is
 not a validated voice-origin context gets nothing.
 """
@@ -30,11 +30,11 @@ async def voice_provider(
 ) -> AsyncIterator[None]:
     """Run model calls on the voice profile with the voice reasoning, then put chat's back.
 
-    The Voice job Profile wins: it
-    may name another provider, whose own profile and credentials carry the
-    call (an OpenRouter fast model while the chat runs elsewhere). Without
-    one, the profile switches only when the turn's voice profile differs from
-    the active one. Reasoning runs at the lowest level the model takes.
+    The Voice job Profile may name another provider, whose own profile and
+    credentials carry the call (an OpenRouter fast model while the chat runs
+    elsewhere). Without one they run on the profile that the chat has now, also
+    when it changed during the talk (#3701). The model thinks as long as it does
+    in a chat, unless the settings say low, or off: the lowest level the model takes.
     """
     active = getattr(api_service, "_profile", None)
     loadout = _voice_loadout(api_service, profile_manager)
@@ -60,24 +60,6 @@ async def voice_provider(
                 raise RuntimeError(
                     f"voice model provider {loadout.provider_profile!r} could not start"
                 )
-            switched = True
-    if loadout is None:
-        wanted = settings.get("voice_provider_profile_id")
-        voice_profile = None
-        if (
-            wanted
-            and wanted != getattr(active, "name", None)
-            and profile_manager is not None
-        ):
-            voice_profile = profile_manager.get_profile(wanted)
-            if voice_profile is None:
-                logger.warning(
-                    "voice profile %r not found; using the active profile", wanted
-                )
-        if voice_profile is not None:
-            if not await api_service.reinitialize_provider(voice_profile):
-                await api_service.reinitialize_provider(active)
-                raise RuntimeError(f"voice profile {wanted!r} could not start")
             switched = True
     previous_provider = getattr(api_service, "_provider", None)
     swapped_model = False
@@ -106,12 +88,16 @@ async def voice_provider(
         config = getattr(getattr(api_service, "_provider", None), "config", None)
         has_effort = config is not None and hasattr(config, "effort")
         previous = config.effort if has_effort else None
-        if has_effort:
+        thinks = settings.get("voice_reasoning", "chat")
+        if has_effort and thinks != "chat":
             # No effort field means the model's own default (often medium), not
             # off, so "off" asks for the lowest level whenever chat already sends
             # an effort (the model takes one) and sends none otherwise.
-            low = settings.get("voice_reasoning") == "low" or previous
-            config.effort = "low" if low else None
+            config.effort = "low" if thinks == "low" or previous else None
+        elif has_effort and loadout is not None:
+            from kollabor_ai.loadout_manager import loadout_sendable_effort
+
+            config.effort = loadout_sendable_effort(profile_manager, loadout) or previous
         held = _holding(api_service)
         yield
     finally:

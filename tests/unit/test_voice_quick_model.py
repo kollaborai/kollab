@@ -113,7 +113,6 @@ async def test_voice_model_runs_on_its_own_provider_and_model():
         seen["provider"] = api._provider.provider_name
         seen["model"] = api._provider.model
         seen["profile"] = api._profile.name
-        # The voice-origin profile id never overrides the voice model.
         seen["reinits"] = list(api.reinits)
     assert seen == {
         "provider": "openrouter",
@@ -142,18 +141,12 @@ async def test_same_provider_voice_model_swaps_model_only():
 
 
 @pytest.mark.asyncio
-async def test_unset_keeps_today_behavior_and_voice_profile_flow():
+async def test_unset_runs_on_the_chats_own_profile():
     api, pm = make_world()
-    async with voice_provider(api, pm, {"voice_provider_profile_id": "orr"}):
-        assert api._profile.name == "orr"  # the engine per-turn profile still works
-        assert api._provider.model == "old-or-model"
-    assert api._profile.name == "main"
-
-    api2, pm2 = make_world()
-    async with voice_provider(api2, pm2, {}):
-        assert api2._profile.name == "main"
-        assert api2._provider.model == "big-chat"
-    assert api2.reinits == []
+    async with voice_provider(api, pm, {}):
+        assert api._profile.name == "main"
+        assert api._provider.model == "big-chat"
+    assert api.reinits == []
 
 
 @pytest.mark.asyncio
@@ -253,26 +246,24 @@ async def test_a_failing_model_swap_still_puts_the_chat_profile_back(monkeypatch
 
 @pytest.mark.asyncio
 async def test_voice_prompt_section_shows_engine_defaults(tmp_path, monkeypatch):
-    from kollabor_engine.voice_settings import DEFAULT_PROMPT, PERSONALITIES
+    from kollabor_engine.voice_settings import DEFAULT_PROMPT, PERSONALITY_LINES, REASONING
 
-    from kollabor.panels.voice import PERSONALITY_LABELS, VoicePanel
+    from kollabor.panels.voice import PERSONALITY_LABELS, REASONING_LABELS, VoicePanel
 
     ctx, _, _ = make_panel_ctx(tmp_path, monkeypatch)
     described = await VoicePanel().describe(ctx, {})
     titles = [section["title"] for section in described["sections"]]
-    assert titles.index("Voice Prompt") == titles.index("Voice Preferences") + 1
+    assert titles.index("How It Talks") == titles.index("Voice Preferences") + 1
     fields = {f["path"]: f for s in described["sections"] for f in s["fields"]}
     assert fields["voice_prompt"]["type"] == "textarea"
     assert fields["voice_prompt"]["label"] == "Instructions"
     assert fields["voice_prompt"]["value"] == DEFAULT_PROMPT
-    assert fields["voice_personality"]["value"] == "max_gen_z"
-    assert fields["voice_personality"]["option_labels"]["max_gen_z"] == "Max Gen Z"
-    assert list(PERSONALITY_LABELS) == list(PERSONALITIES)
-    assert fields["voice_reasoning"]["value"] == "off"
-    assert fields["voice_reasoning"]["option_labels"] == {
-        "off": "Off (Fastest)",
-        "low": "Low",
-    }
+    assert fields["voice_personality"]["value"] == "casual"
+    assert fields["voice_personality"]["option_labels"]["casual"] == "Casual"
+    assert list(PERSONALITY_LABELS) == list(PERSONALITY_LINES)
+    assert fields["voice_reasoning"]["value"] == "chat"
+    assert list(REASONING_LABELS) == list(REASONING)
+    assert fields["voice_reasoning"]["option_labels"]["chat"] == "Same as Chat"
 
 
 @pytest.mark.asyncio

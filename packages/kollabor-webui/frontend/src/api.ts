@@ -2225,6 +2225,13 @@ export class EngineApi {
     });
   }
 
+  /** Availability is device-local. Unknown must never be treated as missing (#3885). */
+  listAcpAvailability(signal?: AbortSignal) {
+    return this.json<{ harnesses: Record<string, "available" | "missing" | "unknown"> }>(
+      "/profiles/acp/availability", signal ? { signal } : undefined,
+    );
+  }
+
   /** Install one of Kollab's own ACP adapters; the engine picks the package, never this call. */
   installAcpAdapter(adapter: string) {
     return this.json<{ success: boolean; message: string; path?: string; error?: string }>("/profiles/acp/install", {

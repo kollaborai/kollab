@@ -25,6 +25,9 @@ HANG_SECONDS = 60.0
 def _no_resolve_deadline_under_load(monkeypatch):
     """The 4 s product limit turns a slow test machine into an "unavailable" profile (#2392)."""
     monkeypatch.setattr(acp_discovery, "_RESOLVE_TIMEOUT_SECONDS", HANG_SECONDS)
+    # Discovery tests use fake harnesses; never let the developer's shell PATH
+    # change a launch fingerprint halfway through a fake-clock assertion.
+    monkeypatch.setenv("SHELL", "/usr/bin/false")
 
 
 class FakeProfile:

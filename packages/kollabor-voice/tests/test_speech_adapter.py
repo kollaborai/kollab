@@ -64,7 +64,7 @@ def test_kva_round_trip_and_limits():
 # -- readiness mapping -------------------------------------------------------
 
 
-def test_readiness_maps_download_progress_and_refuses_whisper():
+def test_readiness_maps_download_progress_and_the_picked_engine():
     ready = {
         "state": "off",
         "transcription": {"state": "ready", "engine": "parakeet"},
@@ -73,13 +73,10 @@ def test_readiness_maps_download_progress_and_refuses_whisper():
     assert map_readiness(ready).state == "ready"
     whisper = {**ready, "transcription": {"state": "ready", "engine": "whisper"}}
     with patch("kollabor_voice.speech_settings.apple_silicon", return_value=True):
-        refused = map_readiness(whisper)  # never claim Parakeet
-    assert refused.state == "error" and refused.retryable
-    assert "needs a speech model on this computer" in refused.detail  # voice-room.tsx keys on it
+        assert map_readiness(whisper).state == "ready"  # somebody picked it (#3638)
     with patch("kollabor_voice.speech_settings.apple_silicon", return_value=False):
         intel = map_readiness(whisper)
     assert intel.state == "error" and "Apple silicon" in intel.detail
-    assert "speech model" not in intel.detail  # no Install button where it cannot run
     downloading = {
         "state": "downloading",
         "detail": "parakeet / model.safetensors",
@@ -199,8 +196,9 @@ def test_room_audio_reaches_the_single_stt_owner(service):
     assert events[-1].text == "hello room"
 
 
-def test_whisper_is_never_substituted_in_a_room(service):
-    service.stt = FakeStt("whisper")
+def test_whisper_never_stands_in_for_parakeet_in_a_room(service):
+    stopped = {"state": "error", "engine": "parakeet", "detail": "Parakeet v3 stopped"}
+    service.stt.status = lambda: stopped
 
     async def scenario(adapter):
         return [e async for e in adapter.transcribe(BINDING, mic(3))]

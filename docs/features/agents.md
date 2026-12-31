@@ -112,6 +112,13 @@ open in a read-only view because those files are not writable from the project
 editor. Use the Web UI's System Prompts page to edit their prompt sections, or
 create a project-local agent to change an agent's settings.
 
+Startup prompts list agent names and descriptions without repeating each role's
+skills. The current agent still receives its active skill instructions and the
+catalog of its inactive skills. To inspect another role, use Agent Settings or
+the authenticated engine API: `GET /agents/bundles/{name}` returns its declared
+skills and `GET /skills` lists the available library (including skills matched
+by `*`). These discovery operations do not grant additional permissions.
+
 The engine exposes the effective agent definition and skills catalog for Web UI
 Agent Settings through `GET /agents/bundles/{name}` and `GET /skills`. Prompt and
 metadata writes use `PUT /agents/bundles/{name}/prompt` and

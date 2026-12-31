@@ -47,6 +47,9 @@ export const browserSuites = Object.freeze([
   { name: "empty-chat-3043", script: "tests/issue-3043-empty-chat.browser.mjs" },
   { name: "code-phone-3427", script: "tests/acceptance/code-phone-3427.browser.mjs" },
   { name: "voice-microphone-3627", script: "tests/acceptance/voice-microphone-3627.browser.mjs" },
+  { name: "voice-setup-2976", script: "tests/acceptance/voice-setup-2976.browser.mjs" },
+  { name: "voice-settings-3638", script: "tests/acceptance/voice-settings-3638.browser.mjs" },
+  { name: "voice-runs-on-904", script: "tests/acceptance/voice-runs-on-904.browser.mjs" },
 ]);
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

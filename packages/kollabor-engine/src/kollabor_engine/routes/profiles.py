@@ -124,6 +124,14 @@ def _acp_installable_adapter(command: list[str]) -> Optional[str]:
     return None
 
 
+@router.get("/acp/availability")
+async def acp_availability() -> dict[str, dict[str, str]]:
+    """Return the shared resolver's device-local, nonblocking snapshot (#3885)."""
+    from kollabor.llm.acp_discovery import harness_availability
+
+    return {"harnesses": await harness_availability()}
+
+
 class AcpInstallRequest(BaseModel):
     """Only a built-in adapter key; the package and version never come from here."""
 
@@ -182,16 +190,25 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
                     npm = find_npm(node)
                 except NodeInstallError:
                     return _install_failure("install_failed", "The required runtime could not be installed. Try again.")
+                if not npm:
+                    return _install_failure("install_failed", "The required runtime could not be installed. Try again.")
             if not node or not npm:
-                if adapter == "opencode":
-                    return _install_failure("install_failed", "The required runtime is unavailable. Try again.")
-                return {
-                    "success": False,
-                    "error": "node_missing",
-                    "message": ("Node.js is needed to install this adapter. "
-                                "Install it from https://nodejs.org and try again."),
-                    "path": "",
-                }
+                try:
+                    node = install_node()
+                except NodeInstallError as exc:
+                    messages = {
+                        "offline": "No internet connection is available to install Node.js.",
+                        "no_space": "There is not enough space to install Node.js.",
+                        "checksum": "The Node.js download was damaged. Please try again.",
+                        "unsupported": "This system does not support the Node.js runtime.",
+                    }
+                    return _install_failure(
+                        "node_install_failed",
+                        messages.get(exc.reason, "Node.js could not be installed. Please try again."),
+                    )
+                npm = find_npm(node)
+                if not npm:
+                    return _install_failure("node_install_failed", "Node.js could not be installed. Please try again.")
             env = dict(os.environ)
             env["PATH"] = os.pathsep.join([str(Path(node).parent), env.get("PATH", "")]).rstrip(os.pathsep)
             argv = [npm, "install", "--prefix", str(managed), "--no-save", package]
@@ -254,7 +271,12 @@ async def install_acp_adapter(body: AcpInstallRequest) -> dict[str, Any]:
 
     if body.adapter not in ACPProfile.BUILTIN_PROFILES:
         raise HTTPException(status_code=400, detail="Unknown adapter.")
-    return await asyncio.to_thread(_run_acp_install, body.adapter)
+    result = await asyncio.to_thread(_run_acp_install, body.adapter)
+    if result.get("success"):
+        from kollabor.llm import executable_resolution
+
+        executable_resolution.invalidate()
+    return result
 
 
 def _choices_fingerprint_key() -> bytes:
@@ -548,12 +570,12 @@ def _redacted_profile_dict(profile: LLMProfile) -> Dict[str, Any]:
         if checked and checked[0] == result["choices_fingerprint"]:
             result["sign_in_status"] = checked[1]
     elif provider in ("openai", "openai_responses") and str(getattr(profile, "auth_type", "")).lower() == "oauth":
-        from kollabor_ai.oauth.token_storage import stored_login_mark
+        from kollabor_ai.oauth.token_storage import stored_login_status
 
         login_name = None if profile.name == "openai-oauth" else profile.name
-        login_mark = stored_login_mark("openai", login_name)
-        if login_mark is not None:
-            result["sign_in_status"] = "signed_in" if login_mark else "not_signed_in"
+        signed_in = stored_login_status("openai", login_name)
+        if signed_in is not None:
+            result["sign_in_status"] = "signed_in" if signed_in else "not_signed_in"
     # The key is dropped below, so the browser cannot resolve an auto profile itself.
     result["effort_provider"] = profile.get_effort_provider()
     # A harness brings its own sign-in, so only a check that found none speaks against it. It starts by the rule

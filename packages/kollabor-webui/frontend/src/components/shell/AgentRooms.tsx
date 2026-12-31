@@ -17,6 +17,7 @@ import { SessionPanel, type SessionView } from "./SessionPanel";
 import { ShellHeader } from "./ShellHeader";
 import { MobileDrawerHandles } from "./MobileDrawerHandles";
 import { RoomComposer } from "./RoomComposer";
+import { VoiceSetupRing } from "@/voice/setup-ring";
 import type { DockAgent } from "./AgentDock";
 import { ItemActionsMenu, SidebarItemMenu } from "./SidebarItemMenu";
 import { beginExchange, continueRoom, roomInput, roomLines, roomMemberMotion, syncMembership, waitForRoomAnswers, type Room, type RoomActivity, type RoomMember } from "./agent-rooms";
@@ -379,6 +380,7 @@ export function RoomChat({
       <SidebarTrigger className="-ml-1 shrink-0 lg:hidden" />
       <h2 className="min-w-0 flex-1 truncate font-semibold">{room.name}</h2>
       <div className="text-muted-foreground flex items-center gap-1">
+        <VoiceSetupRing className="text-foreground" />
         <ItemActionsMenu {...roomCommands(room, setEditor)}>
           <Button variant="ghost" size="icon-sm" className="rounded-full pointer-coarse:size-11"
             aria-label="Room Actions" title="Room actions">

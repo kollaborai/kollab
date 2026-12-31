@@ -3039,11 +3039,16 @@ class LLMService:
         return name if isinstance(name, str) else ""
 
     def _next_model_has_price(self) -> bool:
+        if self._profile_selects_acp()[0]:
+            acp = self._active_acp()
+            return getattr(acp, "reports_cost", None) is not False
         api = self.api_service
         return resolve_pricing(api.effective_provider_type, api.effective_model) is not None
 
     def go_on_after_limit(self) -> None:
         """Once the agent is not paused anymore: finish the turn that the limit cut, then take the waiting messages."""
+        if self._profile_selects_acp()[0]:
+            return
         if self._spend_limit_wait is None or self._spend_limit_wait.done():
             self._spend_limit_wait = self.create_background_task(
                 lambda: self._go_on_after_limit(), name="spend_limit"
@@ -3984,6 +3989,7 @@ class LLMService:
                 spoken=spoken,
                 heard=str(said.get("voice_heard") or ""),
                 missed=str(said.get("voice_missed") or ""),
+                left_out=said.get("voice_left_out") or (),
             )
             if said.get("voice_hidden") is True and self._active_acp() is None and self._queue_processor.spend_paused:
                 self.voice_mode.paused()  # no greeting waits for the limit, to be said long after
