@@ -191,15 +191,16 @@ export function AddProviderDialog({
       try {
         const result = await api.listAcpAvailability(request.signal);
         if (controller.signal.aborted || request.signal.aborted || availabilityGeneration.current !== generation) return;
-        setHarnessAvailability(result.harnesses);
+        const harnesses = result.harnesses ?? {};
+        setHarnessAvailability(harnesses);
         setHarnessErrors((previous) => {
           const next = { ...previous };
-          for (const [adapter, availability] of Object.entries(result.harnesses)) {
+          for (const [adapter, availability] of Object.entries(harnesses)) {
             if (availability === "available") delete next[adapter];
           }
           return next;
         });
-        unresolved = Object.values(result.harnesses).some((value) => value === "unknown");
+        unresolved = Object.keys(harnesses).length === 0 || Object.values(harnesses).some((value) => value === "unknown");
         if (unresolved && attempts < 10 && !document.hidden) timer = setTimeout(() => void poll(), 1000);
       } catch {
         if (!controller.signal.aborted && availabilityGeneration.current === generation) setHarnessAvailability({});
