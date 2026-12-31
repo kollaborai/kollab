@@ -233,6 +233,16 @@ describe("a pick", () => {
 });
 
 describe("the page Voice", () => {
+  it("keeps the Runs On helper visible while the choices scroll", async () => {
+    await runsOn(new Engine(list()));
+    const helper = [...document.querySelectorAll("p")].find((one) =>
+      one.textContent?.startsWith("Pick the computer that hears you and speaks."),
+    );
+    expect(helper).toBeTruthy();
+    expect(helper?.classList.contains("sticky")).toBe(true);
+    expect(helper?.classList.contains("top-0")).toBe(true);
+  });
+
   it.each([
     [off, "studio Is Off", "Voice runs there. Turn it on, or pick another computer."],
     [{ ...off, problem: { kind: "closed" as const, detail: "" } }, "studio Is Closed to Other Computers", "set Trust to Open"],

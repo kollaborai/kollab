@@ -23,6 +23,7 @@ const HISTORY = [
 ];
 const SIZES = [
   { width: 1280, height: 800, touch: false },
+  { width: 1440, height: 900, touch: false },
   { width: 820, height: 1100, touch: false },
   { width: 390, height: 844, touch: true },
 ];
