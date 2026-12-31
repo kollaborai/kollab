@@ -208,6 +208,11 @@ try {
       await button("Back to Voice").click();
       await page.getByText("studio hears you and speaks. Kollab gets both computers ready, only this once.").waitFor();
       await page.getByText("Your voice goes to studio, your own computer, and stays there.").waitFor();
+      if (size.width === 820) {
+        const privacy = await page.getByText(/Only the words go to the agent's model/).boundingBox();
+        const footer = await page.locator("footer").filter({ hasText: "Downloading" }).boundingBox();
+        assert.ok(privacy && footer && privacy.y + privacy.height <= footer.y, `${where}: setup privacy explanation clears the download footer`);
+      }
       await shoot("5-setup");
 
       // Whoever has a server need not wait for the end of it (#3685).
