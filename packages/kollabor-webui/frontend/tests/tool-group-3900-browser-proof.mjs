@@ -34,6 +34,11 @@ try {
     { name: "820", width: 820, height: 900 },
     { name: "390", width: 390, height: 844 },
   ];
+  assert.deepEqual(
+    viewports.map(({ width }) => width),
+    [1440, 820, 390],
+    "tool-group captures must cover desktop, tablet, and phone widths",
+  );
   await setTheme("dark");
   await assertTheme("dark");
   assert.match(await group.innerText(), /10 steps/);
@@ -44,8 +49,13 @@ try {
     await assertTheme(theme);
     for (const viewport of viewports) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
-      assert.ok(await group.getByText("10 steps").isVisible(), `${theme} success count missing at ${viewport.width}px`);
-      assert.ok(await group.getByText("1 failed").isVisible(), `${theme} failure count missing at ${viewport.width}px`);
+      for (const [label, count] of [["success", "10 steps"], ["failure", "1 failed"]]) {
+        const bounds = await group.getByText(count).boundingBox();
+        assert.ok(
+          bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= viewport.width && bounds.y + bounds.height <= viewport.height,
+          `${theme} ${label} count is outside the ${viewport.width}px screenshot viewport`,
+        );
+      }
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `horizontal overflow at ${viewport.width}px`);
       if (!verifyOnly) {
         await page.evaluate(async () => {
