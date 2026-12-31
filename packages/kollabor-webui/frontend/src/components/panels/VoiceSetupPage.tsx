@@ -17,7 +17,7 @@ export type VoiceFace = ReactElement<ComponentProps<typeof MascotAvatar>>;
 
 function Part({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="flex min-w-0 flex-col gap-3.5 max-lg:gap-3">
+    <section className="flex min-w-0 flex-col gap-3.5">
       <h4 className="text-base font-semibold">{title}</h4>
       {children}
     </section>
@@ -62,7 +62,7 @@ function Sign({ className, icon, children }: { className: string; icon: ReactNod
 function HowItWorks({ status, phone, onChoose }: { status: VoiceSetupStatus; phone: boolean; onChoose?: () => void }) {
   return (
     <Part title="How It Works">
-      <ul className="flex flex-col gap-4 text-sm max-lg:gap-3">
+      <ul className="flex flex-col gap-4 text-sm">
         <Sign className="bg-primary text-primary-foreground" icon={<Microphone2Filled className="size-5" />}>
           Kollab uses this {phone ? "phone" : "computer"}'s microphone. When you are asked, press Allow.
         </Sign>
@@ -137,12 +137,12 @@ export default function VoiceSetupPage({ face, onClose }: { face?: VoiceFace; on
   const stopped = trouble(status);
   return (
     <>
-      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pt-1 pb-6 sm:px-6 max-lg:gap-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pt-1 pb-6 sm:px-6">
         <div>
           <h3 className="text-2xl font-semibold tracking-tight">{ready ? "Voice Is Ready" : "Set Up Voice"}</h3>
           <p className="text-muted-foreground mt-1.5 text-sm">{headline(status, phone, canTalk)}</p>
         </div>
-        <div className="grid gap-x-11 gap-y-7 max-lg:gap-y-4 xl:grid-cols-2">
+        <div className="grid gap-x-11 gap-y-7 xl:grid-cols-2">
           {status.voice ? <PickVoice picked={status.voice} onPick={(voice) => void setup.pick(voice)} face={face} /> : null}
           <HowItWorks status={status} phone={phone} onChoose={ready ? undefined : setup.chooseComputer} />
         </div>

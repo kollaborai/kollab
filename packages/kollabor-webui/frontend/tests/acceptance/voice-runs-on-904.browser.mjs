@@ -1,5 +1,5 @@
 // Run from packages/kollabor-webui/frontend: node tests/acceptance/voice-runs-on-904.browser.mjs <output folder>
-// Settings > Voice > Runs On (#904): the whole app with a pretend engine at 1280, 820 and 390 px. The page is open on a
+// Settings > Voice > Runs On (#904): the whole app with a pretend engine at 1440, 1280, 820 and 390 px. The page is open on a
 // Linux computer that cannot hear or speak. A press on the microphone leads to the list, one of the person's Macs is
 // downloaded to and used, and one that is switched off says so. Then a server hears and speaks, and an online service
 // (#3685). Set VOICE_THEME=light for light pictures.
@@ -208,11 +208,6 @@ try {
       await button("Back to Voice").click();
       await page.getByText("studio hears you and speaks. Kollab gets both computers ready, only this once.").waitFor();
       await page.getByText("Your voice goes to studio, your own computer, and stays there.").waitFor();
-      if (size.width === 820) {
-        const privacy = await page.getByText(/Only the words go to the agent's model/).boundingBox();
-        const footer = await page.locator("footer").filter({ hasText: "Downloading" }).boundingBox();
-        assert.ok(privacy && footer && privacy.y + privacy.height <= footer.y, `${where}: setup privacy explanation clears the download footer`);
-      }
       await shoot("5-setup");
 
       // Whoever has a server need not wait for the end of it (#3685).

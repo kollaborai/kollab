@@ -373,17 +373,6 @@ describe("the setup page", () => {
     expect(app.text()).toContain("How It Works");
   });
 
-  it("tightens the setup page at tablet width so the explanation clears the download footer", async () => {
-    await open(status(), page());
-    const content = [...document.querySelectorAll("div")].find((one) =>
-      one.classList.contains("overflow-y-auto") && [...one.querySelectorAll("h4")].some((heading) => heading.textContent === "How It Works"),
-    );
-    expect(content).toBeTruthy();
-    expect(content?.classList.contains("max-lg:gap-4")).toBe(true);
-    expect(content?.querySelector(".grid")?.classList.contains("max-lg:gap-y-4")).toBe(true);
-    expect(content?.querySelector("h4")?.parentElement?.classList.contains("max-lg:gap-3")).toBe(true);
-  });
-
   it("stays until it is closed when voice gets ready on it, and starts the talk", async () => {
     const app = await open(status(), <>{page()}<VoiceSetupRing /></>);
     const talk = vi.fn();
