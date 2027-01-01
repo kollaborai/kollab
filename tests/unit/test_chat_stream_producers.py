@@ -1485,7 +1485,22 @@ async def test_acp_tool_rows_preserve_structured_args_results_and_rebuild_from_h
         "result": {"saved": True},
         "is_error": False,
     }
-    assert live_tool["parts"] == [expected_part]
+    live_part = dict(expected_part)
+    live_part["result"] = {
+        "success": True,
+        "output": {"saved": True},
+        "error": "",
+        "metadata": {"acp": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "tool-card-17",
+            "title": "Edit file",
+            "kind": "edit",
+            "status": "completed",
+            "rawInput": {"path": "notes.txt"},
+            "rawOutput": {"saved": True},
+        }},
+    }
+    assert live_tool["parts"] == [live_part]
 
     reloaded, restored_rows = _snapshot_rows(ChatStreamService(state))
     restored_tool = next(row for row in restored_rows if row["kind"] == "tool")
