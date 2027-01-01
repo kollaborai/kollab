@@ -1,6 +1,7 @@
 """Discovered OpenRouter prices remain available to a new agent session (#3903)."""
 
 from types import SimpleNamespace
+import time
 
 import pytest
 
@@ -10,6 +11,7 @@ from kollabor_agent.spend_limit import SpendLimit
 from kollabor_ai import model_catalog
 from kollabor_ai.pricing_registry import PricingRegistry
 from kollabor_ai.usage_ledger import price_usage, resolve_pricing
+from kollabor_ai.cost_calculator import calculate_cost
 
 
 @pytest.mark.asyncio
@@ -37,6 +39,7 @@ async def test_catalog_price_survives_new_session_and_tracks_selection(tmp_path,
     monkeypatch.setattr("kollabor_ai.pricing_registry.resolve_global_path", lambda _name: tmp_path / "missing")
     monkeypatch.setattr(model_catalog, "_MEMORY_CACHE", {})
     PricingRegistry.reset()
+
     profile = SimpleNamespace(name="router", provider="openrouter", get_provider=lambda: "openrouter")
     models = await model_catalog.get_provider_models(profile)
     assert "deepseek/synthetic-r1" in [model["id"] for model in models]
@@ -68,4 +71,21 @@ async def test_catalog_price_survives_new_session_and_tracks_selection(tmp_path,
     api.effective_provider_type = "openrouter"
     api.effective_model = "deepseek/synthetic-r1"
     assert (await state.get_spend_limit())["paused"] is False
+    PricingRegistry.reset()
+
+
+def test_only_exact_valid_catalog_rates_are_used(tmp_path, monkeypatch):
+    monkeypatch.setattr(model_catalog, "_cache_file", lambda: None)
+    monkeypatch.setattr("kollabor_ai.pricing_registry.resolve_global_path", lambda _name: tmp_path / "missing")
+    monkeypatch.setattr(model_catalog, "_MEMORY_CACHE", {"router": {
+        "provider": "openrouter", "timestamp": time.time(), "models": [
+            {"id": "vendor/model", "pricing": {"prompt": "0.000002", "completion": "0.000004"}},
+            {"id": "vendor/bad", "pricing": {"prompt": "NaN", "completion": "1"}},
+            {"id": "vendor/missing", "pricing": {"prompt": "1"}},
+        ],
+    }})
+    PricingRegistry.reset()
+    assert calculate_cost("openrouter", "vendor/model", 100000, 200000) == pytest.approx(1)
+    for model in ("other/model", "vendor/bad", "vendor/missing", "vendor/absent"):
+        assert resolve_pricing("openrouter", model) is None
     PricingRegistry.reset()
