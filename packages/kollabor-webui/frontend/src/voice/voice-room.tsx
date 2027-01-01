@@ -9,7 +9,7 @@ import { isActive, roomReachable } from "./room-state";
 import { voiceApi } from "./voice-api";
 import { useVoiceSetup } from "./setup-ring";
 import { VoiceNoticeLine } from "./voice-buttons";
-import { elsewhere, ringShare, setupPending, trouble } from "./voice-setup";
+import { elsewhere, goesTo, ringShare, setupPending, trouble } from "./voice-setup";
 import { createPhoneAudio, phoneCallTransport } from "./phone-audio";
 import type { PhoneTransport } from "../phonelink/phone-transport";
 import { inPhoneApp } from "../utils/page-route";
@@ -109,7 +109,7 @@ export function useMicrophone(): Microphone | null {
         : { does: look === "on" ? "mute" : "unmute", run: () => void controller.toggleMicrophone() },
       turnOff: look === "off" ? null : () => void controller.stop(),
       level: controller.level,
-      about: talkLine(room.view, inPhoneApp(window.location.pathname), elsewhere(status)),
+      about: talkLine(room.view, inPhoneApp(window.location.pathname), status && goesTo(status, false)),
     };
   }, [ctx, room, setup, status]);
 }
