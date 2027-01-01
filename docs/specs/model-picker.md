@@ -13,7 +13,7 @@ Show the running provider profile, model and effort as one clickable row. Open a
 This change does not add model discovery or alter the engine API, provider setup, approval controls, new-session behavior, or the main session creation flow.
 
 ## What people see
-The right session panel shows one “Model” row with its model, effort and profile, plus the existing provider or harness icon. Clicking it opens the picker on the current profile. The picker contains Favorites and configured profile tabs, search across all profiles, model rows with effort and profile, and an optional favorite star. Existing “Model” field usage in Session Options remains a field.
+The right session panel shows one “Model” row with its model, effort and profile, plus the existing provider or harness icon. Clicking it opens the picker on the current profile. The picker contains Favorites and configured profile tabs, search across all profiles, model rows with effort and profile, and an optional favorite star. A gear at the bottom of the session picker rail opens Settings → Providers, closing the picker without changing the session. The profile list scrolls independently of the gear. Existing “Model” field usage in Session Options remains a field.
 
 ## Contract
 `ModelPicker` continues to consume `EngineApi.listModelChoices(workspace)` and `profiles`, and calls its `onPick(ModelChoice)` callback. The running session callback continues through `applyModelChoice`, which uses `setSessionProfile` for native providers and the existing ACP model action for harnesses. Favorites are stored in browser local storage under `kollab.model-favorites.v1`.
@@ -21,6 +21,7 @@ The right session panel shows one “Model” row with its model, effort and pro
 Owning files: `packages/kollabor-webui/frontend/src/components/shell/ModelPicker.tsx` and its call site in `SessionPanel.tsx`. `AppSidebar.tsx` uses the same component for its existing Session Options model field and keeps that field contract.
 
 ## Scenarios
+- If a user activates Add or manage providers, then Providers opens directly without changing the selected model, effort, session, or composer draft.
 - If the session has a configured profile, model and effort, then the row displays that current selection and opens with that profile active.
 - If the user searches a provider/model/effort phrase, then matching choices from configured profiles appear.
 - If the user chooses a native provider model, then `applyModelChoice` requests the session profile change and the updated session is reported to the panel.
