@@ -951,6 +951,9 @@ Telegram bridge setup (run inside interactive mode):
     # Parse known args, capture unknown as potential CLI commands
     args, unknown = parser.parse_known_args(argv)
 
+    if args.attach == "":
+        parser.error("--attach requires a non-empty identity")
+
     if args.retention_days is not None and args.retention_days < 0:
         parser.error("--retention-days must be non-negative")
 
