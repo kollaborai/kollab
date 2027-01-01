@@ -76,7 +76,9 @@ When history cannot load, the error banner's Retry action has a 44px-high hit ar
 
 In the Web UI, long assistant and user messages are restored in full when the
 chat reloads. Long tool results keep a preview and load the full result when
-expanded.
+expanded. Collapsed tool groups show completed successful steps separately from
+failed steps; running calls are not counted as successful. Expand the group to
+inspect each step.
 
 When a chat opens, its history can appear from the local conversation log while
 the live agent is still catching up. The engine keeps the full seeded history
