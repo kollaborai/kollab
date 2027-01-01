@@ -48,6 +48,7 @@ async def test_catalog_price_survives_new_session_and_tracks_selection(tmp_path,
     llm = LLMService.__new__(LLMService)
     llm.api_service = api
     llm._profile_selects_acp = lambda: (False, False)
+    llm.go_on_after_limit = lambda: None
     stats = {}
     llm.spend_limit = SpendLimit(tmp_path, lambda: "agent", stats, llm._next_model_has_price)
     state = LocalStateService(llm, None)
