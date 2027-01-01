@@ -1076,6 +1076,7 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False, sessio
             else str(await asyncio.to_thread(folder_or_400, workspace.strip()))
         )
         try:
+            await acp_discovery.validate_warm_context(profiles, scope=scope)
             if scope:
                 acp_discovery.warm_in_background(profiles, force=refresh, scope=scope)
             else:
@@ -1085,6 +1086,12 @@ async def list_choices(workspace: _Workspace = "", refresh: bool = False, sessio
         native = [p for p in profiles if str(getattr(p, "provider", "")).lower() != "acp"]
         if native and not _catalogs.settled:
             await asyncio.wait({refreshing}, timeout=_CATALOG_WAIT_SECONDS)
+            changed = await acp_discovery.validate_warm_context(profiles, scope=scope)
+            if changed:
+                if scope:
+                    acp_discovery.warm_in_background(profiles, scope=scope)
+                else:
+                    acp_discovery.warm_in_background(profiles)
         discovered = (
             acp_discovery.known_outcomes(profiles, scope=scope)
             if scope

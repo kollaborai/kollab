@@ -120,6 +120,13 @@ inherited from the environment wins over the one kollab found
 (`setdefault` in `acp_bridge.py`). Implementation: `kollabor/llm/adapter_cli.py`
 (`installed_cli_env`).
 
+The model picker can use the Codex app-server catalog for the identified 2.5.0
+adapter when its explicit CLI and configuration context are equivalent. It
+reads model and effort options without starting a Codex thread or turn. Profiles
+with unknown adapter identity, custom provider, managed requirements or
+identity-affecting or unrecognized settings continue through ACP discovery.
+Account refusal is not converted into an installation offer.
+
 Antigravity CLI is not a built-in profile. A user-defined ACP profile can run
 its ACP server with `agy acp`; positive Antigravity support remains unqualified.
 

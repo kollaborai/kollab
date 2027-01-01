@@ -136,6 +136,9 @@ larger and binary files show their tool result.
 
 ## Model and effort picks
 
+The picker can show a harness's model names while it is still learning effort
+options. The running harness confirms a model and effort when you select them.
+
 A model or effort pick belongs to the ACP session it was made in:
 
 - A restart restores confirmed Model-panel picks ahead of ordinary profile
