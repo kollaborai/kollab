@@ -1,4 +1,4 @@
-FROM python:3.14-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 # A release tag, or the full hash of a commit.
 ARG KOLLAB_REF

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
-# Python 3.14 is the launch runtime (operator directive)
-ARG PYTHON_IMAGE=python:3.14-slim
+# Python 3.15 is the launch runtime (operator directive)
+ARG PYTHON_IMAGE=python:3.15-slim
 
 # BuildKit can replace this stage with an asset-only named context containing
 # frontend-dist/ when reusing the same selected UI as native/service artifacts.
