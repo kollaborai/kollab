@@ -1,7 +1,7 @@
 """Discovered OpenRouter prices remain available to a new agent session (#3903)."""
 
-from types import SimpleNamespace
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,9 +9,9 @@ from kollabor.llm.llm_coordinator import LLMService
 from kollabor.state.local import LocalStateService
 from kollabor_agent.spend_limit import SpendLimit
 from kollabor_ai import model_catalog
+from kollabor_ai.cost_calculator import calculate_cost
 from kollabor_ai.pricing_registry import PricingRegistry
 from kollabor_ai.usage_ledger import price_usage, resolve_pricing
-from kollabor_ai.cost_calculator import calculate_cost
 
 
 @pytest.mark.asyncio
