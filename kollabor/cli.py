@@ -956,6 +956,8 @@ Telegram bridge setup (run inside interactive mode):
 
     if args.retention_days is not None and args.retention_days < 0:
         parser.error("--retention-days must be non-negative")
+    if args.retention_days is not None and args.retention_days > sys.float_info.max:
+        parser.error("--retention-days is too large to represent")
 
     if args.hub_stop_everywhere:
         # --hub is nargs='*', so the flag arrives here, not in args.hub (#1408).
