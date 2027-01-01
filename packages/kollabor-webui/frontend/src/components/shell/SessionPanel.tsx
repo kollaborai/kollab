@@ -265,6 +265,7 @@ export function SessionPanel({
   onStatus,
   onSessionUpdated,
   onOpenSettings,
+  onManageProviders,
   onHistoryCleared,
   room,
   todo = "",
@@ -289,6 +290,7 @@ export function SessionPanel({
   /** `failed`: the session is read back after a change that did not apply; it still runs what it ran. */
   onSessionUpdated: (session: Session) => void;
   onOpenSettings: () => void;
+  onManageProviders?: () => void;
   /** Called once the engine has cleared the history; resets the open thread. */
   onHistoryCleared?: () => Promise<void>;
   /** Select a member for session tools without changing who receives the room draft. */
@@ -656,6 +658,7 @@ export function SessionPanel({
             effort: session.effort || "",
           }}
           onPick={(choice) => void changeProfile(choice)}
+          onManageProviders={onManageProviders ? () => openDialog(onManageProviders) : undefined}
           disabled={!session.device && !profiles.length}
           row
           icon={<CpuFilled className="size-3.5" />}
