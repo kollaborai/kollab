@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import type { EngineApi } from "../src/api";
 import { ModelPicker } from "../src/components/shell/ModelPicker";
@@ -28,4 +29,16 @@ it("opens provider settings without picking a model", async () => {
     act(() => root.unmount());
     host.remove();
   }
+});
+
+it("routes session and room picker callers directly to Providers settings", () => {
+  const app = readFileSync("src/App.tsx", "utf8");
+  expect(app).toContain('onManageProviders={() => onOpenSettings({ tab: "providers" })}');
+  expect(app).toContain('onManageProviders={() => openSettings({ tab: "providers" })}');
+
+  const openSettings = app.slice(app.indexOf("const openSettings = useCallback("), app.indexOf("const voiceScreen = useRef"));
+  expect(openSettings).toContain('setSettingsTab(request?.tab ?? "configuration")');
+  expect(openSettings).toContain("setSettingsOpen(true)");
+  expect(app).toContain("open={settingsOpen}");
+  expect(app).toContain("tab={settingsTab}");
 });
