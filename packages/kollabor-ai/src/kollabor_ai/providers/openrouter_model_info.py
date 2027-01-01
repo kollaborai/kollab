@@ -8,6 +8,7 @@ context_length and max_completion_tokens.
 
 import asyncio
 import logging
+import math
 import time
 from typing import Any, Dict, Optional
 
@@ -223,7 +224,10 @@ class OpenRouterModelInfo:
                     try:
                         prompt_f = float(prompt)
                         completion_f = float(completion)
-                        if prompt_f <= 0 or completion_f <= 0:
+                        if (
+                            not math.isfinite(prompt_f) or not math.isfinite(completion_f)
+                            or prompt_f <= 0 or completion_f <= 0
+                        ):
                             continue
                         # Calculate cache_discount from API if available
                         cache_read_price = p.get("input_cache_read")
@@ -231,8 +235,9 @@ class OpenRouterModelInfo:
                         if cache_read_price is not None:
                             try:
                                 cache_read_f = float(cache_read_price)
-                                if cache_read_f > 0 and prompt_f > 0:
-                                    cache_discount = cache_read_f / prompt_f
+                                discount = cache_read_f / prompt_f
+                                if cache_read_f >= 0 and math.isfinite(discount):
+                                    cache_discount = discount
                             except (ValueError, TypeError):
                                 pass
                         registry.register_provider_pricing(
