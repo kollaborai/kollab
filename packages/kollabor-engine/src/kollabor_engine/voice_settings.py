@@ -78,6 +78,14 @@ class VoiceSettingsService:
         self._profiles = profiles
         self._prompts = prompts
 
+    def read(self, path: str) -> Any:
+        return self._cfg().get(path)
+
+    def write(self, changes: dict[str, Any]) -> None:
+        """Save several settings at once, so that nobody reads some of them without the others."""
+        if not self._cfg().save_keys(changes, save_target="global"):
+            raise RuntimeHostError("runtime_unavailable", 503, "Kollab could not save this.")
+
     # --- lazy collaborators (nothing opens a file at import) ---
 
     def _cfg(self) -> Any:
@@ -135,7 +143,7 @@ class VoiceSettingsService:
 
     def save_runs_on(self, choice: Any) -> None:
         if not isinstance(choice, dict) or set(choice) != {"id", "name"} or not all(
-            isinstance(value, str) and len(value) <= 128 for value in choice.values()
+            isinstance(value, str) and len(value) <= 255 for value in choice.values()
         ):
             raise invalid("Pick one of your computers.")
         if not self._cfg().save_key("voice.runs_on", choice, save_target="global"):

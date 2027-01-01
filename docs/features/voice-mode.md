@@ -51,6 +51,10 @@ moves while you hear it. When you type while voice is on, the send button joins
 them. When voice is off, it takes the place of the microphone while there is text.
 Rest the pointer on a button to read what a press does.
 
+Muting is not turning voice off. While the microphone is muted no sound is sent, the agent goes on working, and you still
+hear it. A computer keeps the microphone open meanwhile and may show it as in use; a phone lets go of it until the next
+press. The X ends the talk and lets go of the microphone. The chat stays.
+
 When something goes wrong, one line above the message says so, with the button that
 fixes it: **Start Again** after voice stopped, **Use It Here** when another chat took
 voice (one chat at a time has it), **Allow Microphone** when the microphone is
@@ -78,6 +82,10 @@ counted together. Press a name to hear that voice; the samples come with Kollab.
 keep working. A ring at the top right of every screen shows how far it is. Its card shows the three
 parts and the time left, pauses the download, and says what stopped it with the button that helps.
 When everything is here it says **Voice Is Ready**, and **Start Talking** starts voice in the open chat.
+
+**Choose Where It Runs** on that page picks [another computer](#when-another-of-your-computers-hears-you-and-speaks) or
+[a server](#when-a-server-hears-you-and-speaks) instead. The download here ends then, and what has come already stays for
+later.
 
 The setup belongs to the computer, not to a chat. It goes on when you switch chats, reload the page,
 close it, or restart Kollab. Only **Pause** holds it, until you press **Resume**. On a connection of
@@ -122,6 +130,22 @@ changed from other computers can still hear you and speak, but download or pick 
 The other computer loads its models while this one is set up, so the first talk starts at once. After a restart of that
 computer the next talk waits until they are loaded again. The terminal's `/voice` always uses the computer that it runs on.
 
+### When a server hears you and speaks
+
+Without any such Mac, a server can do it. In **Settings > Voice > Runs On**, under **Somewhere Else**, press **Your Own
+Server** (one with a graphics card, yours or your company's) or **Online Service** (a company does it, and you pay it for
+what you use). Type the address and what else it needs, and press **Test**: Kollab has a sentence spoken there, sends the
+sound back there and compares the words. When they are the same, voice runs there from now on, for all of your computers.
+Until then nothing changes. [Let a server hear you and speak](../guides/voice-server.md) says which servers fit, and what
+each message means.
+
+Each line that you say goes to that server as sound, and each sentence that the agent says out loud as text. The page names
+the server, and so does the microphone when you rest the pointer on it. **Automatic** never picks a server. A saved one stays
+when you pick a computer, so one press brings it back, and **Remove** deletes it together with its key.
+
+With a server, **Agent Voice** is the voice that you typed for it, and **Only My Voice** waits until one of your computers
+hears you again. When the server does not answer during a talk, a line above the message says so and the talk goes on.
+
 Synthesized audio is clipped to the playable PCM range before it is sent to the
 voice worker. Non-finite samples still fail the speech stream.
 
@@ -142,9 +166,9 @@ most people never need.
 | **Ready** | Voice is set up. **Run Setup Again** opens the setup page | |
 | **Agent Voice** | Press a name: you hear it, and the agent talks with it from its next sentence. A voice that is not on the computer yet comes by itself (2 to 4 MB) | **Speaks With** VibeVoice or Kokoro, VibeVoice's **Steps** and **Guidance**, Kokoro's **Speed**, and **Your Own Voice** |
 | **Microphone** | The microphone of the device in front of you. Each computer and phone keeps its own pick | The list of microphones, and **Test**, whose bars follow your voice |
-| **How It Talks** | Casual (the default), Neutral or Professional. A press plays an example in the picked voice, except in one of your own | **Instructions** and **Thinking** |
+| **How It Talks** | Casual (the default), Neutral or Professional. A press plays an example in the picked voice, except in a server's or one of your own | **Instructions** and **Thinking** |
 | **Only My Voice** | Helps Kollab ignore the TV and other people ([more](#echo-cancellation-and-only-my-voice)) | **How Sure It Must Be** and **Lines Remembered** |
-| **Runs On** | The computer that hears you and speaks. **Change** shows [your computers](#when-another-of-your-computers-hears-you-and-speaks) and the models on the one in use | |
+| **Runs On** | What hears you and speaks. **Change** shows [your computers](#when-another-of-your-computers-hears-you-and-speaks) with the models on the one in use, and [servers](#when-a-server-hears-you-and-speaks) | |
 | **Answers With** | The Profile that answers what you say. **Change in Providers** opens the Voice column | |
 
 - **Microphone.** Same as This Mac (or This Computer, or This Phone) follows the device. A microphone that you pick here is used by
@@ -166,8 +190,9 @@ On a phone over PhoneLink the page is the same: it changes the computer, and the
 browser on another computer, which cannot reach the voice room, the page has no microphone.
 
 Saved are: the voice, the models, Only My Voice and the lines in `~/.kollab/voice/preferences.json` on the computer that
-hears and speaks; which computer that is, the way of talking and Thinking as `voice.runs_on`,
-`voice.livekit.personality` and `voice.livekit.reasoning` in `~/.kollab/config.json`; the Instructions as
+hears and speaks; which computer or server that is, the servers, the way of talking and Thinking as `voice.runs_on`,
+`voice.servers`, `voice.livekit.personality` and `voice.livekit.reasoning` in `~/.kollab/config.json`, with a server's key in
+the keyring or in Kollab's secret store; the Instructions as
 `~/.kollab/prompt-overrides/voice/default.md`; and the picked microphone in the browser. How to use the speak tool is
 not part of the Instructions: Kollab tells the agent that itself. An agent that got its own voice prompt through the
 engine API (`PUT /voice/settings/prompt`) keeps it.

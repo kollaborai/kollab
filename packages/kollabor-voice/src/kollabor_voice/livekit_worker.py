@@ -56,7 +56,9 @@ from livekit.plugins import silero
 from kollabor_voice.turn_errors import rejected_detail
 
 from .far_speech import FarSpeech
+from .server_speech import ServerSpeech
 from .speech_adapter import AdapterError, AudioFrame, RoomBinding, SpeechAdapter
+from .speech_server import SpeechServer
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +90,7 @@ class WorkerConfig:
     engine_url: str
     engine_token: str
     computer: str = ""  # another one that hears and speaks for this room (#904)
+    server: dict | None = None  # or a server does: the fields of SpeechServer (#3685)
 
     @classmethod
     def from_json(cls, payload: str | bytes) -> "WorkerConfig":
@@ -1012,12 +1015,18 @@ class Worker:
             self.pump.cancel()
 
 
+def speech_for(config: WorkerConfig, kollab: AgentClient):
+    """Who hears and speaks: a server, another computer, or the voice service of this one."""
+    if config.server:
+        return ServerSpeech(SpeechServer(**config.server))
+    return FarSpeech(kollab.link, config.computer) if config.computer else SpeechAdapter()
+
+
 async def amain() -> None:
     logging.basicConfig(level=logging.INFO)
     config = WorkerConfig.from_json(sys.stdin.buffer.read())
     kollab = AgentClient(config)
-    speech = FarSpeech(kollab.link, config.computer) if config.computer else SpeechAdapter()
-    worker = Worker(config, LiveKitRoom(), speech, EnginePoster(config), kollab)
+    worker = Worker(config, LiveKitRoom(), speech_for(config, kollab), EnginePoster(config), kollab)
     await worker.run()
 
 
