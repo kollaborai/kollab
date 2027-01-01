@@ -2,7 +2,7 @@
 # install: console script under sys.prefix). The relay and every machine
 # container run from it. Build from the repo root:
 #   docker build -f tests/docker/kill_switch/Dockerfile -t kollab-killswitch:dev .
-FROM python:3.14-slim
+FROM python:3.15-slim
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     KOLLAB_NO_KEYRING=1 PATH=/opt/kollab/bin:$PATH
 RUN apt-get update && apt-get install -y --no-install-recommends procps lsof tmux \
