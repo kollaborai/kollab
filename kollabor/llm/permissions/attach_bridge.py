@@ -68,7 +68,7 @@ def _permission_resolution(
                     return {
                         "type": "permission_granted",
                         "tool_id": tool_id,
-                        "scope": "once",
+                        "scope": option.get("scope") or "once",
                         "option_id": response,
                     }
                 if kind == "reject_once":

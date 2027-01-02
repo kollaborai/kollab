@@ -84,7 +84,13 @@ Commands receive event data on stdin (JSON), respond via exit code + stdout JSON
 Exit 0 = proceed, exit 2 = block. Supports Claude Code event names (`PreToolUse`,
 `UserPromptSubmit`, etc.) plus Kollabor-native names (`LlmRequestPre`, `McpToolCallPre`, etc.).
 
-**Key file:** `kollabor/config_hooks.py` (ConfigHookLoader)
+Global hooks (`~/.kollab/hooks.json`) run as they are. A project's hooks run only after the person allowed that
+project's `hooks.json` (#3093). `ConfigHookLoader` holds them back and asks at the first message of a person
+(`YES_SOURCES`); `kollabor/project_trust.py` keeps the answer per folder, file and content in
+`~/.kollab/trusted_folders.json`. The question never blocks `USER_INPUT_PRE`, because the terminal's keyboard waits for
+those hooks; the model's turn waits at `LLM_REQUEST_PRE` instead.
+
+**Key files:** `kollabor/config_hooks.py` (ConfigHookLoader), `kollabor/project_trust.py`
 
 See `docs/features/config-hooks.md` for full reference.
 
