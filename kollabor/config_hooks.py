@@ -384,7 +384,7 @@ class ConfigHookLoader:
         ]
         shown = commands[:_MAX_SHOWN_COMMANDS]
         if len(commands) > len(shown):
-            shown.append(f"and {len(commands) - len(shown)} more")
+            shown.append(f"and {len(commands) - len(shown)} more in hooks.json")
         reason = (
             "This folder brings its own commands. Kollab runs them by itself while "
             "you work here. Allow them only if you trust this folder."

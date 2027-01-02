@@ -263,7 +263,7 @@ async def test_the_question_shows_what_would_run(project):
     await session.message()
     lines = session.questions[0]["input"]["command"].split("\n")
     assert lines[0] == "echo  [2J [1;1Hsafe rm x"
-    assert lines[-1] == "and 2 more"
+    assert lines[-1] == "and 2 more in hooks.json"
     assert len(lines) == 21
     assert [option["name"] for option in session.questions[0]["acp_options"]] == [
         "Allow in This Folder",
