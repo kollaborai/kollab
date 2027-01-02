@@ -82,7 +82,7 @@ def test_remove_provider_profiles_deletes_global_profiles_and_clears_active(
     assert manager.get_profile("anthropic-cloud") is None
 
 
-def test_remove_provider_profiles_refuses_to_update_multiple_configs(
+def test_remove_provider_profiles_updates_multiple_configs(
     monkeypatch, tmp_path
 ):
     global_path = tmp_path / "home" / ".kollab" / "config.json"
@@ -102,16 +102,12 @@ def test_remove_provider_profiles_refuses_to_update_multiple_configs(
     )
     manager = _manager(monkeypatch, tmp_path, global_path, local_path)
 
-    global_before = _read_config(global_path)
-    local_before = _read_config(local_path)
-
-    assert manager.remove_provider_profiles("anthropic") == []
-
-    assert _read_config(global_path) == global_before
-    assert _read_config(local_path) == local_before
+    assert manager.remove_provider_profiles("anthropic") == ["anthropic-cloud", "anthropic-local"]
+    assert "anthropic-cloud" not in _read_config(global_path)["kollabor"]["llm"]["profiles"]
+    assert "anthropic-local" not in _read_config(local_path)["kollabor"]["llm"]["profiles"]
 
 
-def test_remove_folder_profile_refuses_cross_config_active_profile_cleanup(
+def test_remove_folder_profile_cleans_cross_config_active_profile(
     monkeypatch, tmp_path
 ):
     global_path = tmp_path / "home" / ".kollab" / "config.json"
@@ -128,13 +124,9 @@ def test_remove_folder_profile_refuses_cross_config_active_profile_cleanup(
     )
     manager = _manager(monkeypatch, tmp_path, global_path, local_path)
 
-    global_before = _read_config(global_path)
-    local_before = _read_config(local_path)
-
-    assert manager.remove_provider_profiles("anthropic") == []
-
-    assert _read_config(global_path) == global_before
-    assert _read_config(local_path) == local_before
+    assert manager.remove_provider_profiles("anthropic") == ["anthropic-local"]
+    assert "active_profile" not in _read_config(global_path)["kollabor"]["llm"]
+    assert "anthropic-local" not in _read_config(local_path)["kollabor"]["llm"]["profiles"]
 
 
 def test_remove_provider_preserves_same_name_profile_from_other_provider(
@@ -166,76 +158,6 @@ def test_remove_provider_preserves_same_name_profile_from_other_provider(
     assert local_llm["profiles"]["shared"]["provider"] == "openai"
     assert local_llm["active_profile"] == "shared"
     assert manager.get_profile("shared").provider == "openai"
-
-
-def test_remove_provider_profiles_preserves_all_configs_when_a_write_fails(
-    monkeypatch, tmp_path
-):
-    global_path = tmp_path / "home" / ".kollab" / "config.json"
-    local_path = tmp_path / "project" / ".kollab" / "config.json"
-    _write_config(
-        global_path,
-        {"anthropic-cloud": {"provider": "anthropic", "api_key": "global"}},
-        "anthropic-cloud",
-    )
-    _write_config(
-        local_path,
-        {"anthropic-local": {"provider": "anthropic", "api_key": "local"}},
-        "anthropic-local",
-    )
-    manager = _manager(monkeypatch, tmp_path, global_path, local_path)
-    import kollabor_ai.profile_manager as profile_manager
-
-    original_replace = profile_manager.os.replace
-
-    def fail_local_replace(source, destination):
-        if str(destination) == str(local_path):
-            raise PermissionError("denied local write")
-        return original_replace(source, destination)
-
-    monkeypatch.setattr(profile_manager.os, "replace", fail_local_replace)
-
-    assert manager.remove_provider_profiles("anthropic") == []
-    assert "anthropic-cloud" in _read_config(global_path)["kollabor"]["llm"]["profiles"]
-
-
-def test_remove_provider_profiles_restores_config_when_rollback_replace_fails(
-    monkeypatch, tmp_path
-):
-    global_path = tmp_path / "home" / ".kollab" / "config.json"
-    local_path = tmp_path / "project" / ".kollab" / "config.json"
-    _write_config(
-        global_path,
-        {"anthropic-cloud": {"provider": "anthropic", "api_key": "global"}},
-        "anthropic-cloud",
-    )
-    _write_config(
-        local_path,
-        {"anthropic-local": {"provider": "anthropic", "api_key": "local"}},
-        "anthropic-local",
-    )
-    manager = _manager(monkeypatch, tmp_path, global_path, local_path)
-    import kollabor_ai.profile_manager as profile_manager
-
-    original_replace = profile_manager.os.replace
-    global_replacements = 0
-
-    def fail_local_and_global_rollback(source, destination):
-        nonlocal global_replacements
-        if str(destination) == str(local_path):
-            raise PermissionError("denied local write")
-        if str(destination) == str(global_path):
-            global_replacements += 1
-            if global_replacements > 1:
-                raise PermissionError("denied rollback replace")
-        return original_replace(source, destination)
-
-    monkeypatch.setattr(
-        profile_manager.os, "replace", fail_local_and_global_rollback
-    )
-
-    assert manager.remove_provider_profiles("anthropic") == []
-    assert "anthropic-cloud" in _read_config(global_path)["kollabor"]["llm"]["profiles"]
 
 
 def test_remove_provider_clears_active_profile_only_in_matching_config(

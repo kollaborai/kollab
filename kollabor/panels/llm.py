@@ -676,10 +676,18 @@ class LlmPanel:
                 resolve_provider_type(ctx._profile_manager, active.name) if active else ""
             )
             removed = ctx._profile_manager.remove_provider_profiles(provider)
+            failed_scopes = getattr(ctx._profile_manager, "provider_removal_failed_scopes", [])
+            if not removed and failed_scopes:
+                return error_result(
+                    f"Could not remove the {provider_display(provider)} provider "
+                    f"{' and '.join(failed_scopes)}. Try again."
+                )
             if not removed:
                 return error_result(f"Could not remove the {provider_display(provider)} provider.")
             switch_warning = ""
-            if active_provider.lower() == provider.lower():
+            if (active_provider.lower() == provider.lower() and active
+                    and active.name in removed
+                    and ctx._profile_manager.get_profile(active.name) is None):
                 switch_profile = getattr(
                     getattr(ctx, "_llm_service", None), "switch_profile", None
                 )
@@ -695,6 +703,12 @@ class LlmPanel:
                         )
                 if not switched:
                     switch_warning = " Restart this session to finish switching away from it."
+            if failed_scopes:
+                return error_result(
+                    f"Could not remove the {provider_display(provider)} provider "
+                    f"{' and '.join(failed_scopes)}. Try again.{switch_warning}",
+                    panel=await self.describe(ctx, {}),
+                )
             return ok_result(
                 f"Removed {provider_display(provider)} provider profiles: {', '.join(removed)}."
                 f"{switch_warning}",

@@ -16,7 +16,6 @@ import logging
 import math
 import os
 import re
-import tempfile
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -3140,13 +3139,14 @@ class ProfileManager:
         only definitions whose configured provider matches, then clear a
         persisted active profile when that config selected a removed profile.
         """
+        self.provider_removal_failed_scopes = []
         provider_name = str(provider or "").strip().lower()
         if not provider_name:
             return []
 
         global_config_path = get_existing_global_config_path()
-        paths = [global_config_path]
-        paths.extend(get_local_config_path_candidates(self._local_folder))
+        paths = list(get_local_config_path_candidates(self._local_folder))
+        paths.append(global_config_path)
         unique_paths: List[Path] = []
         seen_paths: set[Path] = set()
         for path in paths:
@@ -3166,11 +3166,11 @@ class ProfileManager:
                 original_text = path.read_text(encoding="utf-8")
                 config_data = json.loads(original_text)
                 if not isinstance(config_data, dict):
-                    continue
+                    raise ValueError("Invalid provider config")
                 llm = config_data.get("kollabor", {}).get("llm", {})
                 profiles = llm.get("profiles", {}) if isinstance(llm, dict) else {}
                 if not isinstance(profiles, dict):
-                    continue
+                    raise ValueError("Invalid provider profiles")
                 scanned_configs.append((path, config_data))
                 original_config_text[path.resolve()] = original_text
                 matching = {
@@ -3185,33 +3185,19 @@ class ProfileManager:
                     removed.update(matching)
             except Exception as exc:
                 logger.error("Could not read provider config %s: %s", path, exc)
-                return []
+                self.provider_removal_failed_scopes.append(
+                    "for all projects" if path.resolve() == global_config_path.resolve()
+                    else "for this folder"
+                )
+                continue
         if not removed:
             return []
 
-        retained_names: set[str] = set()
-        retained_profiles: dict[str, LLMProfile] = {}
-        for _, config_data in scanned_configs:
-            llm = config_data.get("kollabor", {}).get("llm", {})
-            profiles = llm.get("profiles", {}) if isinstance(llm, dict) else {}
-            if not isinstance(profiles, dict):
-                continue
-            for name, value in profiles.items():
-                if (
-                    not isinstance(value, dict)
-                    or str(value.get("provider") or "").strip().lower()
-                    == provider_name
-                ):
-                    continue
-                retained_names.add(name)
-                try:
-                    retained_profiles[name] = LLMProfile.from_dict(name, value)
-                except Exception:
-                    logger.debug("Could not reload retained profile %s", name)
+        planned_removed = removed
 
-        def active_profile_is_removed(llm: dict) -> bool:
+        def active_profile_is_removed(llm: dict, names: set[str]) -> bool:
             active_name = llm.get("active_profile")
-            if not isinstance(active_name, str) or active_name not in removed:
+            if not isinstance(active_name, str) or active_name not in names:
                 return False
             profiles = llm.get("profiles", {})
             active_profile = profiles.get(active_name) if isinstance(profiles, dict) else None
@@ -3226,148 +3212,53 @@ class ProfileManager:
             if path.resolve() in updated_paths:
                 continue
             llm = config_data.get("kollabor", {}).get("llm", {})
-            if isinstance(llm, dict) and active_profile_is_removed(llm):
+            if isinstance(llm, dict) and active_profile_is_removed(llm, planned_removed):
                 updates.append((path, config_data, set()))
 
-        if len(updates) > 1:
-            logger.error(
-                "Provider profile removal would update multiple configs; refusing "
-                "to avoid a partial removal"
+        updates.sort(key=lambda update: unique_paths.index(update[0]))
+        removed = set()
+        for path, config_data, matching in updates:
+            scope = (
+                "for all projects"
+                if path.resolve() == global_config_path.resolve()
+                else "for this folder"
             )
-            return []
+            try:
+                with locked_file(path.with_name(f"{path.name}.lock"), private=True):
+                    if path.read_text(encoding="utf-8") != original_config_text[path.resolve()]:
+                        raise RuntimeError("Provider config changed during removal")
+                    llm = config_data["kollabor"]["llm"]
+                    for name in matching:
+                        llm["profiles"].pop(name, None)
+                    if active_profile_is_removed(llm, removed | matching):
+                        llm.pop("active_profile", None)
+                    write_text_atomic(path, json.dumps(config_data, indent=2, ensure_ascii=False))
+                removed.update(matching)
+            except Exception as exc:
+                logger.error("Could not update provider config %s: %s", path, exc)
+                if scope not in self.provider_removal_failed_scopes:
+                    self.provider_removal_failed_scopes.append(scope)
+                # Restore the scanned snapshot used to update in-memory profiles.
+                for index, (scanned_path, _) in enumerate(scanned_configs):
+                    if scanned_path == path:
+                        scanned_configs[index] = (path, json.loads(original_config_text[path.resolve()]))
+                        break
 
-        staged_updates: List[tuple[Path, Path]] = []
-        try:
-            for path, config_data, matching in updates:
-                llm = config_data["kollabor"]["llm"]
-                profiles = llm["profiles"]
-                for name in matching:
-                    profiles.pop(name, None)
-                if active_profile_is_removed(llm):
-                    llm.pop("active_profile", None)
-
-                target_path = Path(os.path.realpath(path))
-                descriptor, staged_name = tempfile.mkstemp(
-                    prefix=f".{target_path.name}.",
-                    suffix=".provider-removal.tmp",
-                    dir=target_path.parent,
-                )
-                os.close(descriptor)
-                os.unlink(staged_name)
-                staged_path = Path(staged_name)
-                write_text_atomic(
-                    staged_path,
-                    json.dumps(config_data, indent=2, ensure_ascii=False),
-                )
-                staged_updates.append((path, staged_path))
-        except Exception as exc:
-            for _, staged_path in staged_updates:
+        retained_names: set[str] = set()
+        retained_profiles: dict[str, LLMProfile] = {}
+        for _, config_data in reversed(scanned_configs):
+            llm = config_data.get("kollabor", {}).get("llm", {})
+            profiles = llm.get("profiles", {}) if isinstance(llm, dict) else {}
+            if not isinstance(profiles, dict):
+                continue
+            for name, value in profiles.items():
+                if not isinstance(value, dict):
+                    continue
+                retained_names.add(name)
                 try:
-                    staged_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            logger.error("Could not stage provider profile removal: %s", exc)
-            return []
-
-        committed: List[Path] = []
-        preflight_stages: List[Path] = []
-        lock_paths = sorted(
-            {
-                path.with_name(f"{path.name}.lock")
-                for path, _, _ in updates
-            },
-            key=lambda lock_path: str(lock_path.resolve()),
-        )
-        try:
-            with ExitStack() as lock_stack:
-                for lock_path in lock_paths:
-                    lock_stack.enter_context(locked_file(lock_path, private=True))
-
-                try:
-                    for path, _, _ in updates:
-                        target_path = Path(os.path.realpath(path))
-                        original_text = original_config_text[path.resolve()]
-                        if target_path.read_text(encoding="utf-8") != original_text:
-                            raise RuntimeError(
-                                f"Provider config changed during removal: {path}"
-                            )
-
-                        descriptor, staged_name = tempfile.mkstemp(
-                            prefix=f".{target_path.name}.",
-                            suffix=".provider-removal-check.tmp",
-                            dir=target_path.parent,
-                        )
-                        staged_path = Path(staged_name)
-                        preflight_stages.append(staged_path)
-                        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                            stream.write(original_text)
-                            stream.flush()
-                            os.fsync(stream.fileno())
-                        os.replace(staged_path, target_path)
-                except Exception as exc:
-                    logger.error("Could not preflight provider profile removal: %s", exc)
-                    for staged_path in preflight_stages:
-                        try:
-                            staged_path.unlink(missing_ok=True)
-                        except OSError:
-                            pass
-                    for _, staged_path in staged_updates:
-                        try:
-                            staged_path.unlink(missing_ok=True)
-                        except OSError:
-                            pass
-                    return []
-
-                try:
-                    for path, staged_path in staged_updates:
-                        os.replace(staged_path, os.path.realpath(path))
-                        committed.append(path)
-                except Exception as exc:
-                    logger.error("Could not commit provider profile removal: %s", exc)
-                    for path in reversed(committed):
-                        try:
-                            write_text_atomic(
-                                path, original_config_text[path.resolve()]
-                            )
-                        except Exception as rollback_exc:
-                            try:
-                                path.write_text(
-                                    original_config_text[path.resolve()], encoding="utf-8"
-                                )
-                            except Exception as fallback_exc:
-                                try:
-                                    with open(path, "w", encoding="utf-8") as stream:
-                                        stream.write(original_config_text[path.resolve()])
-                                        stream.flush()
-                                        os.fsync(stream.fileno())
-                                except Exception as final_restore_exc:
-                                    logger.critical(
-                                        "Could not restore provider config %s after a failed removal "
-                                        "(atomic restore: %s; direct restore: %s; final restore: %s)",
-                                        path,
-                                        rollback_exc,
-                                        fallback_exc,
-                                        final_restore_exc,
-                                    )
-                    for _, staged_path in staged_updates:
-                        try:
-                            staged_path.unlink(missing_ok=True)
-                        except OSError:
-                            pass
-                    return []
-        except Exception as exc:
-            logger.error("Could not lock provider configs for removal: %s", exc)
-            for staged_path in preflight_stages:
-                try:
-                    staged_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            for _, staged_path in staged_updates:
-                try:
-                    staged_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            return []
+                    retained_profiles[name] = LLMProfile.from_dict(name, value)
+                except Exception:
+                    logger.debug("Could not reload retained profile %s", name)
 
         for name in removed:
             if name in retained_profiles:

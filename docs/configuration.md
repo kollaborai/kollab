@@ -98,6 +98,11 @@ Kollab uses a layered configuration system. Settings are loaded and merged in th
 2. **Project config** - Project-specific defaults
 3. **Local config** - Local override (optional)
 
+When you remove a provider from the Models list, Kollab removes its saved
+profiles for the current folder and for all projects. If a configuration cannot
+be updated, the result names the affected scope; retry removal after resolving
+the problem. Successfully removed profiles stay removed.
+
 ### Global Config
 
 ```
@@ -421,3 +426,4 @@ Plugins can define their own configuration sections, which merge into the main c
 ```
 
 Plugin config schemas are auto-discovered and validated. Use `/config` or edit `config.json` directly to modify plugin settings.
+
