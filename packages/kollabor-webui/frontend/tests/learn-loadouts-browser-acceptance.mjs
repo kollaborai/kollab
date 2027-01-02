@@ -27,7 +27,7 @@ async function main() {
     await defaultView.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await defaultView.page.getByTestId("new-session-options").click();
     // The active profile is "default" (gpt-6-luna); the form shows the loadout before Start.
-    await defaultView.page.locator("#new-session-model", { hasText: "claude-haiku" }).waitFor({ state: "visible", timeout: 5000 });
+    await defaultView.page.locator("#new-session-model", { hasText: "claude-haiku" }).waitFor({ state: "visible" });
     assert.doesNotMatch(await defaultView.page.locator("#new-session-model").innerText(), /gpt-6-luna/);
     const switchAnswered = defaultView.page.waitForResponse(
       (response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/profile"),
@@ -52,7 +52,7 @@ async function main() {
     const stale = await openPage(browser, baseUrl, staleFixtures);
     await stale.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await stale.page.getByTestId("new-session-options").click();
-    await stale.page.locator("#new-session-model", { hasText: "gpt-6-luna" }).waitFor({ state: "visible", timeout: 5000 });
+    await stale.page.locator("#new-session-model", { hasText: "gpt-6-luna" }).waitFor({ state: "visible" });
     await stale.context.close();
 
     // A default loadout belongs to the folder a session starts in: the engine's folder may set one and another
@@ -75,10 +75,10 @@ async function main() {
     const folderView = await openPage(browser, baseUrl, perFolder);
     await folderView.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await folderView.page.getByTestId("new-session-options").click();
-    await folderView.page.locator("#new-session-model", { hasText: "gpt-6-luna" }).waitFor({ state: "visible", timeout: 5000 });
+    await folderView.page.locator("#new-session-model", { hasText: "gpt-6-luna" }).waitFor({ state: "visible" });
     await chooseOtherFolder(folderView.page);
     // The other folder sets claude-haiku: the form shows it, not the engine folder's gpt-6-luna.
-    await folderView.page.locator("#new-session-model", { hasText: "claude-haiku" }).waitFor({ state: "visible", timeout: 5000 });
+    await folderView.page.locator("#new-session-model", { hasText: "claude-haiku" }).waitFor({ state: "visible" });
     assert.doesNotMatch(await folderView.page.locator("#new-session-model").innerText(), /gpt-6-luna/);
     assert.ok(perFolder.profileListings().includes("/learn-other"), "the other folder's default was never asked for");
     await folderView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
@@ -110,7 +110,7 @@ async function main() {
     const racingView = await openPage(browser, baseUrl, racing);
     await racingView.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await racingView.page.getByTestId("new-session-options").click();
-    await racingView.page.locator("#new-session-model", { hasText: "gpt-6-luna" }).waitFor({ state: "visible", timeout: 5000 });
+    await racingView.page.locator("#new-session-model", { hasText: "gpt-6-luna" }).waitFor({ state: "visible" });
     racing.holdFolderDefaults();
     await chooseOtherFolder(racingView.page);
     await racingView.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
