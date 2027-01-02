@@ -18,6 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ModelVisibilityList } from "./ModelVisibilityList";
 import { isDefaultAnthropicBaseUrl } from "./provider-url";
 import { AdapterInstall } from "@/components/panels/AdapterInstall";
+import { keptOldNotice } from "@/components/panels/provider-profile-label";
 import { copyText } from "@/phonelink/copy-link";
 
 type Step = "provider" | "name" | "connect";
@@ -134,7 +135,8 @@ export function AddProviderDialog({
   hasProfile?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: () => void | Promise<void>;
+  /** `keptOld` says that the project folder keeps its older copy of this provider (#3604). */
+  onSaved: (keptOld?: string) => void | Promise<void>;
   initialStep?: Step;
   profile?: Profile | null;
 }) {
@@ -429,6 +431,7 @@ export function AddProviderDialog({
         ...(choice.kind === "custom" ? { provider: apiFormat === "anthropic" ? "anthropic" : "custom", base_url: baseUrl.trim() } : {}),
       };
       let saved = name.trim();
+      let keptOld = "";
       if (profile) {
         const update: ProfileUpdate = {
           ...(name.trim() !== profile.name ? { new_name: name.trim() } : {}),
@@ -442,7 +445,7 @@ export function AddProviderDialog({
           ...((choice.id === "anthropic" || choice.id === "azure") && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
           ...(choice.kind === "harness" ? { command: commandParts, ...(environmentChanged ? { env: environmentValues, env_remove: environmentRemoved } : {}) } : {}),
         };
-        await api.updateProfile(profile.name, update);
+        keptOld = keptOldNotice(saved, await api.updateProfile(profile.name, update));
       } else if (choice.kind === "signin") {
         const finished = await api.panelAction("", "setup", "finish", {
           values: { provider: CHATGPT_SETUP_PROVIDER }, oauth_flow_id: flowId,
@@ -454,7 +457,7 @@ export function AddProviderDialog({
           setError("Enter a model name, or check the connection to find models.");
           return null;
         }
-        await api.createProfile(body);
+        keptOld = keptOldNotice(saved, await api.createProfile(body));
       }
       setStatus("Provider saved");
       let models: Array<{ model: string }> = [];
@@ -509,7 +512,7 @@ export function AddProviderDialog({
           setStatus("Provider saved. Kollab did not report a model, so no Profile was created.");
         }
       }
-      await onSaved();
+      await onSaved(keptOld);
       close(false);
       return saved;
     } catch (reason) { setError(errorText(reason)); return null; }

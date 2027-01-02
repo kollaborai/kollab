@@ -1443,6 +1443,9 @@ class ProfileManager:
         },
     }
 
+    # The project config file that kept its older copy of the last saved profile (#3604).
+    folder_kept_old: Optional[Path] = None
+
     def __init__(
         self,
         config=None,
@@ -2663,7 +2666,9 @@ class ProfileManager:
         Save a profile's values to config.json.
 
         Always saves to global config. Also updates local project config
-        if it already exists and contains LLM profiles.
+        if it already exists and contains LLM profiles. When that file holds
+        this profile and cannot be written, the save still counts, and
+        ``folder_kept_old`` names the file: it comes first in its folder.
 
         Args:
             profile: Profile to save
@@ -2674,6 +2679,7 @@ class ProfileManager:
         Returns:
             True if saved successfully
         """
+        self.folder_kept_old = None
         if profile.is_provisioned:
             saved = self._persist_provisioned_profile(profile)
             if saved:
@@ -2854,9 +2860,15 @@ class ProfileManager:
             # project collision could leave a new shared profile behind.
             with ExitStack() as locks:
                 paths = (global_path, local_path) if use_local else (global_path,)
+                refused = None  # a read-only folder takes no lock file either
                 for path in sorted(paths, key=lambda item: str(item.resolve())):
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    locks.enter_context(locked_file(path.with_name(f"{path.name}.lock"), private=True))
+                    try:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        locks.enter_context(locked_file(path.with_name(f"{path.name}.lock"), private=True))
+                    except OSError as exc:
+                        if path == global_path:
+                            raise
+                        refused = exc
                 if new and use_local:
                     local_data = json.loads(local_path.read_text(encoding="utf-8"))
                     local_profiles = local_data.get("kollabor", {}).get("llm", {}).get("profiles", {})
@@ -2864,15 +2876,24 @@ class ProfileManager:
                         raise ValueError(f"'{profile.name}' was saved in the meantime")
                 _write_profile_config(global_path, "global", profile.name)
                 if use_local:
+                    local_profiles = None
                     try:
                         local_data = json.loads(local_path.read_text(encoding="utf-8"))
                         local_profiles = local_data.get("kollabor", {}).get("llm", {}).get("profiles")
                         if local_profiles:
+                            if refused:
+                                raise refused
                             _write_profile_config(
                                 local_path, "local", _project_secret_name(profile.name, local_path)
                             )
                     except Exception as e:
-                        logger.debug(f"Skipping local config update: {e}")
+                        if local_profiles and profile.name in local_profiles:
+                            self.folder_kept_old = local_path
+                            logger.warning(
+                                f"Saved profile '{profile.name}', but {local_path} keeps its older copy: {e}"
+                            )
+                        else:
+                            logger.debug(f"Skipping local config update: {e}")
 
             profile.session_choice = {}
             return True

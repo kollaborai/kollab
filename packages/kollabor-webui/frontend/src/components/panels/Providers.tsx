@@ -14,7 +14,7 @@ import { AddProviderDialog, DEFAULTS } from "./AddProviderDialog";
 import { ModelVisibilityList } from "./ModelVisibilityList";
 import { isCustom, isDefaultAnthropicBaseUrl, isHarness } from "./provider-url";
 import { AdapterInstall } from "@/components/panels/AdapterInstall";
-import { providerProfileLabel } from "@/components/panels/provider-profile-label";
+import { keptOldNotice, providerProfileLabel } from "@/components/panels/provider-profile-label";
 
 type JobState = "Use" | "Fallback" | "off";
 type ProfileDraft = { name: string; provider_profile: string; model: string; effort: string };
@@ -150,6 +150,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   }, [api]);
   useEffect(() => { void reload(); }, [reload]);
   const reloadAndNotify = async () => { await reload(); onProfilesChanged?.(); };
+  const providerSaved = async (keptOld = "") => { setNotice(keptOld); await reloadAndNotify(); };
 
   const selected = profiles.find((profile) => profile.name === selectedName) ?? null;
   // Each switch saves at once, in order; the list shows the change before the engine answers (#2343).
@@ -157,7 +158,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     setProfiles((current) => current.map((item) => item.name === name ? { ...item, hidden_models: hidden } : item));
     hiddenModelsQueueRef.current = hiddenModelsQueueRef.current.then(async () => {
       try {
-        await api.updateProfile(name, { hidden_models: hidden });
+        setNotice(keptOldNotice(name, await api.updateProfile(name, { hidden_models: hidden })));
         setChoices(listOf((await api.listModelChoices())?.choices));
       } catch (reason) {
         await reload();
@@ -170,7 +171,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     setProfiles((current) => current.map((item) => item.name === name ? { ...item, model, hidden_models: remaining } : item));
     hiddenModelsQueueRef.current = hiddenModelsQueueRef.current.then(async () => {
       try {
-        await api.updateProfile(name, { model, ...(remaining.length !== hidden.length ? { hidden_models: remaining } : {}) });
+        setNotice(keptOldNotice(name, await api.updateProfile(name, { model, ...(remaining.length !== hidden.length ? { hidden_models: remaining } : {}) })));
         setChoices(listOf((await api.listModelChoices())?.choices));
       } catch (reason) {
         await reload();
@@ -337,7 +338,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
             <Button type="button" className="pointer-coarse:min-h-11" disabled={remote || readOnly} onClick={openAddProvider}>Add Provider</Button>
           </section>
         </div>
-        <AddProviderDialog api={api} profiles={profiles} hasProfile={loadouts.length > 0} open={providerDialogOpen} profile={editingProvider} onOpenChange={setProviderDialogOpen} onSaved={reloadAndNotify} />
+        <AddProviderDialog api={api} profiles={profiles} hasProfile={loadouts.length > 0} open={providerDialogOpen} profile={editingProvider} onOpenChange={setProviderDialogOpen} onSaved={providerSaved} />
       </>
     );
   }
@@ -345,7 +346,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
       {error ? <p ref={feedbackRef} role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
-      {notice ? <p ref={feedbackRef} role="status" className="text-sm">{notice}</p> : null}
+      {notice ? <p ref={feedbackRef} role="status" className="text-sm break-words">{notice}</p> : null}
       {installable ? <AdapterInstall api={api} adapter={installable} onInstalled={checkConnection} /> : null}
       <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
         <div className={`min-w-0 flex-col gap-3 ${mobileDetailOpen ? "hidden md:flex" : "flex"}`}>
@@ -483,7 +484,7 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
             </div>
         </DialogContent>
       </Dialog> : null}
-      <AddProviderDialog api={api} profiles={profiles} hasProfile={loadouts.length > 0} open={providerDialogOpen} profile={editingProvider} initialStep={providerInitialStep} onOpenChange={(open) => { setProviderDialogOpen(open); if (!open) setProviderInitialStep("provider"); }} onSaved={reloadAndNotify} />
+      <AddProviderDialog api={api} profiles={profiles} hasProfile={loadouts.length > 0} open={providerDialogOpen} profile={editingProvider} initialStep={providerInitialStep} onOpenChange={(open) => { setProviderDialogOpen(open); if (!open) setProviderInitialStep("provider"); }} onSaved={providerSaved} />
       <AlertDialog open={confirmation !== null} onOpenChange={(open) => { if (!open) setConfirmation(null); }}>
         <AlertDialogContent className="w-full max-w-2xl">
           <AlertDialogHeader><AlertDialogTitle>{confirmation ? `Remove ${confirmation.name}?` : "Confirm removal"}</AlertDialogTitle><AlertDialogDescription>{confirmation?.kind === "provider" ? <>{loadouts.filter((loadout) => loadout.provider_profile === confirmation.name).length ? <>These Profiles use this provider: {loadouts.filter((loadout) => loadout.provider_profile === confirmation.name).map((loadout) => loadout.name).join(", ")}. Remove them too? </> : null}This cannot be undone.</> : "This cannot be undone."}</AlertDialogDescription></AlertDialogHeader>
