@@ -1433,6 +1433,26 @@ export class EngineApi {
     const prefix = `/sessions/${encodeURIComponent(sessionId)}/agent-settings`;
     const panelsPrefix = `/sessions/${encodeURIComponent(sessionId)}/panels/`;
     return new class extends EngineApi {
+      override async installAcpAdapter(adapter: string) {
+        const deadline = Date.now() + 10 * 60 * 1000;
+        const call = (operation: string) => engine.remoteAgentSettingsCall<{ state: string; message: string }>(
+          sessionId, operation, { adapter },
+        );
+        let result = await call("adapter_install");
+        while (result.state === "installing") {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) {
+            return { success: false, message: "The install is taking longer than expected. Press Install to check again." };
+          }
+          await new Promise((resolve) => setTimeout(resolve, Math.min(2000, remaining)));
+          if (Date.now() >= deadline) {
+            return { success: false, message: "The install is taking longer than expected. Press Install to check again." };
+          }
+          result = await call("adapter_install_state");
+        }
+        return { success: result.state === "done", message: result.state === "done" ? "" : result.message };
+      }
+
       override request(path: string, init: RequestInit = {}) {
         const method = (init.method ?? "GET").toUpperCase();
         const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
