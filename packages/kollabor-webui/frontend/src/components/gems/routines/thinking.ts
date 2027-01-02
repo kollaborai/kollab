@@ -286,7 +286,7 @@ export const THINKING_ROUTINES: readonly Routine[] = [
       const [cx, cy] = at(f, 0.5, 0.3);
       const out = smooth(p / 0.6) * (1 - smooth((p - 4.2) / 0.4));
       const base = TAU * (0.6 * p + 0.35 * p * p);
-      ctx.globalAlpha *= enter(c.u, 0.4);
+      const base0 = ctx.globalAlpha;
       const colors = [AMBER, rgba(mix(f.rgb, WHITE, 0.65)), "#ffffff"];
       for (let i = 0; i < 3; i += 1) {
         const a = base + (i * TAU) / 3;
@@ -297,12 +297,12 @@ export const THINKING_ROUTINES: readonly Routine[] = [
         const x = cx + ex * Math.cos(tilt) - ey * Math.sin(tilt);
         const y = cy + ex * Math.sin(tilt) + ey * Math.cos(tilt);
         ctx.fillStyle = colors[i];
-        ctx.globalAlpha = (0.55 + 0.45 * (depth + 1) / 2) * out;
+        ctx.globalAlpha = base0 * (0.55 + 0.45 * (depth + 1) / 2) * out;
         ctx.beginPath();
         ctx.arc(x, y, s * (0.042 + 0.014 * depth), 0, TAU);
         ctx.fill();
       }
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = base0;
       const pop = bump(p, 4.4, 5);
       if (pop > 0.01) {
         ctx.fillStyle = AMBER;

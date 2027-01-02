@@ -157,15 +157,16 @@ export const TALKING_ROUTINES: readonly Routine[] = [
       const a = -0.35 + 3.0 * sweep;
       if (s >= 40) {
         // A trail of sparkles behind the hand.
+        const base0 = ctx.globalAlpha;
         ctx.fillStyle = "rgba(255,236,170,0.95)";
         for (let i = 1; i <= 4; i += 1) {
           const [x, y] = at(a - i * 0.22);
-          ctx.globalAlpha = bump(c, 0.2, 2.3) * (1 - i / 5);
+          ctx.globalAlpha = base0 * bump(c, 0.2, 2.3) * (1 - i / 5);
           ctx.beginPath();
           ctx.arc(x, y, s * (0.02 - i * 0.003), 0, TAU);
           ctx.fill();
         }
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = base0;
       }
       const [hx, hy] = at(a);
       hand(f, hx, hy, -a);
