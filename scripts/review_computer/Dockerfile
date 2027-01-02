@@ -1,4 +1,5 @@
-FROM python:3.15-slim-bookworm
+# Keep the review image aligned with the project launch runtime.
+FROM python:3.14-slim-bookworm
 
 # A release tag, or the full hash of a commit.
 ARG KOLLAB_REF
