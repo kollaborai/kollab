@@ -83,6 +83,17 @@ def test_something_else_in_the_place_of_its_own_folder_is_not_used(work):
     assert place.read_text(encoding="utf-8") == "not a folder"
 
 
+def test_an_unowned_own_folder_still_stops_the_start(work):
+    root, _, second = work
+    own = root / "projects" / paths._own_project_state_name(second)
+    own.mkdir(parents=True)
+    (own / "saved-data").write_text("keep", encoding="utf-8")
+
+    with pytest.raises(paths.ProjectStateLocationError, match="Cannot establish ownership"):
+        state(second, root)
+    assert (own / "saved-data").read_text(encoding="utf-8") == "keep"
+
+
 def test_both_started_at_once_get_different_folders(work):
     root, first, second = work
     with ThreadPoolExecutor(max_workers=8) as pool:
