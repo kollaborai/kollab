@@ -46,14 +46,15 @@ try {
     await route.continue();
   });
 
+  await page.goto(`${origin}/tests/acceptance/issue-3902-provider-proof.html`, {
+    waitUntil: "domcontentloaded",
+    timeout: 120_000,
+  });
   for (const width of [390, 820, 1440]) {
     for (const theme of ["light", "dark"]) {
       await page.setViewportSize({ width, height: 844 });
-      await page.goto(`${origin}/tests/acceptance/issue-3902-provider-proof.html`, {
-        waitUntil: "domcontentloaded",
-      });
       await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
-      if (width < 768) {
+      if (width < 768 && theme === "light") {
         await page.getByRole("button", { name: "Disposable Browser Harness", exact: true }).click();
       }
       try {
