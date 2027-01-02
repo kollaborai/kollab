@@ -235,7 +235,12 @@ async def install_acp_adapter(body: AcpInstallRequest) -> dict[str, Any]:
 
     if body.adapter not in ACPProfile.BUILTIN_PROFILES:
         raise HTTPException(status_code=400, detail="Unknown adapter.")
-    result = await asyncio.to_thread(_run_acp_install, body.adapter)
+    return await install_builtin_acp_adapter(body.adapter)
+
+
+async def install_builtin_acp_adapter(adapter: str) -> dict[str, Any]:
+    """Run the built-in installer and refresh executable resolution on success."""
+    result = await asyncio.to_thread(_run_acp_install, adapter)
     if result.get("success"):
         from kollabor.llm import executable_resolution
 
