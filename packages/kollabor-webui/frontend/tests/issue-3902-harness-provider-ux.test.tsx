@@ -170,7 +170,7 @@ describe("harness provider UX (#3902)", () => {
   it("clears connection success when command, args or environment change", async () => {
     const api = makeApi();
     await renderDialog(api);
-    await click("Replace command and arguments");
+    await click("Replace Command and Arguments");
     await fill("Command", "disposable-runner");
     await fill("Arguments", "--safe-mode");
     const checked = async () => {
@@ -202,7 +202,7 @@ describe("harness provider UX (#3902)", () => {
     const api = makeApi();
     await renderDialog(api);
 
-    await click("Replace command and arguments");
+    await click("Replace Command and Arguments");
     await fill("Command", "disposable-runner");
     await fill("Arguments", "--safe-mode");
     await click("Save Provider");

@@ -158,6 +158,10 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
 
   const selectedCheck = selected ? connectionChecks[selected.name] : undefined;
   const selectedCheckPending = selectedCheck?.phase === "checking";
+  const checkRef = useRef<HTMLParagraphElement | null>(null);
+  useEffect(() => {
+    if (selectedCheck) checkRef.current?.scrollIntoView({ block: "nearest" });
+  }, [selectedCheck]);
   const invalidateConnectionCheck = (profileName: string) => {
     checkSequenceRef.current += 1;
     checkInFlightRef.current.delete(profileName);
@@ -394,8 +398,6 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
     <div className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto px-4 pt-2 pb-4 sm:px-6">
       {error ? <p ref={feedbackRef} role="alert" className="text-destructive text-sm break-words">{error}</p> : null}
       {notice ? <p ref={feedbackRef} role="status" className="text-sm">{notice}</p> : null}
-      {selectedCheck ? <p role={selectedCheck.phase === "failure" ? "alert" : "status"} aria-live="polite" className="text-sm">{selectedCheck.message}</p> : null}
-      {selectedCheck?.installable ? <AdapterInstall api={api} adapter={selectedCheck.installable} onInstalled={() => { void checkConnection(); }} /> : null}
       <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
         <div className={`min-w-0 flex-col gap-3 ${mobileDetailOpen ? "hidden md:flex" : "flex"}`}>
           <div className="flex items-center justify-between gap-2">
@@ -422,6 +424,8 @@ export function Providers({ api, onAddProvider, onProfilesChanged, addProviderRe
                 </div>
               </div>
             </div>
+            {selectedCheck ? <p ref={checkRef} role={selectedCheck.phase === "failure" ? "alert" : "status"} aria-live="polite" className={`text-sm break-words ${selectedCheck.phase === "failure" ? "text-destructive" : ""}`}>{selectedCheck.message}</p> : null}
+            {selectedCheck?.installable ? <AdapterInstall api={api} adapter={selectedCheck.installable} onInstalled={() => { void checkConnection(); }} /> : null}
             {isHarness(selected) ? (
               <>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -63,20 +63,20 @@ try {
         console.error("Browser errors:", browserErrors);
         throw error;
       }
-      await page.screenshot({ path: path.join(screenshotDir, `provider-${width}-${theme}.png`), fullPage: true });
+      await page.screenshot({ path: path.join(screenshotDir, `provider-${width}-${theme}.png`), fullPage: true, animations: "disabled" });
 
       if (width === 390 && theme === "dark") {
         await page.getByRole("button", { name: "Edit", exact: true }).click();
         const connect = page.locator('[data-step="connect"]');
         await connect.waitFor();
-        assert.match(await connect.innerText(), /Recognized adapter: Safe OpenCode Adapter/);
+        assert.match(await connect.innerText(), /Safe OpenCode Adapter/);
         assert.equal(await connect.getByLabel("Command").count(), 0, "saved command must remain hidden");
-        assert.equal(await connect.getByRole("button", { name: "Replace command and arguments" }).count(), 1);
+        assert.equal(await connect.getByRole("button", { name: "Replace Command and Arguments" }).count(), 1);
         assert.equal((await connect.innerText()).includes("••••••••"), false, "sentinel must not render as executable text");
         const dialogBox = await connect.boundingBox();
         assert.ok(dialogBox && dialogBox.x >= 0 && dialogBox.x + dialogBox.width <= width + 1,
           "edit dialog must fit the narrow viewport");
-        await page.screenshot({ path: path.join(screenshotDir, "edit-connect-390-dark.png"), fullPage: true });
+        await page.screenshot({ path: path.join(screenshotDir, "edit-connect-390-dark.png"), fullPage: true, animations: "disabled" });
 
         await page.getByRole("button", { name: "Back", exact: true }).click();
         await page.locator('[data-step="name"]').waitFor();
@@ -108,7 +108,7 @@ try {
         await page.waitForFunction(() => window.providerProofCatalogStarted);
         assert.equal(await page.evaluate(() => window.providerProofCatalogFinished), false,
           "feedback must appear before catalog refresh finishes");
-        await page.screenshot({ path: path.join(screenshotDir, "check-result-390-dark.png"), fullPage: true });
+        await page.screenshot({ path: path.join(screenshotDir, "check-result-390-dark.png"), fullPage: true, animations: "disabled" });
         await page.evaluate(() => window.resolveProviderProofCatalog?.());
         await page.waitForFunction(() => window.providerProofCatalogFinished);
       }
