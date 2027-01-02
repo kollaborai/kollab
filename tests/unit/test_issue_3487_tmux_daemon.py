@@ -58,7 +58,9 @@ def test_standalone_socket_path_and_cleanup(tmp_path):
 @pytest.mark.parametrize("allow,expected", [(False, 1), (True, 0)])
 def test_fallback_fails_unless_explicitly_allowed(tmp_path, allow, expected):
     fake = tmp_path / "fake-app.sh"
-    fake.write_text("#!/bin/sh\nprintf 'falling back to single-process mode\\n'\nsleep 2\n")
+    fake.write_text(
+        "#!/bin/sh\nprintf 'falling back to single-process mode\\n\\033[?1049h\\033[2Jhidden\\033[?1049l\\n'\n"
+    )
     result = run_spec(
         tmp_path,
         {
