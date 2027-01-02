@@ -1,13 +1,13 @@
-// Build: npm run build. Usage: node tests/issue-3786-open-providers.browser.mjs <output folder>
+// Build: npm run build. Usage: node tests/issue-3786-open-providers.browser.mjs <output folder | --no-screenshots>
 // Uses a synthetic engine and saves the notice at 1440, 820 and 390 pixels in both themes.
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { launchAcceptanceBrowser, makeFixtures, openPage, openVite, pickModel } from "./learn-browser-acceptance.mjs";
 
-const output = process.argv[2];
-if (!output) throw new Error("Provide an output folder");
-await fs.mkdir(output, { recursive: true });
+const output = process.argv[2] === "--no-screenshots" ? undefined : process.argv[2];
+if (!output && process.argv[2] !== "--no-screenshots") throw new Error("Provide an output folder or --no-screenshots");
+if (output) await fs.mkdir(output, { recursive: true });
 const { server, baseUrl } = await openVite();
 let browser;
 try {
@@ -39,7 +39,16 @@ try {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate((mode) => document.documentElement.classList.toggle("dark", mode === "dark"), theme);
       await notice.getByRole("button", { name: "Open Providers", exact: true }).waitFor({ state: "visible" });
-      await page.screenshot({ path: path.join(output, `issue-3786-${width}-${theme}.png`), animations: "disabled" });
+      if (width === 390) {
+        const message = await notice.locator(":scope > span").first().boundingBox();
+        const tryAgain = await notice.getByRole("button", { name: "Try Again", exact: true }).boundingBox();
+        const providers = await notice.getByRole("button", { name: "Open Providers", exact: true }).boundingBox();
+        assert.ok(
+          message && tryAgain && providers && tryAgain.y >= message.y + message.height && providers.y >= message.y + message.height,
+          `At 390px in ${theme} mode, notice actions should be below the full explanatory message`,
+        );
+      }
+      if (output) await page.screenshot({ path: path.join(output, `issue-3786-${width}-${theme}.png`), animations: "disabled" });
     }
     await notice.getByRole("button", { name: "Open Providers", exact: true }).click();
     await page.getByRole("tabpanel", { name: "Providers", exact: true }).waitFor({ state: "visible" });
@@ -58,7 +67,7 @@ try {
   await otherNotice.getByRole("button", { name: "Try Again", exact: true }).click();
   await otherNotice.waitFor({ state: "hidden" });
   await ordinary.context.close();
-  console.log("Issue 3786 browser proof passed: six screenshots and ordinary failure");
+  console.log(`Issue 3786 browser proof passed${output ? ": six screenshots" : ": narrow layout checks"} and ordinary failure`);
 } finally {
   await browser?.close();
   await server.close();
