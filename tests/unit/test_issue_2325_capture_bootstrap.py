@@ -69,15 +69,13 @@ def test_story_submits_the_prompt_through_the_visible_composer():
 def test_capture_keeps_edit_fallback_collapsed_and_frames_phone_review():
     capture_source = (ROOT / 'scripts/readme_shots/capture.py').read_text(encoding='utf-8')
     tree = ast.parse(capture_source)
-    capture_function = next(
-        node for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name == 'capture'
-    )
-    source = ast.unparse(capture_function)
+    functions = {node.name: ast.unparse(node) for node in tree.body if isinstance(node, ast.FunctionDef)}
+    source = functions['capture']
     assert 'if not diff_visible' in source
     assert source.count('checkout_tools.last.click()') == 2
     assert 'align_thread_card(review)' in source
-    assert "get_by_text('Reviewed the diff:', exact=False)" in source
+    assert 'review = open_phone_review(mobile)' in source
+    assert "get_by_text('Reviewed the diff:', exact=False)" in functions['open_phone_review']
 
 
 def test_short_workspace_name_is_shared_by_story_repo_and_appearance_key():
