@@ -83,11 +83,26 @@ def places(wt, d, python, node):
     if git.returncode:
         raise SystemExit(f"{wt} has no git folder: {git.stderr.strip()[-300:]}")
     prefix, base_prefix, base_python = asked.stdout.splitlines()
+    homes = real_homes()
+    base_python_path = Path(base_python)
+    base_folder = base_python_path.parent.parent
+    if base_folder.resolve() in homes:
+        base_folder = base_python_path.parent
+    aliases = set()
+    executable = Path(python).absolute()
+    while True:
+        aliases.update(parent for parent in executable.parents if parent.is_symlink())
+        if not executable.is_symlink():
+            break
+        target = Path(os.readlink(executable))
+        executable = target if target.is_absolute() else executable.parent / target
     readable = [prefix, base_prefix, node, git.stdout.strip(), wt / ".git", frontend_packages(wt), __file__,
+                Path(python).absolute().parent, Path(python).resolve().parent,
                 *(os.environ.get(name) for name in CERTIFICATES)]
     found = {Path(path).resolve(): False for path in readable if path and Path(path).exists()}
-    found[Path(base_python).parent.parent] = False
-    homes, temp = real_homes(), Path(os.environ.get("TMPDIR") or "/tmp").resolve()
+    found.update({path: False for path in aliases if path.exists()})
+    found[base_folder.resolve()] = False
+    temp = Path(os.environ.get("TMPDIR") or "/tmp").resolve()
     found |= {wt: True, d: True} | {temp: True for home in homes if temp.is_relative_to(home)}
     for home in homes:
         for folder in [folder for folder in found if home.is_relative_to(folder)]:
@@ -116,7 +131,7 @@ def hub_dir(d):
     return Path("/tmp") / name if sys.platform == "darwin" else Path.home() / ".rv" / name
 
 
-def private_hub_cmd(d, homes=(), places=()):
+def private_hub_cmd(d, homes=(), places=(), pass_fds=None):
     """Linux: give the stack its own empty hub folders. The real ones hold live agents, which a stack that can log in
     would list and could message. Engine and web share hub_dir(d), and the daemons they start inherit the mounts."""
     if not shutil.which("bwrap"):
@@ -131,8 +146,29 @@ def private_hub_cmd(d, homes=(), places=()):
     cmd = ["bwrap", "--dev-bind", "/", "/"]
     for home in homes:
         cmd += ["--tmpfs", str(home)]
+    mounted = set()
     for path, writable in places:
-        cmd += ["--bind" if writable else "--ro-bind", str(path), str(path)]
+        home = next((home for home in homes if path.is_relative_to(home)), None)
+        source = path
+        if home is not None:
+            is_dir = path.is_dir()
+            fd = os.open(path, os.O_PATH if is_dir else os.O_RDONLY)
+            if pass_fds is not None:
+                pass_fds.append(fd)
+            chain = []
+            folder = path if is_dir else path.parent
+            while folder != home:
+                chain.append(folder)
+                folder = folder.parent
+            for folder in reversed(chain):
+                if folder not in mounted:
+                    cmd += ["--dir", str(folder)]
+                    mounted.add(folder)
+            if not is_dir:
+                cmd += ["--ro-bind-data", str(fd), str(path)]
+                continue
+            source = Path(f"/proc/self/fd/{fd}")
+        cmd += ["--bind" if writable else "--ro-bind", str(source), str(path)]
     for name in ("kollabor-hub", "kollabor-hub-dev",
                  f"kollabor-hub-{os.getuid()}", f"kollabor-hub-dev-{os.getuid()}"):
         real, own = Path("/tmp") / name, hub_dir(d) / name
@@ -303,10 +339,17 @@ def up(a):
     d.mkdir(parents=True, exist_ok=True)
     node = node_folder()
     limits = {"homes": real_homes(), "places": places(wt, d, a.python, node)}
-    wrap = sandbox_cmd(**limits) if os.path.exists("/usr/bin/sandbox-exec") else private_hub_cmd(d, **limits)
-    env = {**caller_env(), "HOME": str(d / "home"), "PATH": node + os.pathsep + os.environ["PATH"]}
-    code = subprocess.run([*wrap, a.python, str(Path(__file__).resolve()), "start", "--wt", str(wt), "--dir", str(d),
-                           "--python", a.python], cwd=wt, env=env, stdin=subprocess.DEVNULL).returncode
+    fds = []
+    try:
+        wrap = (sandbox_cmd(**limits) if os.path.exists("/usr/bin/sandbox-exec")
+                else private_hub_cmd(d, **limits, pass_fds=fds))
+        env = {**caller_env(), "HOME": str(d / "home"), "PATH": node + os.pathsep + os.environ["PATH"]}
+        command = [*wrap, a.python, str(Path(__file__).resolve()), "start", "--wt", str(wt), "--dir", str(d),
+                   "--python", a.python]
+        code = subprocess.run(command, cwd=wt, env=env, stdin=subprocess.DEVNULL, pass_fds=tuple(fds)).returncode
+    finally:
+        for fd in fds:
+            os.close(fd)
     if code:
         down(a)
     return code
