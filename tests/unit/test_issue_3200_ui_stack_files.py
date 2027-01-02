@@ -235,6 +235,22 @@ def test_a_scratch_home_does_not_uncover_the_real_one(tmp_path, monkeypatch):
 
 
 @needs_limits
+def test_temp_files_use_the_output_folder_when_tmpdir_is_inside_home(computer, monkeypatch):
+    temp = computer.home / "tmp"
+    temp.mkdir()
+    marker = temp / "private-marker"
+    marker.write_text("private")
+    monkeypatch.setenv("TMPDIR", str(temp))
+
+    answer = computer.up(read=[marker], write=[marker])
+
+    assert answer["read"][str(marker)] is False
+    assert answer["write"][str(marker)] is False
+    assert answer["env"]["TMPDIR"] == str(computer.out / "tmp")
+    assert (computer.out / "tmp").is_dir()
+
+
+@needs_limits
 def test_a_python_entry_link_inside_home_starts(computer):
     entry = computer.home / "bin" / "python"
     entry.parent.mkdir()
