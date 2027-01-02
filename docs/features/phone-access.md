@@ -337,9 +337,20 @@ continues to work.
 
 **Settings > Notifications** in the phone app asks the paired computer to tell
 this phone what its agents do while Kollab is closed (#3534). Only an app version
-that can receive notifications shows the page. No released version can yet: the
-iPhone part is #3536, the Android part is #3537. The relay must be able to reach
-Apple or Google (#3535); with any other relay the page says so.
+that can receive notifications shows the page: the iPhone app (#3536), later the
+Android app (#3537). The relay must be able to reach Apple or Google (#3535);
+with any other relay the page says so.
+
+Switching it on brings up the iPhone's own question. After a no, the page says so
+and has a button to the iPhone's settings. A tap on a notification opens its chat,
+also when Kollab was closed; with the app lock on, the lock comes first. While
+Kollab is in front, no notification shows.
+
+On the iPhone a small extension opens the seal before the notification shows. The
+app makes the key and keeps it in the keychain, where only the app and that
+extension can read it. When the extension cannot open the seal, the notification
+says `An agent has news for you.` **Unpair This Phone** deletes the key, and so
+does the first start after the app was deleted and installed again.
 
 A notification comes in two cases:
 

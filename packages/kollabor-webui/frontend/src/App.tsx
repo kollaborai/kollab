@@ -1,3 +1,4 @@
+import { nativeNotifications, notificationTapQueue } from "@/phonelink/notifications";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
 import { shouldShowUpdateNotice } from "./update-notice";
@@ -664,17 +665,19 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [agentSettingsTarget, setAgentSettingsTarget] = useState<Session | null>(null);
   const [appSettingsTarget, setAppSettingsTarget] = useState<Session | null>(null);
 
+  /** Close the pages that lie on top of the chat. */
+  const closePages = useCallback(() => {
+    setStudioOpen(false);
+    setAppsOpen(false);
+    setAgentsOpen(false);
+    setSetupGuideOpen(false);
+    setSettingsOpen(false);
+  }, []);
   useEffect(() => {
     const syncPageRoute = () => {
       const nextRoute = readMainPageRoute(window.location);
       setPageRoute(nextRoute);
-      if (nextRoute.kind !== "chat") {
-        setStudioOpen(false);
-        setAppsOpen(false);
-        setAgentsOpen(false);
-        setSetupGuideOpen(false);
-        setSettingsOpen(false);
-      }
+      if (nextRoute.kind !== "chat") closePages();
     };
     window.addEventListener("popstate", syncPageRoute);
     return () => window.removeEventListener("popstate", syncPageRoute);
@@ -824,6 +827,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   const { stamp: stampHidden, sync: syncHidden } = hiddenAgents;
   const { stamp: stampOrder, sync: syncOrder } = sidebarOrder;
+  const notificationQueue = useRef<ReturnType<typeof notificationTapQueue> | null>(null);
   const [sessionGate] = useState(createSessionRefreshGate);
   const loadSessions = useCallback(async (signal?: AbortSignal) => {
     const hiddenStamp = stampHidden();
@@ -832,6 +836,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     const result = await api.listSessions(signal);
     const next = result.sessions || [];
     if (!isCurrent() || signal?.aborted) return next;
+    notificationQueue.current?.resolve(next);
     setSessions((current) => reuseIfEqual(current, next));
     const network = result.network ?? { device: "", remote: [] };
     const offline = result.offline ?? [];
@@ -1803,6 +1808,27 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const aliveKey = agents.filter((agent) => agent.active).map((agent) => agent.name).join(",");
   const pluginHostActions = useRef({ returnToChat, selectSession });
   pluginHostActions.current = { returnToChat, selectSession };
+
+  // The phone can deliver a tap before this page has finished loading its sessions.
+  useEffect(() => {
+    let disposed = false;
+    let unsubscribe: (() => void) | undefined;
+    const queue = notificationTapQueue((sessionId) => {
+      if (disposed) return;
+      pluginHostActions.current.returnToChat();
+      closePages();
+      window.dispatchEvent(new Event("kollab:close-drawers"));
+      setSessionView("chat");
+      void pluginHostActions.current.selectSession(sessionId);
+    });
+    notificationQueue.current = queue;
+    const onOpen = nativeNotifications()?.onOpen;
+    if (onOpen) void onOpen((sessionId) => {
+      queue.receive(sessionId);
+      void loadSessions().catch(() => undefined);
+    }).then((stop) => { if (disposed) stop(); else unsubscribe = stop; }).catch(() => undefined);
+    return () => { disposed = true; notificationQueue.current = null; unsubscribe?.(); };
+  }, []);
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
   useEffect(() => startPluginRuntime(api), []);

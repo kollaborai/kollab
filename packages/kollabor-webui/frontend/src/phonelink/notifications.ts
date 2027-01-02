@@ -5,6 +5,9 @@ export type NativeNotifications = {
   platform: "ios" | "android";
   /** Where this phone gets notifications and the key that opens them. The first call asks the person; null is a no. */
   enable(): Promise<{ token: string; key: string } | null>;
+  openSettings?(): Promise<void>;
+  forget?(): Promise<void>;
+  onOpen?(callback: (session: string) => void): Promise<() => void>;
 };
 
 export type NotificationsApi = Pick<EngineApi, "phoneNotifications" | "savePhoneNotifications">;
@@ -16,7 +19,28 @@ declare global {
 }
 
 export function nativeNotifications(): NativeNotifications | null {
-  return window.__KOLLAB_NOTIFICATIONS__ ?? null;
+  if (window.__KOLLAB_NOTIFICATIONS__) return window.__KOLLAB_NOTIFICATIONS__;
+  const app = (window as unknown as { __KOLLAB_APP__?: { notifications?: string } }).__KOLLAB_APP__;
+  if (app?.notifications !== "ios") return null;
+  return {
+    platform: "ios",
+    async enable() { const { invoke } = await import("@tauri-apps/api/core"); return invoke("plugin:kollab-notifications|enable"); },
+    async openSettings() { const { invoke } = await import("@tauri-apps/api/core"); await invoke("plugin:kollab-notifications|open_settings"); },
+    async forget() { const { invoke } = await import("@tauri-apps/api/core"); await invoke("plugin:kollab-notifications|forget"); },
+    async onOpen(callback) {
+      const { invoke, addPluginListener } = await import("@tauri-apps/api/core");
+      let pending = Promise.resolve();
+      const consume = () => {
+        pending = pending.then(async () => {
+          const { session } = await invoke<{ session: string | null }>("plugin:kollab-notifications|take_opened");
+          if (session) callback(session);
+        }).catch(() => undefined);
+      };
+      const listener = await addPluginListener<{ session: string }>("kollab-notifications", "opened", consume);
+      consume();
+      return () => { void listener.unregister(); };
+    },
+  };
 }
 
 /**
@@ -30,4 +54,17 @@ export async function renewNotifications(api: NotificationsApi): Promise<void> {
   if (!on) return;
   const address = await native.enable();
   await api.savePhoneNotifications(address && { platform: native.platform, ...address, finished, approval, show_text });
+}
+
+/** Hold a tap across failed session-list requests; a successful list settles it. */
+export function notificationTapQueue(open: (session: string) => void) {
+  let pending: string | null = null;
+  return {
+    receive(session: string) { pending = session; },
+    resolve(sessions: { session_id: string }[]) {
+      const session = pending;
+      pending = null;
+      if (session && sessions.some((item) => item.session_id === session)) open(session);
+    },
+  };
 }

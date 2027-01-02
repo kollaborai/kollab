@@ -1,0 +1,14 @@
+{
+  "identifier": "phone-ios-notifications",
+  "description": "Allow the iPhone app to manage notifications.",
+  "platforms": ["iOS"],
+  "windows": ["main"],
+  "permissions": [
+    "kollab-notifications:allow-enable",
+    "kollab-notifications:allow-open-settings",
+    "kollab-notifications:allow-take-opened",
+    "kollab-notifications:allow-forget",
+    "kollab-notifications:allow-register-listener",
+    "kollab-notifications:allow-remove-listener"
+  ]
+}
