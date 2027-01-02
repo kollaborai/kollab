@@ -138,7 +138,7 @@ session keys or an active PhoneLink session.
 
 ## Decisions
 
-- The initial app API is 1, minimum host API is 0, engine API is 1, and minimum
+- The initial app API is 1, minimum host API is 1, engine API is 1, and minimum
   client API is 1. Decided in the #2150 writer brief to keep the current and
   already shipped app working. The minimum host API is 1 since the store app
   needs the handshake itself.
