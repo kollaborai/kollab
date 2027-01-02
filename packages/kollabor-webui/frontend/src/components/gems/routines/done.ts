@@ -179,7 +179,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
       const flash = bump(p, 0.1, 0.22);
       if (flash > 0.02) {
         ctx.fillStyle = "#ffffff";
-        ctx.globalAlpha = flash;
+        ctx.globalAlpha *= flash;
         star(ctx, box.x + 0.95 * s, box.y + 0.5 * s, s * 0.08 * flash);
       }
     },
@@ -212,7 +212,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
       hand(f, -0.36 * s, 0.3 * s, 0.3);
       if (s >= 40 && pump > 0.6) {
         f.ctx.fillStyle = "#ffc021";
-        f.ctx.globalAlpha *= (pump - 0.6) / 0.4;
+        f.ctx.globalAlpha *= Math.min(1, (pump - 0.6) / 0.4);
         star(f.ctx, 0.52 * s, (0.08 - 0.42) * s, s * 0.035);
       }
     },
@@ -276,6 +276,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
       const { ctx } = f;
       const s = f.box.s;
       const up = smooth((p - 0.08) / 0.25) * (1 - smooth((p - 0.82) / 0.16));
+      const base0 = ctx.globalAlpha;
       ctx.globalAlpha *= smooth(p / 0.06) * (1 - smooth((p - 0.9) / 0.1));
       const x = 0;
       const y = (0.22 - 0.8 * up) * s;
@@ -317,7 +318,7 @@ export const DONE_ROUTINES: readonly Routine[] = [
       if (s >= 40) {
         const glint = bump((p * 3) % 1, 0.2, 0.8) * up;
         ctx.fillStyle = "#ffffff";
-        ctx.globalAlpha = glint;
+        ctx.globalAlpha = base0 * glint;
         star(ctx, x + 0.06 * s, y - 0.08 * s, s * 0.04 * glint);
       }
     },
