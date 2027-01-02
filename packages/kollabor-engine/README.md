@@ -146,7 +146,7 @@ Profiles, MCP, and hub routes:
 | `POST` | `/profiles` | create profile; `copy_from` duplicates eligible stored profiles server-side, including ACP runtime fields; environment-backed keys require target-profile or global env configuration, keyring references remain shared, and OAuth/provisioned profiles are rejected; supplied fields override |
 | `GET` | `/profiles/choices` | every profile × model × effort level the web UI's model picker offers: each level the model takes (live catalog, else its provider's); an ACP harness's come from what its sessions reported |
 | `GET` | `/profiles/{name}` | inspect profile |
-| `PUT` | `/profiles/{name}` | update or rename profile |
+| `PUT` | `/profiles/{name}` | update or rename profile; this answer and the one to `POST /profiles` carry `folder_kept_old`, a file path, when the project folder's own copy could not be written and comes first there |
 | `DELETE` | `/profiles/{name}` | delete profile |
 | `POST` | `/profiles/{name}/test` | test provider connectivity |
 | `GET` | `/mcp/servers` | list global MCP server config |

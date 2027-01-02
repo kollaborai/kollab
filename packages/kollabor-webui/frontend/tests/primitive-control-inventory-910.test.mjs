@@ -11,18 +11,20 @@ test("custom dialog close and cancel primitives remain in the control inventory"
   const inventory = JSON.parse(await readFile(path.join(frontendRoot, "tests/webui-workflow-inventory.json"), "utf8"));
   const candidates = await inventoryControls(frontendRoot);
   const controls = [
-    ["src/components/apps/AppsDialog.tsx", "DialogClose", 371],
-    ["src/components/shell/ProfilesDialog.tsx", "AlertDialogCancel", 618],
+    ["src/components/apps/AppsDialog.tsx", "DialogClose"],
+    ["src/components/shell/ProfilesDialog.tsx", "AlertDialogCancel"],
   ];
   const audited = new Set(inventory.staticControlCandidates.candidates);
   const candidateKeys = controlCandidateKeys(candidates.candidates);
 
-  for (const [file, tag, line] of controls) {
-    const candidate = candidates.candidates.find((item) => item.file === file && item.tag === tag && item.line === line);
-    assert.ok(candidate, `reachable ${tag} at ${file}:${line} must be a static control candidate`);
+  // Each of these files has one such control. Its line moves with every edit above it, so the line is not checked.
+  for (const [file, tag] of controls) {
+    const found = candidates.candidates.filter((item) => item.file === file && item.tag === tag);
+    assert.equal(found.length, 1, `reachable ${tag} in ${file} must be a static control candidate`);
+    const [candidate] = found;
     assert.ok(
       audited.has(candidateKeys[candidates.candidates.indexOf(candidate)]),
-      `${tag} at ${file}:${line} must have an inventory disposition`,
+      `${tag} in ${file} must have an inventory disposition`,
     );
   }
 

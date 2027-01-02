@@ -2187,14 +2187,14 @@ export class EngineApi {
   }
 
   createProfile(body: ProfileWrite) {
-    return this.json<Profile & { created?: boolean }>("/profiles", {
+    return this.json<Profile & { created?: boolean; folder_kept_old?: string }>("/profiles", {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
 
   updateProfile(name: string, body: ProfileUpdate) {
-    return this.json<Profile & { updated?: boolean }>(
+    return this.json<Profile & { updated?: boolean; folder_kept_old?: string }>(
       `/profiles/${encodeURIComponent(name)}`,
       { method: "PUT", body: JSON.stringify(body) },
     );
