@@ -43,11 +43,16 @@ describe("what a session starts on (#2312, #957)", () => {
     expect(await choose({ folder: "/elsewhere", folderDefault: async () => Promise.reject(new Error("offline")) })).toBe(formPick);
   });
 
-  it("an offline agent's Start never borrows the form's hand pick when its folder default cannot be read", async () => {
+  it("an offline agent's Start surfaces a rejected folder default instead of creating on its own profile", async () => {
     const unreadable = async () => Promise.reject(new Error("offline"));
-    const start = await choose({ forOfflineAgent: true, pickedByHand: true, folder: "/elsewhere", folderDefault: unreadable });
-    expect(start).toEqual({ profile: "", provider: "", model: "", effort: "" }); // the profile's own, as with no pick
-    expect(createRequestPick(start, false)).toEqual({ model: undefined, effort: undefined, remember: undefined });
+    await expect(
+      choose({ forOfflineAgent: true, pickedByHand: true, folder: "/elsewhere", folderDefault: unreadable }),
+    ).rejects.toThrow("offline");
+    expect(createRequestPick({ profile: "", provider: "", model: "", effort: "" }, false)).toEqual({
+      model: undefined,
+      effort: undefined,
+      remember: undefined,
+    });
   });
 });
 
