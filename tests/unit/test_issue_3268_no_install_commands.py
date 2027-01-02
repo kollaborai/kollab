@@ -5,8 +5,7 @@ import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-# Add Provider shows this one until #3497 gives OpenCode an Install button. That fix removes it here too.
-KNOWN = {"npm install -g @opencode/cli"}
+KNOWN = set()
 COMMAND = re.compile(
     r"\b(brew|apt|apt-get|dnf|yum|pacman|port|winget|choco|scoop|pip3?|pipx|uv|npm|cargo) install\b"
 )

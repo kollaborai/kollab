@@ -84,20 +84,22 @@ def _acp_test_error(exc: BaseException) -> tuple[str, str]:
 
 
 def _acp_install_command(command: list[str]) -> Optional[str]:
-    """Return an install command for a bundled adapter with a known install, or for OpenCode (not bundled)."""
+    """Return an install command for a bundled adapter with a known install."""
     from kollabor.llm.acp_bridge import ACPProfile
 
-    executable = command[0] if command else ""
-    # OpenCode's own docs give this install; it runs its ACP server as `opencode acp` (#2345).
-    executable_name = executable.replace(chr(92), "/").rsplit("/", 1)[-1].casefold()
-    if executable_name.endswith((".exe", ".cmd", ".bat")):
-        executable_name = executable_name.rsplit(".", 1)[0]
-    if executable_name == "opencode":
-        return None if os.name == "nt" else "npm install -g @opencode/cli"
+    executable = str(command[0]).replace(chr(92), "/").rsplit("/", 1)[-1].casefold() if command else ""
+    if executable.endswith((".exe", ".cmd", ".bat")):
+        executable = executable.rsplit(".", 1)[0]
     for adapter in ACPProfile.BUILTIN_PROFILES.values():
         configured = adapter.get("command", ())
         install = adapter.get("install")
-        if configured and configured[0] == executable and install:
+        configured_executable = (
+            str(configured[0]).replace(chr(92), "/").rsplit("/", 1)[-1].casefold()
+            if configured else ""
+        )
+        if configured_executable.endswith((".exe", ".cmd", ".bat")):
+            configured_executable = configured_executable.rsplit(".", 1)[0]
+        if configured and configured_executable == executable and install:
             return str(install)
     return None
 
@@ -106,10 +108,18 @@ def _acp_installable_adapter(command: list[str]) -> Optional[str]:
     """Return the built-in adapter key whose command this is, else None."""
     from kollabor.llm.acp_bridge import ACPProfile
 
-    executable = command[0] if command else ""
+    executable = str(command[0]).replace(chr(92), "/").rsplit("/", 1)[-1].casefold() if command else ""
+    if executable.endswith((".exe", ".cmd", ".bat")):
+        executable = executable.rsplit(".", 1)[0]
     for key, adapter in ACPProfile.BUILTIN_PROFILES.items():
         configured = adapter.get("command", ())
-        if configured and configured[0] == executable and adapter.get("install"):
+        configured_executable = (
+            str(configured[0]).replace(chr(92), "/").rsplit("/", 1)[-1].casefold()
+            if configured else ""
+        )
+        if configured_executable.endswith((".exe", ".cmd", ".bat")):
+            configured_executable = configured_executable.rsplit(".", 1)[0]
+        if configured and configured_executable == executable and adapter.get("install"):
             return key
     return None
 
@@ -136,6 +146,16 @@ def _install_failure(error: str, message: str) -> dict[str, Any]:
     return {"success": False, "error": error, "message": message, "path": ""}
 
 
+def _opencode_runs(adapter_path: Path) -> bool:
+    try:
+        result = subprocess.run(
+            [str(adapter_path), "--version"], capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
 def _run_acp_install(adapter: str) -> dict[str, Any]:
     from kollabor.llm.acp_bridge import ACPProfile
     from kollabor.llm.adapter_cli import _ADAPTERS, _bundled_version, _version, installed_cli_env
@@ -158,9 +178,20 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
                          timeout=_ACP_INSTALL_TIMEOUT_SECONDS):
             needs_full = marker.is_file() and not installed_cli_env(str(adapter_path))
             if adapter_path.is_file() and os.access(adapter_path, os.X_OK) and not needs_full:
-                return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
+                if adapter == "opencode" and not _opencode_runs(adapter_path):
+                    adapter_path.unlink(missing_ok=True)
+                else:
+                    return {"success": True, "message": "Adapter installed.", "path": str(adapter_path)}
             node = find_node()
             npm = find_npm(node) if node else ""
+            if (not node or not npm) and adapter == "opencode":
+                try:
+                    node = install_node()
+                    npm = find_npm(node)
+                except NodeInstallError:
+                    return _install_failure("install_failed", "The required runtime could not be installed. Try again.")
+                if not npm:
+                    return _install_failure("install_failed", "The required runtime could not be installed. Try again.")
             if not node or not npm:
                 try:
                     node = install_node()
@@ -221,6 +252,11 @@ def _run_acp_install(adapter: str) -> dict[str, Any]:
                     marker.unlink(missing_ok=True)
             elif needs_full:
                 marker.unlink(missing_ok=True)
+            if adapter == "opencode" and (
+                not adapter_path.is_file() or not os.access(adapter_path, os.X_OK) or not _opencode_runs(adapter_path)
+            ):
+                adapter_path.unlink(missing_ok=True)
+                return _install_failure("install_failed", "The installed OpenCode adapter could not start. Try again.")
     except (TimeoutError, subprocess.TimeoutExpired):
         return _install_failure("install_timeout", "The install took too long and was stopped. Try again.")
     except OSError as exc:
@@ -885,9 +921,9 @@ async def check_provider(body: CreateProfileRequest):
             if error in {"adapter_not_found", "cli_missing"}:
                 install = _acp_install_command(command)
                 if install:
-                    if error == "adapter_not_found":
-                        result["install_command"] = install
                     builtin = _acp_installable_adapter(command)
+                    if error == "adapter_not_found" and builtin != "opencode":
+                        result["install_command"] = install
                     if builtin:
                         result["installable"] = builtin
             return result

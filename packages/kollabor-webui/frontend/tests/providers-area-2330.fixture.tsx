@@ -5,16 +5,33 @@ import { Providers } from "../src/components/panels/Providers";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import "../src/styles.css";
 
-type FixtureState = "populated" | "empty" | "long" | "chatgpt";
+type FixtureState = "populated" | "empty" | "long" | "chatgpt" | "opencode";
+
+type OpenCodeInstallProof = {
+  readonly checks: number;
+  readonly installs: number;
+  finishInstall: () => void;
+};
 
 declare global {
   interface Window {
     setProvidersProofState: (state: FixtureState) => void;
+    openCodeInstallProof: OpenCodeInstallProof;
   }
 }
 
+let openCodeChecks = 0;
+let openCodeInstalls = 0;
+let finishOpenCodeInstall: (() => void) | undefined;
+
+window.openCodeInstallProof = {
+  get checks() { return openCodeChecks; },
+  get installs() { return openCodeInstalls; },
+  finishInstall: () => finishOpenCodeInstall?.(),
+};
+
 function fixtureApi(state: FixtureState): EngineApi {
-  const empty = state === "empty";
+  const empty = state === "empty" || state === "opencode";
   const long = state === "long";
   const chatgpt = state === "chatgpt";
   const anthropicProfileName = long
@@ -56,19 +73,40 @@ function fixtureApi(state: FixtureState): EngineApi {
     listLoadouts: async () => ({ loadouts, count: loadouts.length }),
     getJobs: async () => jobs,
     listModelChoices: async () => ({ choices }),
+    checkProvider: async (profile: { name: string; provider: string; command?: string[] }) => {
+      if (state !== "opencode" || profile.name !== "OpenCode" || profile.provider !== "acp" || profile.command?.join(" ") !== "opencode acp") {
+        throw new Error("Unexpected connection check in the OpenCode proof fixture.");
+      }
+      openCodeChecks += 1;
+      return openCodeChecks === 1
+        ? { success: false, error: "adapter_not_found", message: "OpenCode adapter not found.", installable: "opencode" }
+        : { success: true, message: "Connected after install." };
+    },
+    installAcpAdapter: async (adapter: string) => {
+      if (state !== "opencode" || adapter !== "opencode") {
+        throw new Error("Unexpected adapter install in the OpenCode proof fixture.");
+      }
+      openCodeInstalls += 1;
+      return await new Promise((resolve) => {
+        finishOpenCodeInstall = () => resolve({ success: true, path: "managed" });
+      });
+    },
   } as unknown as EngineApi;
 }
 
 const root = createRoot(document.getElementById("root")!);
 let renderRevision = 0;
 window.setProvidersProofState = (state) => {
+  openCodeChecks = 0;
+  openCodeInstalls = 0;
+  finishOpenCodeInstall = undefined;
   root.render(
     <TooltipProvider key={renderRevision++}><Providers api={fixtureApi(state)} /></TooltipProvider>,
   );
 };
 
 const requestedState = new URLSearchParams(window.location.search).get("state");
-const initialState: FixtureState = requestedState === "empty" || requestedState === "long" || requestedState === "chatgpt"
+const initialState: FixtureState = requestedState === "empty" || requestedState === "long" || requestedState === "chatgpt" || requestedState === "opencode"
   ? requestedState
   : "populated";
 window.setProvidersProofState(initialState);

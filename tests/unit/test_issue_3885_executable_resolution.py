@@ -75,18 +75,28 @@ def test_availability_only_reports_missing_after_complete_capture(monkeypatch, t
     executable_resolution.invalidate()
     try:
         first = asyncio.run(acp_discovery.harness_availability())
-        assert first == {"claude-code": "unknown", "codex-cli": "unknown"}
+        assert first == {
+            "claude-code": "unknown",
+            "codex-cli": "unknown",
+            "opencode": "unknown",
+        }
         assert entered.wait(1)
         release.set()
         assert executable_resolution.wait_for_capture(2)
         assert asyncio.run(acp_discovery.harness_availability()) == {
-            "claude-code": "missing", "codex-cli": "missing"
+            "claude-code": "missing",
+            "codex-cli": "missing",
+            "opencode": "missing",
         }
         managed = tmp_path / ".local/share/kollab/acp-adapters/codex-2.5.0/node_modules/.bin/codex-acp"
         managed.parent.mkdir(parents=True)
         managed.write_text("#!/bin/sh\nexit 0\n")
         managed.chmod(0o755)
-        assert asyncio.run(acp_discovery.harness_availability())["codex-cli"] == "available"
+        assert asyncio.run(acp_discovery.harness_availability()) == {
+            "claude-code": "missing",
+            "codex-cli": "available",
+            "opencode": "missing",
+        }
     finally:
         release.set()
 

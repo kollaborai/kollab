@@ -91,6 +91,14 @@ class ACPProfile:
     session_mode: str | None = None
 
     BUILTIN_PROFILES: ClassVar[dict[str, dict[str, Any]]] = {
+        "opencode": {
+            "command": ["opencode", "acp"],
+            "managed_dir": "opencode-1.19.6",
+            "install": (
+                "npm install --prefix ~/.local/share/kollab/acp-adapters/opencode-1.19.6 --no-save "
+                "opencode-ai@1.19.6"
+            ),
+        },
         "claude-code": {
             "command": ["claude-agent-acp"],
             "managed_dir": "claude-0.119.2",
@@ -175,9 +183,14 @@ class ACPProfile:
         """
         if name in cls.BUILTIN_PROFILES:
             return name
-        command = command[0] if command else ""
+        command = str(command[0]).replace(chr(92), "/").rsplit("/", 1)[-1].casefold() if command else ""
+        if command.endswith((".exe", ".cmd", ".bat")):
+            command = command.rsplit(".", 1)[0]
         return next(
-            (key for key, value in cls.BUILTIN_PROFILES.items() if value["command"][0] == command),
+            (
+                key for key, value in cls.BUILTIN_PROFILES.items()
+                if str(value["command"][0]).casefold() == command
+            ),
             "",
         )
 
@@ -206,11 +219,14 @@ class ACPProfile:
 
     def _managed_adapter_path(self) -> str:
         builtin = self.BUILTIN_PROFILES.get(self._builtin_name())
-        if not builtin or self.command[0] != builtin["command"][0]:
+        executable = str(self.command[0]).replace(chr(92), "/").rsplit("/", 1)[-1].casefold()
+        if executable.endswith((".exe", ".cmd", ".bat")):
+            executable = executable.rsplit(".", 1)[0]
+        if not builtin or executable != str(builtin["command"][0]).casefold():
             return ""
         path = str(
             Path.home() / ".local" / "share" / "kollab" / "acp-adapters"
-            / builtin["managed_dir"] / "node_modules" / ".bin" / self.command[0]
+            / builtin["managed_dir"] / "node_modules" / ".bin" / builtin["command"][0]
         )
         return path + ".cmd" if _on_windows() else path
 
