@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   including during LiveKit's first three seconds (#3506).
 - The voice lesson in Learn begins with the microphone in the message box in place of commands, and explains how to mute it
   and go on, and how that differs from ending the talk (#2333).
+- The Connect Learn topic now shows an updated network poster that matches the current interface (#2305).
 - Without a connection, the phone app says whether the phone has no internet, the relay does not answer, or the computer is offline. When kollabor.ai does not answer, it links to the new status page, https://kollaborai.github.io/status/ (#2173)
 - In the phone app, the agent who did something last is at the top of its project (#2169)
 
@@ -70,7 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show successful and failed tool counts separately in collapsed chat groups. (#3900)
 - Reduce worker startup context by omitting repeated agent skill catalogs (#3899)
 - Reject profile output token limits below 1 during whole-profile validation (#3897)
-- Use This Computer's Network now works from any chat in the folder.
+- Use This Computer's Network now works from any chat in the folder (#3888).
 - Improve ACP executable lookup for desktop launches and avoid repeatedly forcing discovery during first-provider setup. (#3885)
 - Empty file read pages no longer show a reversed line range. (#3879)
 - Keep the provider connection description visible when installation details appear on a phone. (#3876)
