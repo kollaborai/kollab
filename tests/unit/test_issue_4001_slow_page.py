@@ -29,18 +29,27 @@ def shots():
 class Item:
     """One element. It is not there until somebody waits for it long enough, and not before what opens it is clicked."""
 
-    def __init__(self, page, name):
-        self.page, self.name = page, name
-        self.first = self.last = self
+    def __init__(self, page, name, index=None):
+        self.page, self.name, self.index = page, name, index
 
-    def nth(self, _index):
-        return self
+    @property
+    def first(self):
+        return self.nth(0)
+
+    @property
+    def last(self):
+        return self.nth(1 if self.name == r"checkout\.py" else 0)
+
+    def nth(self, index):
+        return Item(self.page, self.name, index)
 
     def get_by_role(self, _role, *, name, exact=False):
         return self.page.item(name)
 
     def count(self):
-        return int(self.name in self.page.there)
+        if self.index is None:
+            return int(any(name == self.name for name, _index in self.page.there))
+        return int((self.name, self.index) in self.page.there)
 
     is_visible = count
 
@@ -51,10 +60,11 @@ class Item:
         opener = self.page.opened_by.get(self.name)
         if timeout < SLOWEST or (opener and opener not in self.page.clicked):
             raise TimeoutError(self.name)
-        self.page.there.add(self.name)
+        self.page.there.add((self.name, 0 if self.index is None else self.index))
 
     def click(self, *, timeout=30_000):
-        if self.name not in self.page.there:
+        index = 0 if self.index is None else self.index
+        if (self.name, index) not in self.page.there:
             self.wait_for(state="visible", timeout=timeout)
         self.page.clicked.append(self.name)
 
@@ -91,7 +101,7 @@ def test_the_file_cards_open_on_a_slow_page(shots):
     page = SlowPage({r"cart\.py": group, r"checkout\.py": group})
     first, checkout = shots.open_file_cards(page)
     assert page.clicked == [group]
-    assert first.count() and checkout.count()
+    assert first.count() and checkout.nth(1).count()
 
 
 def test_a_chat_without_the_review_still_stops_the_run(shots):
