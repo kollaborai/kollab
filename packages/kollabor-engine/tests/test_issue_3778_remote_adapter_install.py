@@ -5,7 +5,6 @@ import threading
 
 import pytest
 from fastapi import HTTPException
-
 from kollabor_engine import agent_settings_operations as operations
 from kollabor_engine.routes import profiles
 
@@ -86,3 +85,22 @@ async def test_authorization_and_invalid_keys(monkeypatch):
                 await call(operation, {"adapter": adapter})
             assert invalid.value.status_code == 400
     assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_idle_and_unexpected_failure(monkeypatch):
+    monkeypatch.setattr(operations, "remote_edits_allowed", lambda: True)
+    monkeypatch.setattr(operations, "_adapter_install_states", {})
+    assert await call("adapter_install_state", {"adapter": "codex-cli"}) == {"state": "idle", "message": ""}
+
+    def install(adapter):
+        raise RuntimeError("unexpected failure")
+
+    monkeypatch.setattr(profiles, "_run_acp_install", install)
+    before = asyncio.all_tasks()
+    results = await asyncio.gather(*(call("adapter_install", {"adapter": "codex-cli"}) for _ in range(2)))
+    assert [result["state"] for result in results] == ["installing", "installing"]
+    await finish_new_tasks(before)
+    result = await call("adapter_install_state", {"adapter": "codex-cli"})
+    assert result["state"] == "failed"
+    assert result["message"]
