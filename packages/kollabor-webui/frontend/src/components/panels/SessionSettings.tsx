@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { TickCircleFilled, RefreshFilled } from "@aliimam/icons";
 import type { EngineApi, ModelChoice, Profile, Session, SessionState } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,19 @@ import { useRoleBundles } from "@/hooks/use-role-bundles";
 import { VersionsSection } from "./VersionsSection";
 import { ModelPicker } from "@/components/shell/ModelPicker";
 import { applyModelChoice, PickError } from "@/components/shell/model-choice";
+
+function daemonLifetime(start: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - start) / 60000));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const parts = [days ? `${days} d` : "", hours ? `${hours} h` : "", `${minutes % 60} min`].filter(Boolean);
+  const date = new Intl.DateTimeFormat(undefined, {
+    dateStyle: "long", timeStyle: "short",
+  }).format(start);
+  const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
+    .formatToParts(start).find((part) => part.type === "timeZoneName")?.value || "";
+  return `Running since ${date} ${zone} (${parts.join(" ")})`;
+}
 
 /**
  * The Session tab: profile / model / effort overrides for this daemon only.
@@ -36,6 +49,9 @@ export function SessionSettings({
   const bundles = useRoleBundles(api, session.workspace || "", !session.device);
   const [settings, setSettings] = useState<SessionState | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
+  const [daemonStart, setDaemonStart] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const request = useRef(0);
   const [applyBusy, setApplyBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(
     null,
@@ -62,22 +78,41 @@ export function SessionSettings({
     settings?.system?.cwd || session.workspace || "current project",
   );
   const loadSettings = useCallback(async () => {
+    const current = ++request.current;
     setSettingsBusy(true);
+    setSettings(null);
+    setDaemonStart(null);
     try {
-      setSettings(await api.getSessionState(session.session_id));
+      const state = await api.getSessionState(session.session_id);
+      if (current !== request.current) return;
+      const received = Date.now();
+      const uptime = state.system?.daemon_uptime_seconds;
+      setNow(received);
+      setDaemonStart(typeof uptime === "number" && Number.isFinite(uptime) && uptime > 0
+        && Number.isFinite(received - uptime * 1000) && Math.abs(received - uptime * 1000) <= 8640000000000000
+        ? received - uptime * 1000 : null);
+      setSettings(state);
     } catch (error) {
+      if (current !== request.current) return;
       setMessage({
         ok: false,
         text: error instanceof Error ? error.message : String(error),
       });
     } finally {
-      setSettingsBusy(false);
+      if (current === request.current) setSettingsBusy(false);
     }
   }, [api, session.session_id]);
 
   useEffect(() => {
     void loadSettings();
+    return () => { request.current += 1; };
   }, [loadSettings]);
+
+  useEffect(() => {
+    if (daemonStart === null) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 60000);
+    return () => window.clearInterval(timer);
+  }, [daemonStart]);
 
   const apply = async (choice: ModelChoice) => {
     setApplyBusy(true);
@@ -163,6 +198,9 @@ export function SessionSettings({
                   settings.system?.daemon_pid || session.daemon_pid || "—",
                 )}{" "}
                 · {String(settings.system?.git_branch || "No Git Branch")}
+              </span>
+              <span className="text-muted-foreground break-words">
+                Background process: {daemonStart === null ? "Start time not available" : daemonLifetime(daemonStart, now)}
               </span>
               <span className="text-muted-foreground break-words">
                 Hub{" "}
