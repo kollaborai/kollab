@@ -116,7 +116,7 @@ import {
   type Profile,
   type Session,
 } from "./api";
-import { applyModelChoice, pickLabel, runningKey, stateAfterPick } from "@/components/shell/model-choice";
+import { applyModelChoice, pickErrorCode, pickLabel, runningKey, stateAfterPick } from "@/components/shell/model-choice";
 import { NoticeAction, NoticeBar } from "@/components/shell/NoticeBar";
 import { setPluginHost, startPluginRuntime } from "@/plugins/loader";
 import { pluginRegistry, usePlugins, type PluginsSnapshot } from "@/plugins/registry";
@@ -739,6 +739,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     sessionId: string;
     pick: ModelChoice;
     reason: string;
+    code?: string;
     /** What the chat ran when the notice was raised (`runningKey`): the notice describes that. */
     ran: string;
     retrying: boolean;
@@ -1461,6 +1462,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             sessionId: session.session_id,
             pick,
             reason: errorText(reason),
+            code: pickErrorCode(reason),
             ran: runningKey(stateAfterPick(reason, session)),
             retrying: false,
             remember: keptByHand,
@@ -1793,7 +1795,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       // notice, raised for another chat, is left alone.
       setPickFailure((current) =>
         current === trying
-          ? { ...failed, reason: errorText(reason), ran: runningKey(stateAfterPick(reason, session)), retrying: false }
+          ? { ...failed, reason: errorText(reason), code: pickErrorCode(reason), ran: runningKey(stateAfterPick(reason, session)), retrying: false }
           : current,
       );
       void loadSessions(); // what runs may have changed
@@ -2059,9 +2061,14 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             <NoticeBar
               urgent
               actions={
-                <NoticeAction disabled={pickFailure.retrying} onClick={() => void retryPick()}>
-                  {pickFailure.retrying ? "Trying…" : "Try Again"}
-                </NoticeAction>
+                <>
+                  <NoticeAction disabled={pickFailure.retrying} onClick={() => void retryPick()}>
+                    {pickFailure.retrying ? "Trying…" : "Try Again"}
+                  </NoticeAction>
+                  {pickFailure.code === "adapter_not_found" ? (
+                    <NoticeAction onClick={() => openSettings({ tab: "providers" })}>Open Providers</NoticeAction>
+                  ) : null}
+                </>
               }
               onDismiss={() => setPickFailure(null)}
             >
