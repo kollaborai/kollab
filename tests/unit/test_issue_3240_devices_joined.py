@@ -83,9 +83,10 @@ async def test_count_failure_does_not_lose_receipt(relay_client, monkeypatch, ca
 
 
 @pytest.mark.asyncio
-async def test_redis_workers_share_counts_and_survive_backend_recreation(tmp_path):
+async def test_redis_workers_share_counts_and_survive_backend_recreation():
     import asyncio
     import shutil
+    import tempfile
 
     from plugins.hub.relay_backend import RedisRelayBackend, RelayLimits
 
@@ -93,7 +94,8 @@ async def test_redis_workers_share_counts_and_survive_backend_recreation(tmp_pat
     server = shutil.which('redis-server')
     if not server:
         pytest.skip('redis-server is unavailable')
-    socket_path = str(tmp_path / 'redis.sock')
+    redis_dir = tempfile.mkdtemp(prefix='kollab-redis-', dir='/tmp')
+    socket_path = f'{redis_dir}/redis.sock'
     process = await asyncio.create_subprocess_exec(
         server, '--port', '0', '--unixsocket', socket_path, '--save', '',
         '--appendonly', 'no', stdout=asyncio.subprocess.PIPE,
@@ -125,5 +127,7 @@ async def test_redis_workers_share_counts_and_survive_backend_recreation(tmp_pat
         assert await client.hgetall('kollab:relay:joined') == {day: '2'}
     finally:
         await client.aclose()
-        process.terminate()
+        if process.returncode is None:
+            process.terminate()
         await process.wait()
+        shutil.rmtree(redis_dir, ignore_errors=True)
