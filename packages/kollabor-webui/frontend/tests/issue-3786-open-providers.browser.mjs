@@ -12,7 +12,7 @@ const { server, baseUrl } = await openVite();
 let browser;
 try {
   browser = await launchAcceptanceBrowser();
-  for (const width of [1440, 820, 390]) for (const theme of ["light", "dark"]) {
+  {
     const fixtures = makeFixtures();
     const respond = fixtures.respond;
     let failures = 2;
@@ -23,7 +23,7 @@ try {
       }
       return respond(route);
     };
-    const view = await openPage(browser, baseUrl, fixtures, { viewport: { width, height: 900 } });
+    const view = await openPage(browser, baseUrl, fixtures, { viewport: { width: 1440, height: 900 } });
     const { page } = view;
     await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await page.getByTestId("new-session-options").click();
@@ -35,14 +35,30 @@ try {
     await notice.getByRole("button", { name: "Try Again", exact: true }).click();
     await notice.getByRole("button", { name: "Trying…", exact: true }).waitFor({ state: "hidden" });
     await notice.getByRole("button", { name: "Open Providers", exact: true }).waitFor({ state: "visible" });
-    await page.evaluate((mode) => document.documentElement.classList.toggle("dark", mode === "dark"), theme);
-    await page.screenshot({ path: path.join(output, `issue-3786-${width}-${theme}.png`), animations: "disabled" });
+    for (const width of [1440, 820, 390]) for (const theme of ["light", "dark"]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate((mode) => document.documentElement.classList.toggle("dark", mode === "dark"), theme);
+      await notice.getByRole("button", { name: "Open Providers", exact: true }).waitFor({ state: "visible" });
+      await page.screenshot({ path: path.join(output, `issue-3786-${width}-${theme}.png`), animations: "disabled" });
+    }
     await notice.getByRole("button", { name: "Open Providers", exact: true }).click();
     await page.getByRole("tabpanel", { name: "Providers", exact: true }).waitFor({ state: "visible" });
     assert.deepEqual(view.pageErrors, []);
     await view.context.close();
   }
-  console.log("Issue 3786 browser proof passed: six screenshots");
+  const ordinary = await openPage(browser, baseUrl, makeFixtures({ pickFails: 1 }));
+  await ordinary.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+  await ordinary.page.getByTestId("new-session-options").click();
+  await ordinary.page.locator("#new-session-model").click();
+  await pickModel(ordinary.page, "review", /claude-haiku/);
+  await ordinary.page.getByRole("button", { name: "Start Session", exact: true }).last().click();
+  const otherNotice = ordinary.page.getByRole("alert").filter({ hasText: "Couldn't switch to claude-haiku" });
+  await otherNotice.getByRole("button", { name: "Try Again", exact: true }).waitFor({ state: "visible", timeout: 60_000 });
+  assert.equal(await otherNotice.getByRole("button", { name: "Open Providers", exact: true }).count(), 0);
+  await otherNotice.getByRole("button", { name: "Try Again", exact: true }).click();
+  await otherNotice.waitFor({ state: "hidden" });
+  await ordinary.context.close();
+  console.log("Issue 3786 browser proof passed: six screenshots and ordinary failure");
 } finally {
   await browser?.close();
   await server.close();
