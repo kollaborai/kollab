@@ -492,11 +492,21 @@ class LoadoutListAltView(AltView):
             removed = []
         self._delete_armed = None
         self._delete_provider_armed = False
+        failed_scopes = getattr(self._profile_manager, "provider_removal_failed_scopes", [])
+        if failed_scopes and not removed:
+            self._note = (
+                f"could not remove the {_provider_display(provider)} provider "
+                f"{' and '.join(failed_scopes)}. Try again."
+            )
+            self._refresh()
+            return
         if not removed:
             self._note = f"could not remove the {_provider_display(provider)} provider."
             return
         switch_warning = ""
-        if active_provider.lower() == provider.lower():
+        if (active_provider.lower() == provider.lower() and active
+                and active.name in removed
+                and self._profile_manager.get_profile(active.name) is None):
             get_service = getattr(self._event_bus, "get_service", None)
             llm_service = get_service("llm_service") if callable(get_service) else None
             switch_profile = getattr(llm_service, "switch_profile", None)
@@ -514,6 +524,13 @@ class LoadoutListAltView(AltView):
                     )
             if not switched:
                 switch_warning = " active session may need restart to finish switching."
+        if failed_scopes:
+            self._note = (
+                f"could not remove the {_provider_display(provider)} provider "
+                f"{' and '.join(failed_scopes)}. Try again.{switch_warning}"
+            )
+            self._refresh()
+            return
         self._note = (
             f"removed {_provider_display(provider)} provider profiles: {', '.join(removed)}."
             f"{switch_warning}"
