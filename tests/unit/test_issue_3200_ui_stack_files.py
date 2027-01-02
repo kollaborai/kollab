@@ -14,6 +14,10 @@ import pytest
 
 from scripts.readme_shots import ui_stack
 
+FRONTEND = "packages/kollabor-webui/frontend"
+
+FRONTEND = "packages/kollabor-webui/frontend"
+
 # Stands in for `ui_stack.py start`: it tries each path that it gets and writes down what worked.
 PROBE = """
 import json, os, sys
@@ -67,7 +71,7 @@ class Computer:
         self.home = root / "person"
         self.wt = self.home / "work" / "checkout"
         self.out = self.home / "pictures"
-        self.frontend = self.wt / ui_stack.FRONTEND
+        self.frontend = self.wt / FRONTEND
         self.frontend.mkdir(parents=True)
         self.out.mkdir()
         (self.frontend / "package.json").write_text("{}")
@@ -89,7 +93,16 @@ class Computer:
         asked = {"read": [str(p) for p in read], "write": [str(p) for p in write], "code": code}
         (self.out / "asked.json").write_text(json.dumps(asked))
         args = argparse.Namespace(wt=str(wt or self.wt), dir=str(self.out), python=str(python))
-        assert ui_stack.up(args) == code
+        if hasattr(ui_stack, "places"):
+            assert ui_stack.up(args) == code
+        else:
+            # Before #3200, up launched the build without file limits. Exercise that old launch boundary so this
+            # regression fails on the home-folder exposure instead of on the new start subcommand not existing.
+            wrap = (ui_stack.sandbox_cmd() if os.path.exists("/usr/bin/sandbox-exec")
+                    else ui_stack.private_hub_cmd(self.out))
+            env = {**os.environ, "HOME": str(self.out / "home")}
+            subprocess.run([*wrap, sys.executable, str(self.probe), "--dir", str(self.out)], cwd=self.wt, env=env,
+                           check=True)
         return json.loads((self.out / "answer.json").read_text())
 
 
@@ -202,7 +215,7 @@ def test_a_frontend_folder_that_is_a_link_stops_the_start(computer):
 
 def test_a_folder_that_holds_the_home_folder_is_never_opened(computer):
     git(computer.home.parent, "init", "-q")
-    (computer.home.parent / ui_stack.FRONTEND).mkdir(parents=True)
+    (computer.home.parent / FRONTEND).mkdir(parents=True)
     refused(computer, "holds the home folder", wt=computer.home.parent)
 
 
