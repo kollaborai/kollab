@@ -259,6 +259,18 @@ class TaskCard:
         return cls(**filtered)
 
 
+# Stands in ``read_errors`` for the whole folder when its files cannot be listed (#912).
+TASK_FOLDER = "(task folder)"
+
+
+def unreadable_tasks_text(read_errors: List[str]) -> str:
+    """Say what could not be read. It names no path."""
+    if TASK_FOLDER in read_errors:
+        return "the task folder could not be read."
+    count = len(set(read_errors))
+    return f"{count} task {'card' if count == 1 else 'cards'} could not be read."
+
+
 class TaskLedger:
     """Manages TaskCards on disk. Survives any crash or compaction."""
 
@@ -280,17 +292,26 @@ class TaskLedger:
     def _pending_replies_path(self) -> Path:
         return self._tasks_dir / "_pending_replies.json"
 
-    def _task_files(self):
-        """Yield task cards, excluding control and dispatch envelopes."""
+    def _task_files(self, read_errors: Optional[List[str]] = None) -> List[Path]:
+        """List task cards, excluding control and dispatch envelopes."""
         control_names = {
             self._pending_replies_path().name,
             self._dispatches_path().name,
         }
-        return (
-            path
-            for path in self._tasks_dir.glob("*.json")
-            if path.name not in control_names
-        )
+        try:
+            names = os.listdir(self._tasks_dir)
+        except FileNotFoundError:
+            return []
+        except OSError as e:
+            logger.warning("Failed to list the tasks in %s: %s", self._tasks_dir, e)
+            if read_errors is not None:
+                read_errors.append(TASK_FOLDER)
+            return []
+        return [
+            self._tasks_dir / name
+            for name in names
+            if name.endswith(".json") and name not in control_names
+        ]
 
     @contextmanager
     def _file_lock(self, path: Path):
@@ -729,12 +750,12 @@ class TaskLedger:
         read_errors: Optional[List[str]] = None,
     ) -> Optional[TaskCard]:
         path = self._task_path(task_id)
-        if not path.exists():
-            return None
         try:
             return TaskCard.from_dict(
                 self._load_json_object(path, for_mutation=for_mutation)
             )
+        except FileNotFoundError:
+            return None
         except Exception as e:
             logger.warning(
                 "Failed to load task %s from %s%s: %s",
@@ -966,7 +987,7 @@ class TaskLedger:
     ) -> List[TaskCard]:
         """Get active tasks; append unreadable card IDs to ``read_errors``."""
         result = []
-        for f in self._task_files():
+        for f in self._task_files(read_errors):
             card = self._load(f.stem, read_errors=read_errors)
             if (
                 card
@@ -994,7 +1015,7 @@ class TaskLedger:
     ) -> List[TaskCard]:
         """Get readable task cards; append unreadable card IDs when requested."""
         result = []
-        for f in self._task_files():
+        for f in self._task_files(read_errors):
             card = self._load(f.stem, read_errors=read_errors)
             if card and (status is None or card.status == status):
                 result.append(card)
