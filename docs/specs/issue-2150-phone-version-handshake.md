@@ -37,15 +37,15 @@ Priority score = 3 × 3 × 2 / (3 + 1) = 4.5.
 
 - A compatible phone and computer continue to the app without a version screen.
 - If the computer API is below the app minimum, the phone shows the computer's
-  version, the minimum supported computer version, and a selectable update
-  command.
+  version, the minimum supported computer version, and where to update: Update
+  Now in Kollab on the computer. It names no command.
 - If the computer requires a newer phone API, the phone shows the App Store
   instruction and opens the platform's store listing or the support fallback.
 - The first handshake carries the only new request and response data. It adds no
   follow-up requests or polling; the version fields and feature list are well
   under 1 KiB combined.
 - Both screens use the loader's existing status screen, readable text, and
-  minimum 44 px buttons. The update command remains selectable on touch screens.
+  minimum 44 px buttons.
 
 ## Surfaces
 
@@ -53,8 +53,8 @@ Priority score = 3 × 3 × 2 / (3 + 1) = 4.5.
   states; compatible peers proceed to the existing app. The normal desktop Web
   UI is unchanged.
 - **TUI:** N/A: this contract only affects PhoneLink.
-- **CLI and slash commands:** The mismatch copy points to the existing `/upgrade`
-  command; no command behavior changes.
+- **CLI and slash commands:** N/A: the phone screen names no command, and no
+  command behavior changes.
 - **Desktop and mobile wrappers:** The bundled iOS and Android app shows the same
   loader states and opens the platform store URL through its existing external
   link handling.
@@ -66,10 +66,11 @@ Priority score = 3 × 3 × 2 / (3 + 1) = 4.5.
 
 Computer too old:
 
-> Your computer runs Kollab `<kollab_version>`. Update it to `<MIN_HOST_VERSION>`
-> or later to use this app.
+> Your computer runs Kollab `<kollab_version>`. This app needs
+> `<MIN_HOST_VERSION>` or later. Open Kollab on your computer and press Update
+> Now, then try again.
 
-The screen shows `/upgrade` as a selectable, copyable code line.
+Below it is the button **Try Again**.
 
 App too old:
 
@@ -83,14 +84,15 @@ listing; while the listing ID is empty it opens Kollab support.
 The engine's `phone_session` reply adds `api_version` (integer, initially 1),
 `min_client_api` (integer, initially 1), `kollab_version` (the running engine
 version), and `features` (a list of optional feature names, initially empty).
-The app hello sends `api_version` 1 and `min_host_api` 0. A missing host
+The app hello sends `api_version` 1 and `min_host_api` 1. A missing host
 `api_version` means API 0; a missing phone `api_version` means API 1 for the
 already shipped store app. The engine refuses a phone API below
 `min_client_api` with a stable `app_too_old` result before creating a session.
 
 The pure app gate returns compatible, host-too-old, or app-too-old. Feature
-checks consult only the host's advertised `features` list. Initially the app
-requires host API 0 and the engine requires client API 1.
+checks consult only the host's advertised `features` list. The app requires host
+API 1, which Kollab 0.33.0 was the first to send, and the engine requires client
+API 1.
 
 ## Configuration
 
@@ -114,11 +116,11 @@ session keys or an active PhoneLink session.
 
 - If both peers meet their minimum API, then the phone opens normally.
 - If the host API is below `min_host_api`, then the phone shows the host version,
-  minimum host release, and `/upgrade`.
+  minimum host release, the sentence about Update Now, and **Try Again**.
 - If the app API is below `min_client_api`, then the host returns the stable
   refusal result and the phone shows the App Store update action.
-- If an older host has no version fields, then it is API 0 and remains
-  compatible with this app's API-0 minimum.
+- If an older host has no version fields, then it is API 0 and the phone shows
+  the computer-too-old screen.
 - If a host does not advertise an optional feature, then the phone's feature
   check returns false and that feature can stay hidden.
 
@@ -138,7 +140,10 @@ session keys or an active PhoneLink session.
 
 - The initial app API is 1, minimum host API is 0, engine API is 1, and minimum
   client API is 1. Decided in the #2150 writer brief to keep the current and
-  already shipped app working.
+  already shipped app working. The minimum host API is 1 since the store app
+  needs the handshake itself.
+- The computer-too-old screen names no command, because people on a phone may
+  never open a terminal. Decided in #3413.
 - The host accepts the last three app API versions. Decided in the #2150 writer
   brief as the release policy.
 - The current App Store product ID is unknown, so the iOS ID stays empty and the
