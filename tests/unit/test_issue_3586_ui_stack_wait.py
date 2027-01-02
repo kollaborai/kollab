@@ -27,6 +27,9 @@ def boot(tmp_path, monkeypatch):
     stopped = []
 
     def built(cmd, **_):
+        if "start" in cmd:  # `up` runs the rest of itself inside the file limits
+            args = argparse.Namespace(wt=cmd[-5], dir=cmd[-3], python=cmd[-1])
+            return subprocess.CompletedProcess(cmd, ui_stack.start(args))
         dist = Path(cmd[-1])
         dist.mkdir()
         (dist / "index.html").write_text("<head></head>")
@@ -67,8 +70,9 @@ def boot(tmp_path, monkeypatch):
     manifest.parent.mkdir(parents=True)
     manifest.write_text('{"version": "1.0.0"}\n')
     monkeypatch.setattr(ui_stack.subprocess, "run", built)
-    monkeypatch.setattr(ui_stack, "private_hub_cmd", lambda _: [])
-    monkeypatch.setattr(ui_stack, "sandbox_cmd", lambda: [])
+    monkeypatch.setattr(ui_stack, "places", lambda *_: [])
+    monkeypatch.setattr(ui_stack, "private_hub_cmd", lambda *_, **__: [])
+    monkeypatch.setattr(ui_stack, "sandbox_cmd", lambda **_: [])
     monkeypatch.setattr(ui_stack, "node_folder", lambda: "/usr/bin")
     monkeypatch.setattr(ui_stack, "match_bundle_version", lambda _: None)
     ports = iter((7500, 8200))
