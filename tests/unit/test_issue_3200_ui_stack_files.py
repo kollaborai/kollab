@@ -252,7 +252,7 @@ def test_temp_files_use_the_output_folder_when_tmpdir_is_inside_home(computer, m
 
 @needs_limits
 def test_a_python_entry_link_inside_home_starts(computer):
-    entry = computer.home / "bin" / "python"
+    entry = computer.home / "bin" / "python3"  # on a Mac, /usr/bin/python3 starts the tool that its own name asks for
     entry.parent.mkdir()
     entry.symlink_to("/usr/bin/python3")
 
