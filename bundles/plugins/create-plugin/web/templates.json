@@ -1,0 +1,45 @@
+{
+  "themes": [
+    {"id": "paper", "name": "Plain"},
+    {"id": "lagoon", "name": "Teal"},
+    {"id": "orchid", "name": "Violet"},
+    {"id": "citrus", "name": "Amber"}
+  ],
+  "templates": [
+    {"id": "story-studio", "name": "Story Studio", "description": "A calm desk for canon, scenes and continuity.", "defaultTheme": "paper",
+      "pages": [
+        {"id": "story-overview", "label": "Overview", "grid": "triad", "panels": [
+          {"id": "story-atlas", "title": "Story Atlas", "zone": "left", "summary": "Characters, places, promises and threads in one tidy reference.", "instruction": "Keep canon easy to scan. Suggest links and gaps; never edit manuscript prose."},
+          {"id": "scene-desk", "title": "Scene Desk", "zone": "main", "summary": "A clear place to plan the next scene and its dramatic turn.", "instruction": "Help me shape the scene goal, obstacle and change. The author owns all prose."},
+          {"id": "continuity-watch", "title": "Continuity Watch", "zone": "right", "summary": "Carry forward unresolved details and callbacks.", "instruction": "Find continuity questions and cite the supplied source; do not invent facts."}
+        ]}
+      ]
+    },
+    {"id": "project-hub", "name": "Project Hub", "description": "Keep milestones, decisions and next steps together.", "defaultTheme": "lagoon",
+      "pages": [
+        {"id": "project-overview", "label": "Overview", "grid": "triad", "panels": [
+          {"id": "project-map", "title": "Project Map", "zone": "left", "summary": "A small, useful index of the work in flight.", "instruction": "Summarize only the project information I provide."},
+          {"id": "milestone-board", "title": "Milestone Board", "zone": "main", "summary": "Milestones, owners and the next concrete decision.", "instruction": "Turn the supplied goals into reviewable milestones. Flag missing owners."},
+          {"id": "project-signals", "title": "Signals", "zone": "right", "summary": "A concise pulse on risks, dependencies and progress.", "instruction": "Show evidence-backed status. Never claim an action happened without an acknowledgement."}
+        ]}
+      ]
+    },
+    {"id": "research-desk", "name": "Research Desk", "description": "Collect sources, questions and findings without losing the trail.", "defaultTheme": "orchid",
+      "pages": [
+        {"id": "research-overview", "label": "Overview", "grid": "split", "panels": [
+          {"id": "source-shelf", "title": "Source Shelf", "zone": "left", "summary": "Keep source notes close to the question they support.", "instruction": "Use only provided or approved sources, and keep attribution attached."},
+          {"id": "research-brief", "title": "Research Brief", "zone": "main", "summary": "Frame the question, evidence, open gaps and next probe.", "instruction": "Separate findings from assumptions and name unresolved questions."}
+        ]}
+      ]
+    },
+    {"id": "launch-board", "name": "Launch Board", "description": "A clean command center for launch work and decisions.", "defaultTheme": "citrus",
+      "pages": [
+        {"id": "launch-overview", "label": "Overview", "grid": "triad", "panels": [
+          {"id": "launch-checklist", "title": "Launch Checklist", "zone": "left", "summary": "The next few actions, in the order they unlock work.", "instruction": "Keep tasks specific and preserve the human approval gates."},
+          {"id": "launch-story", "title": "Product Story", "zone": "main", "summary": "The customer, promise and proof behind the launch.", "instruction": "Use the approved positioning and make unsupported claims visible."},
+          {"id": "launch-watch", "title": "Watch List", "zone": "right", "summary": "Dependencies, risks and things that need a decision.", "instruction": "Surface blockers clearly; do not silently mark them resolved."}
+        ]}
+      ]
+    }
+  ]
+}

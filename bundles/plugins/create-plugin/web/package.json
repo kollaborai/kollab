@@ -1,0 +1,21 @@
+{
+  "name": "manucraft-create-plugin-candidate",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "vite build",
+    "dev": "vite build --watch"
+  },
+  "dependencies": {
+    "@json-render/core": "0.24.0",
+    "@json-render/react": "0.24.0",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.4.4"
+  }
+}

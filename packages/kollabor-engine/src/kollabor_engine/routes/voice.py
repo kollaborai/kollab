@@ -28,6 +28,7 @@ from ..voice_types import (
 
 router = APIRouter(tags=["voice"])
 
+MAX_DICTATION_BYTES = 65 * 32_000  # the page stops after a minute
 MAX_SOUND_BYTES = 64 * 1024  # two seconds of a reading; the page sends half a second at a time
 
 
@@ -297,6 +298,16 @@ async def cancel_voiceprint(request: Request):
 async def forget_voiceprint(request: Request):
     async def run():
         return JSONResponse(await _page(request).forget())
+
+    return await _guard(run)
+
+
+@router.post("/voice/dictation")
+async def dictate(request: Request):
+    """The words in what the person said into a text field. The page records it with its own microphone."""
+
+    async def run():
+        return JSONResponse(await _page(request).dictate(await _body(request, MAX_DICTATION_BYTES)))
 
     return await _guard(run)
 

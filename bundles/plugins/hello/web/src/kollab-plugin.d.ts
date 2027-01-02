@@ -129,11 +129,15 @@ export type PluginInventoryResponse = {
   server_time?: number;
 };
 
-/** The open chat, as a plugin view receives it. */
+/** The open chat, as a plugin view or page receives it. */
 export type PluginSession = { session_id: string; workspace: string; name?: string; identity?: string };
 
-/** What every plugin `render` component receives (`session` only inside a view). */
-export type PluginRenderProps = { k: PluginApi; session?: PluginSession };
+/** What every plugin `render` component receives (`session` inside a view, and on a page while a chat is open). */
+export type AgentHandoff = (text: string) => Promise<"sent" | "cancelled">;
+export type WorkspaceRead = (path: string, options?: { body?: unknown; signal?: AbortSignal }) => Promise<unknown>;
+export type WorkspaceReview = (path: "review/start" | "review/answer" | "review/apply" | "review/cancel", options: { body: Record<string, unknown>; signal?: AbortSignal }) => Promise<unknown | null>;
+export type WorkspaceDraft = (path: "draft/base" | "draft/open" | "draft/revisions" | "draft/start" | "draft/save" | "draft/restore", options: { body: unknown; signal?: AbortSignal }) => Promise<unknown>;
+export type PluginRenderProps = { k: PluginApi; session?: PluginSession; handoffToAgent?: AgentHandoff; workspaceRead?: WorkspaceRead; workspaceDraft?: WorkspaceDraft; workspaceReview?: WorkspaceReview; reportDraftDirty?: (dirty: boolean) => boolean };
 export type PluginComponent = ComponentType<PluginRenderProps>;
 export type PluginTab = { id: string; label: string; render: PluginComponent };
 
@@ -209,6 +213,8 @@ export type PluginApi = {
   copy(text: string): Promise<boolean>;
   /** A notice that leaves by itself after a few seconds. */
   toast(text: string): void;
+  /** A microphone for a text field. The person presses it and talks; `onText` gets the words, and the plugin gets no sound. */
+  Dictate: ComponentType<{ field: string; onText: (text: string) => void; disabled?: boolean; onBusy?: (busy: boolean) => void }>;
   ui: typeof ui;
 };
 

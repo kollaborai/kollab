@@ -664,7 +664,8 @@ export type LoaderDeps = {
   list(): Promise<PluginInventoryResponse>;
   importModule(url: string): Promise<unknown>;
   fetchText(url: string, options?: { signal?: AbortSignal }): Promise<string>;
-  addStyle?(id: string, href: string): () => void;
+  /** Returns the removal. `ready` settles once the stylesheet has loaded or failed. */
+  addStyle?(id: string, href: string): (() => void) & { ready?: Promise<void> };
   api: Pick<PluginApiDeps, "request" | "stream">;
   timeoutMs?: number;
   /** False lists the plugins but imports and styles none of them (PhoneLink). Defaults to true. */
@@ -786,11 +787,17 @@ export function createPluginLoader(registry: PluginRegistry, deps: LoaderDeps) {
     });
     const settled = Promise.race([work, limit])
       .then(
-        () => {
+        async () => {
           if (!current(entry.id, token)) return;
-          live = true;
           const style = deps.addStyle ? assetUrl(entry, "style") : null;
-          if (style) unstyle = deps.addStyle!(entry.id, style);
+          if (style) {
+            const added = deps.addStyle!(entry.id, style);
+            unstyle = added;
+            // Shown before its stylesheet, a page is raw text. The wait has the same limit as the code.
+            if (added.ready) await Promise.race([added.ready, new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
+            if (!current(entry.id, token)) return;
+          }
+          live = true;
           registry.update(entry.id, (record) => ({ ...record, status: "ready", error: null, k, contributions: staged }));
         },
         (error: unknown) => {
@@ -947,8 +954,11 @@ export function startPluginRuntime(
       link.href = href;
       // Not `data-plugin`: that attribute marks only the mount plugin CSS scopes to.
       link.dataset.pluginStyle = id;
+      const ready = new Promise<void>((resolve) => {
+        link.onload = link.onerror = () => resolve();
+      });
       document.head.append(link);
-      return () => link.remove();
+      return Object.assign(() => link.remove(), { ready });
     },
     api: {
       request: (path, init) => api.request(path, init),

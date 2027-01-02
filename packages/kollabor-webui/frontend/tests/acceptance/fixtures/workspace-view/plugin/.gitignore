@@ -1,0 +1,4 @@
+# These two tiny hand-authored module/style fixtures are intentionally source-controlled.
+!web/dist/
+!web/dist/index.js
+!web/dist/index.css

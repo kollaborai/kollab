@@ -52,6 +52,27 @@ while its agent runs are active; cancel those runs first. Removing a plugin with
 `kollab plugin remove <id> --purge` also deletes its data folder after confirmation.
 Use `kollab plugin list` to see the terminal list.
 
+## Make your own plugin
+
+Create Plugin comes with Kollab and is off at first. Open **Settings → Plugins →
+Create Plugin**, switch it on and choose **Approve and Enable**. Then open the chat
+that works in the folder you want to use, and choose **Create Plugin** in the menu on
+the right.
+
+1. Pick a template. An agent starts to fill its panels.
+2. Drag the **Panel** icon to where you want a panel, and write in it what it should do, or
+   press **Talk** and say it. Kollab writes it down on your own computer and keeps no sound.
+3. Use the refresh icon on a panel whenever you want new content.
+4. Choose **Make Plugin**, then **Add to Kollab**, and review it like any other plugin.
+   It starts with what its panels show now and with your notes, so look at those before
+   you give the plugin to somebody else.
+5. To change it later, open the plugin and choose **Edit Layout**. Your changes are saved at once.
+
+A panel can list the text files (`.md`, `.markdown`, `.txt`) of that folder, open one in an
+editor, or hold your own notes. Only **Save** changes a file, and Kollab keeps the version
+from before. Filling a panel about a document sends that document, and the start of the
+others in the list, to the model you picked.
+
 ## Give a plugin a secret
 
 After approving a plugin that declares a secret, select it in **Settings →

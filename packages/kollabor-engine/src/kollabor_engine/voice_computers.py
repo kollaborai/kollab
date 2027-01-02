@@ -62,8 +62,8 @@ class FarVoice:
         self.routes: list[tuple[str, str]] = []  # the socket of an agent here, and agent@device there
 
     async def ask(self, what: str, **data: Any) -> dict[str, Any]:
-        if what == "read":
-            data = {"sound": base64.b64encode(adpcm.pack(data["sound"])).decode()}
+        if "sound" in data:
+            data = {**data, "sound": base64.b64encode(adpcm.pack(data["sound"])).decode()}
         elif what == "record":
             await self.awake()
         problem = self._away()

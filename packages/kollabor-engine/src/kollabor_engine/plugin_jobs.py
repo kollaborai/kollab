@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,8 @@ _MAX_PLUGIN_CHANGED_FOLDERS = 256
 _MANIFEST_REVIEW_LIMIT_ERROR = (
     "Plugin review exceeds a display limit; reduce the manifest or changed folders and stage again."
 )
+_MADE_ID = re.compile(r"generated-[a-f0-9]{24}")
+_MADE_CHANGED_ERROR = "This plugin's files changed after it was made. Make it again, then add it."
 
 
 class PluginJobs:
@@ -138,6 +141,37 @@ class PluginJobs:
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=422, detail="Invalid plugin Git source") from exc
         return self._start("install", source)
+
+    def start_made(self, made_id: str, digest: str) -> dict:
+        """Review a plugin that Create Plugin made on this computer, from the folder it was saved in."""
+        data = Path.home() / ".kollab" / "plugin-data" / "create-plugin"
+        parent = data / "generated-plugins"
+        folder = parent / made_id
+        if (
+            not _MADE_ID.fullmatch(made_id)
+            or any(path.is_symlink() for path in (data.parent, data, parent, folder))
+            or not folder.is_dir()
+        ):
+            raise HTTPException(status_code=404, detail="This plugin was not made on this computer")
+        return self._start("install", "Create Plugin", made=folder, made_digest=digest)
+
+    @classmethod
+    def _stage_made(cls, folder: Path, stage: Path, digest: str) -> dict:
+        """Copy the folder, then judge the copy: later changes to the original cannot reach what is installed."""
+        from kollabor.version import get_runtime_version
+        from kollabor_plugins.packages import _MAX_PLUGIN_ARCHIVE_BYTES, files_sha256, validate_manifest
+
+        cls._snapshot(folder)  # refuses links
+        if sum(path.stat().st_size for path in folder.rglob("*") if path.is_file()) > _MAX_PLUGIN_ARCHIVE_BYTES:
+            raise ValueError("Made plugin is too large")
+        shutil.copytree(folder, stage, symlinks=True)
+        if files_sha256(stage) != digest:
+            raise ValueError(_MADE_CHANGED_ERROR)
+        manifest = validate_manifest(stage, get_runtime_version())
+        if manifest["id"] != folder.name:
+            raise ValueError("Made plugin id does not match its folder")
+        # There is no Git commit; the hash of the exact files stands in for it.
+        return {"source": "Create Plugin", "ref": None, "commit": digest, "files_sha256": digest, "manifest": manifest}
 
     def start_update(self, plugin_id: str) -> dict:
         from kollabor_plugins.packages import _ID, _read_registry, parse_git_source
@@ -319,7 +353,18 @@ class PluginJobs:
             if job["action"] == "update":
                 update = {"target_id": job["target_id"], "expected_record": job["expected_record"]}
             async with self.stage_slots:
-                staged, preview = await self._run_staging(job["requested_source"], job["base"] / "package", update)
+                stage = job["base"] / "package"
+                if "made" in job:
+                    copy = asyncio.get_running_loop().run_in_executor(
+                        None, self._stage_made, job["made"], stage, job["made_digest"]
+                    )
+                    try:
+                        staged, preview = await asyncio.shield(copy), {}
+                    except asyncio.CancelledError:
+                        await asyncio.wait({copy})  # cleanup must not race the thread that is still copying
+                        raise
+                else:
+                    staged, preview = await self._run_staging(job["requested_source"], stage, update)
             job.update(preview)
             job["staged"] = staged
             for key in ("commit", "files_sha256", "manifest", "source", "ref"):
@@ -334,8 +379,8 @@ class PluginJobs:
         except Exception as exc:
             logger.warning("Plugin staging failed: %s", type(exc).__name__)
             job["error"] = (
-                _MANIFEST_REVIEW_LIMIT_ERROR
-                if str(exc) == _MANIFEST_REVIEW_LIMIT_ERROR
+                str(exc)
+                if str(exc) in {_MANIFEST_REVIEW_LIMIT_ERROR, _MADE_CHANGED_ERROR}
                 else "Cannot stage plugin source; check the URL, ref, and plugin manifest"
             )
             interrupted = await self._cleanup_staging(job)

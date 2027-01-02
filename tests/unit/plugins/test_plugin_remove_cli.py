@@ -52,3 +52,44 @@ def test_remove_requires_terminal(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="interactive"):
         cli.main(["remove", "hello"])
     assert root.exists() and data.exists()
+
+
+@pytest.mark.parametrize("command",[
+    ["disable","hello"], ["remove","hello","--purge"],
+])
+@pytest.mark.parametrize("lifetime",["cancelled","closed","launch_pending"])
+def test_cli_blocks_destructive_lifecycle_until_retained_identity_exits(tmp_path,monkeypatch,command,lifetime):
+    import psutil
+    from kollabor_config import plugin_runs
+    home,root,data=setup(tmp_path,monkeypatch)
+    # Existing plugin must stay enabled and data intact while the retained daemon lives.
+    registry=home/"plugins.json"
+    registry.write_text(json.dumps({"plugins":{"hello":{"enabled":True}},"dev":{}}))
+    p=data/"run"/"runs.json"
+    row={"run_id":"r","status":"cancelled" if lifetime=="cancelled" else "done",
+         "allow_resume":True,"pid":123,"started_at":4,"spawning":False,
+         "launch_pending":lifetime=="launch_pending"}
+    plugin_runs.add_row(p,row)
+    alive=True
+    class Process:
+        def __init__(self,pid):
+            if not alive: raise psutil.NoSuchProcess(pid)
+        def is_running(self): return True
+        def create_time(self): return 4
+        def status(self): return "sleeping"
+    monkeypatch.setattr(psutil,"Process",Process)
+    monkeypatch.setattr("builtins.input",lambda prompt:"yes")
+    with pytest.raises(ValueError,match="confirmed exit"):
+        cli.main(command)
+    assert root.exists() and (data/"values.json").exists()
+    assert json.loads(registry.read_text())["plugins"]["hello"]["enabled"] is True
+    alive=False
+    if lifetime=="launch_pending":
+        with pytest.raises(ValueError,match="confirmed exit"):
+            cli.main(command)
+        plugin_runs.finish_launch(p,"r")
+    assert cli.main(command)==0
+    if command[0]=="disable":
+        assert root.exists() and not json.loads(registry.read_text())["plugins"]["hello"]["enabled"]
+    else:
+        assert not root.exists() and not data.exists()

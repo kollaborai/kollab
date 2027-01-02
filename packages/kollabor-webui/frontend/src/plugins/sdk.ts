@@ -7,7 +7,7 @@
  * rows kollab draws from the manifest and the code that fills them always agree. Plugin text is drawn as text,
  * never as HTML, and plugin controls are the app's own components (`k.ui`).
  */
-import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
+import { createElement, useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import type { PanelField } from "@/api";
 import { declaredIds, declaredRendererIds, isPluginDeclarationId, isPluginRendererTagName } from "./plugin-declarations";
 import { Button } from "@/components/ui/button";
@@ -33,6 +33,7 @@ import { FieldRenderer } from "@/components/panels/FieldRenderer";
 import { GemAvatar } from "@/components/gems/GemAvatar";
 import { describePluginError, logPluginFailure } from "./plugin-errors";
 import { copyText } from "@/phonelink/copy-link";
+import { Dictate } from "@/voice/dictate";
 import { nextNoticeKey, type Contributions } from "./registry";
 
 /** Where a menu row, a notice button or `k.navigate` goes. */
@@ -111,11 +112,15 @@ export type PluginInventoryResponse = {
   server_time?: number;
 };
 
-/** The open chat, as a plugin view receives it. */
+/** The open chat, as a plugin view or page receives it. */
 export type PluginSession = { session_id: string; workspace: string; name?: string; identity?: string };
 
-/** What every plugin `render` component receives (`session` only inside a view). */
-export type PluginRenderProps = { k: PluginApi; session?: PluginSession };
+/** What every plugin `render` component receives (`session` inside a view, and on a page while a chat is open). */
+export type AgentHandoff = (text: string) => Promise<"sent" | "cancelled">;
+export type WorkspaceRead = (path: string, options?: { body?: unknown; signal?: AbortSignal }) => Promise<unknown>;
+export type WorkspaceReview = (path: "review/start" | "review/answer" | "review/apply" | "review/cancel", options: { body: Record<string, unknown>; signal?: AbortSignal }) => Promise<unknown | null>;
+export type WorkspaceDraft = (path: "draft/base" | "draft/open" | "draft/revisions" | "draft/start" | "draft/save" | "draft/restore", options: { body: unknown; signal?: AbortSignal }) => Promise<unknown>;
+export type PluginRenderProps = { k: PluginApi; session?: PluginSession; handoffToAgent?: AgentHandoff; workspaceRead?: WorkspaceRead; workspaceDraft?: WorkspaceDraft; workspaceReview?: WorkspaceReview; reportDraftDirty?: (dirty: boolean) => boolean };
 export type PluginComponent = ComponentType<PluginRenderProps>;
 export type PluginTab = { id: string; label: string; render: PluginComponent };
 
@@ -226,6 +231,8 @@ export type PluginApi = {
   copy(text: string): Promise<boolean>;
   /** A notice that leaves by itself after a few seconds. */
   toast(text: string): void;
+  /** A microphone for a text field. The person presses it and talks; `onText` gets the words, and the plugin gets no sound. */
+  Dictate: ComponentType<{ field: string; onText: (text: string) => void; disabled?: boolean; onBusy?: (busy: boolean) => void }>;
   ui: typeof ui;
 };
 
@@ -429,6 +436,11 @@ export function createPluginApi(entry: PluginEntry, deps: PluginApiDeps): { k: P
     }));
   };
 
+  const hear = (path: string, init?: RequestInit) => {
+    live();
+    return deps.request(path, init);
+  };
+
   const listeners = new Map<string, Set<(data: unknown) => void>>();
   let events: AbortController | null = null;
   const dispatch = (event: unknown) => {
@@ -593,6 +605,7 @@ export function createPluginApi(entry: PluginEntry, deps: PluginApiDeps): { k: P
       const dismiss = notice({ text });
       setTimeout(dismiss, TOAST_MS);
     },
+    Dictate: (props) => createElement(Dictate, { ...props, request: hear }),
     ui,
   };
 

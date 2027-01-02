@@ -253,6 +253,9 @@ def _approved_service_root(home: Path, registry: dict, plugin_id: str, *, stoppi
         return root, record
     record = registry["plugins"].get(plugin_id)
     if not isinstance(record, dict):
+        from .bundled_approval import CREATOR_ID, approved_bundle
+        if plugin_id == CREATOR_ID:
+            return approved_bundle(home, registry, plugin_id)
         raise ValueError("Plugin is not installed")
     root = home / "plugins" / plugin_id
     expected_hash = record.get("files_sha256")

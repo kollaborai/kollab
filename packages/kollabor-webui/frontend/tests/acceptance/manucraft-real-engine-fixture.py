@@ -1,0 +1,48 @@
+"""Real candidate FastAPI engine/auth/inventory/input routes; explicit fake RPC boundary.
+
+Never run engine lifespan: existing engine startup may enumerate host agents.
+This fixture cannot start a model or call a real agent.
+"""
+from pathlib import Path
+from types import SimpleNamespace
+import os, json, socket
+import uvicorn
+from kollabor_engine import server, auth
+import kollabor_engine.routes.stream as stream
+import kollabor_plugins.registry as plugin_registry
+
+scratch=Path(os.environ["MANUCRAFT_FIXTURE_DIR"]).resolve()
+base=Path(os.environ["MANUCRAFT_CANDIDATE_HOST"]).resolve()
+assert Path.home().resolve() == scratch/"home"
+assert Path(os.environ["KOLLAB_CONFIG_DIR"]).resolve() == scratch/"home/.kollab"
+assert Path(server.__file__).resolve().is_relative_to(base)
+assert Path(plugin_registry.__file__).resolve().is_relative_to(base)
+assert "KOLLAB_ENGINE_BYPASS_AUTH" not in os.environ
+print("Real candidate engine and plugin registry imports verified", flush=True)
+
+private_read = os.environ.get("MANUCRAFT_READONLY_WORKSPACE")
+
+class Recorder:
+    def __init__(self, session):
+        self.session=session
+    async def call(self, method, params, *, timeout=None):
+        assert not private_read, "RPC is disabled in private read-only preview"
+        assert method == "state.chat_stream.add_input", f"Unexpected RPC {method}"
+        with (scratch/"rpc.jsonl").open("a") as record:
+            record.write(json.dumps({"session":self.session,"method":method,"params":params})+"\n")
+        return {"id":params["id"],"state":"queued"}
+
+# No actual daemon process is launched. These are isolated queue recorders.
+server._sessions={
+    name:SimpleNamespace(session_id=name, device="", alive=True, workspace=(str(Path(private_read).resolve()) if private_read and name=="fixture-session" else str(scratch/folder)),
+                         daemon=SimpleNamespace(rpc=Recorder(name)))
+    for name, folder in (("fixture-session","workspace"),("other-fixture-session","other"))
+}
+auth.generate_token()
+app=server.create_app()
+sock=socket.socket()
+sock.bind(("127.0.0.1",0))
+sock.listen()
+(scratch/"engine-port").write_text(str(sock.getsockname()[1]))
+print("Bound private fixture loopback HTTP",flush=True)
+uvicorn.Server(uvicorn.Config(app,lifespan="off",log_level="warning")).run(sockets=[sock])

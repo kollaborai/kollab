@@ -37,6 +37,11 @@ def _format_uses(uses: list[str]) -> str:
     return ", ".join(visible) or "none"
 
 
+def _inactive_agent_runs(home: Path, plugin_id: str):
+    from kollabor_config.plugin_runs import inactive_agent_runs
+    return inactive_agent_runs(home / "plugin-data" / plugin_id / "run" / "runs.json")
+
+
 def _stop_for_change(home: Path, plugin_id: str, services: dict) -> None:
     """Stop verified wrappers after approval and wait for their process groups."""
     import time
@@ -246,7 +251,13 @@ def main(argv: list[str]) -> int:
         print(f"{args.action.title()} {args.plugin_id}? Plugin code runs as your user.")
         if input("Confirm? [yes/no] ").strip().lower() != "yes":
             return 1
-        set_enabled(args.plugin_id, args.action == "enable")
+        if args.action == "disable":
+            if not _ID.fullmatch(args.plugin_id):
+                raise ValueError("Invalid plugin id")
+            with _inactive_agent_runs(Path.home() / ".kollab", args.plugin_id):
+                set_enabled(args.plugin_id, False)
+        else:
+            set_enabled(args.plugin_id, True)
         print(f"{'Enabled' if args.action == 'enable' else 'Disabled'} {args.plugin_id}")
         return 0
     if args.action == "dev":
@@ -277,97 +288,102 @@ def main(argv: list[str]) -> int:
     home = Path.home() / ".kollab"
     registry = _read_registry(home / "plugins.json")
     if args.action == "dev":
-        dev_folder = None
-        dev_services = {}
-        prior_approval = None
-        if args.folder_or_off == "off":
-            if not args.plugin_id or not _ID.fullmatch(args.plugin_id):
-                raise ValueError("A valid plugin id is required")
-            dev_folder = registry["dev"].get(args.plugin_id)
-            if not isinstance(dev_folder, str):
-                raise ValueError("Development plugin is not attached")
-            dev_id = f"{args.plugin_id}@dev"
-            from .services import _approved_service_root
-
-            _, prior_approval = _approved_service_root(home, registry, dev_id, stopping=True)
-            dev_services = prior_approval.get("services", {})
-            _stop_for_change(home, dev_id, dev_services)
-        else:
-            dev_id = f"{manifest['id']}@dev"
-            dev_folder = registry["dev"].get(manifest["id"])
-            if dev_folder is not None:
+        dev_guard_id = f"{args.plugin_id if args.folder_or_off == 'off' else manifest['id']}@dev"
+        with _inactive_agent_runs(home, dev_guard_id):
+            dev_folder = None
+            dev_services = {}
+            prior_approval = None
+            if args.folder_or_off == "off":
+                if not args.plugin_id or not _ID.fullmatch(args.plugin_id):
+                    raise ValueError("A valid plugin id is required")
+                dev_folder = registry["dev"].get(args.plugin_id)
+                if not isinstance(dev_folder, str):
+                    raise ValueError("Development plugin is not attached")
+                dev_id = f"{args.plugin_id}@dev"
                 from .services import _approved_service_root
 
                 _, prior_approval = _approved_service_root(home, registry, dev_id, stopping=True)
                 dev_services = prior_approval.get("services", {})
                 _stop_for_change(home, dev_id, dev_services)
-            dev_services = {**dev_services, **manifest.get("services", {})}
-        with _locked_service_files(home, dev_id, dev_services), locked_file(home / "plugins.json.lock", private=True):
-            _recover_locked(home)
-            registry = _read_registry(home / "plugins.json")
-            if args.folder_or_off == "off":
-                if not args.plugin_id or not _ID.fullmatch(args.plugin_id):
-                    raise ValueError("A valid plugin id is required")
-                if registry["dev"].get(args.plugin_id) != dev_folder:
-                    raise ValueError("Development plugin changed during detach; try again")
-                dev_data = home / "plugin-data" / f"{args.plugin_id}@dev"
-                from .services import _approved_service_root
+            else:
+                dev_id = f"{manifest['id']}@dev"
+                dev_folder = registry["dev"].get(manifest["id"])
+                if dev_folder is not None:
+                    from .services import _approved_service_root
 
-                _, current_approval = _approved_service_root(home, registry, dev_id, stopping=True)
-                if current_approval != prior_approval:
-                    raise ValueError("Development approval changed during detach; try again")
-                with locked_file(dev_data / "values.json.lock", private=True):
-                    del registry["dev"][args.plugin_id]
-                    _set_enable_order(registry, dev_id, False)
-                    _write_json(home / "plugins.json", registry)
-                    (dev_data / "values.json").unlink(missing_ok=True)
-                    (dev_data / "approval.json").unlink(missing_ok=True)
-                print(f"Detached {args.plugin_id}@dev; staged settings discarded")
+                    _, prior_approval = _approved_service_root(home, registry, dev_id, stopping=True)
+                    dev_services = prior_approval.get("services", {})
+                    _stop_for_change(home, dev_id, dev_services)
+                dev_services = {**dev_services, **manifest.get("services", {})}
+            with (
+                _locked_service_files(home, dev_id, dev_services),
+                locked_file(home / "plugins.json.lock", private=True),
+            ):
+                _recover_locked(home)
+                registry = _read_registry(home / "plugins.json")
+                if args.folder_or_off == "off":
+                    if not args.plugin_id or not _ID.fullmatch(args.plugin_id):
+                        raise ValueError("A valid plugin id is required")
+                    if registry["dev"].get(args.plugin_id) != dev_folder:
+                        raise ValueError("Development plugin changed during detach; try again")
+                    dev_data = home / "plugin-data" / f"{args.plugin_id}@dev"
+                    from .services import _approved_service_root
+
+                    _, current_approval = _approved_service_root(home, registry, dev_id, stopping=True)
+                    if current_approval != prior_approval:
+                        raise ValueError("Development approval changed during detach; try again")
+                    with locked_file(dev_data / "values.json.lock", private=True):
+                        del registry["dev"][args.plugin_id]
+                        _set_enable_order(registry, dev_id, False)
+                        _write_json(home / "plugins.json", registry)
+                        (dev_data / "values.json").unlink(missing_ok=True)
+                        (dev_data / "approval.json").unlink(missing_ok=True)
+                    print(f"Detached {args.plugin_id}@dev; staged settings discarded")
+                    return 0
+                if args.plugin_id is not None:
+                    raise ValueError("Unexpected extra argument")
+                from kollabor.version import get_runtime_version
+
+                folder = Path(args.folder_or_off).expanduser().resolve(strict=True)
+                manifest = validate_manifest(folder, get_runtime_version())
+                if hashlib.sha256((folder / "kollab-plugin.json").read_bytes()).hexdigest() != manifest_digest:
+                    raise ValueError("Development manifest changed during approval; try again")
+                plugin_id = manifest["id"]
+                if registry["dev"].get(plugin_id) != dev_folder:
+                    raise ValueError("Development plugin changed during approval; try again")
+                if prior_approval is not None:
+                    from .services import _approved_service_root
+
+                    _, current_approval = _approved_service_root(home, registry, dev_id, stopping=True)
+                    if current_approval != prior_approval:
+                        raise ValueError("Development approval changed; try again")
+                if dev_folder is None:
+                    _set_enable_order(registry, dev_id, True)
+                target = home / "plugin-data" / f"{plugin_id}@dev"
+                target.mkdir(parents=True, exist_ok=True)
+                with locked_file(target / "values.json.lock", private=True):
+                    old_values = home / "plugin-data" / plugin_id / "values.json"
+                    if not (target / "values.json").exists() and old_values.parent.is_dir():
+                        with locked_file(old_values.parent / "values.json.lock", private=True):
+                            if old_values.is_file():
+                                from .settings import _read_json
+
+                                source_values = _read_json(old_values)
+                                write_text_atomic(target / "values.json", json.dumps(source_values, indent=2) + "\n")
+                _write_json(
+                    target / "approval.json",
+                    {
+                        "folder": str(folder),
+                        "manifest_sha256": manifest_digest,
+                        "enabled_path": os.environ.get("PATH", os.defpath),
+                        "granted": manifest.get("uses", []),
+                        "services": manifest.get("services", {}),
+                    },
+                )
+                registry["dev"][plugin_id] = str(folder)
+                _write_json(home / "plugins.json", registry)
+                print(f"Attached {plugin_id}@dev from {folder}; local code runs as your user")
                 return 0
-            if args.plugin_id is not None:
-                raise ValueError("Unexpected extra argument")
-            from kollabor.version import get_runtime_version
-
-            folder = Path(args.folder_or_off).expanduser().resolve(strict=True)
-            manifest = validate_manifest(folder, get_runtime_version())
-            if hashlib.sha256((folder / "kollab-plugin.json").read_bytes()).hexdigest() != manifest_digest:
-                raise ValueError("Development manifest changed during approval; try again")
-            plugin_id = manifest["id"]
-            if registry["dev"].get(plugin_id) != dev_folder:
-                raise ValueError("Development plugin changed during approval; try again")
-            if prior_approval is not None:
-                from .services import _approved_service_root
-
-                _, current_approval = _approved_service_root(home, registry, dev_id, stopping=True)
-                if current_approval != prior_approval:
-                    raise ValueError("Development approval changed; try again")
-            if dev_folder is None:
-                _set_enable_order(registry, dev_id, True)
-            target = home / "plugin-data" / f"{plugin_id}@dev"
-            target.mkdir(parents=True, exist_ok=True)
-            with locked_file(target / "values.json.lock", private=True):
-                old_values = home / "plugin-data" / plugin_id / "values.json"
-                if not (target / "values.json").exists() and old_values.parent.is_dir():
-                    with locked_file(old_values.parent / "values.json.lock", private=True):
-                        if old_values.is_file():
-                            from .settings import _read_json
-
-                            source_values = _read_json(old_values)
-                            write_text_atomic(target / "values.json", json.dumps(source_values, indent=2) + "\n")
-            _write_json(
-                target / "approval.json",
-                {
-                    "folder": str(folder),
-                    "manifest_sha256": manifest_digest,
-                    "enabled_path": os.environ.get("PATH", os.defpath),
-                    "granted": manifest.get("uses", []),
-                    "services": manifest.get("services", {}),
-                },
-            )
-            registry["dev"][plugin_id] = str(folder)
-            _write_json(home / "plugins.json", registry)
-            print(f"Attached {plugin_id}@dev from {folder}; local code runs as your user")
-            return 0
     if args.action == "remove":
         import shutil
 
@@ -395,32 +411,33 @@ def main(argv: list[str]) -> int:
             return 1
         if args.purge and input(f"Delete {name}'s data folder permanently? [yes/no] ").strip().lower() != "yes":
             return 1
-        _stop_for_change(home, plugin_id, services)
-        data = home / "plugin-data" / plugin_id
-        run_dir = data / "run"
-        if any(path.is_symlink() for path in (home / "plugin-data", data, run_dir)):
-            raise ValueError("Plugin data path may not be a symlink")
-        run_dir.mkdir(parents=True, exist_ok=True)
-        names = set(services) | {p.stem for p in run_dir.glob("*.pid")}
-        if any(not isinstance(item, str) or not _SERVICE.fullmatch(item) for item in names):
-            raise ValueError("Invalid installed service name")
-        locks = []
-        try:
-            for service_name in sorted(names):
-                fd = os.open(
-                    run_dir / f"{service_name}.lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600
-                )
-                if not try_lock(fd):
+        with _inactive_agent_runs(home, plugin_id):
+            _stop_for_change(home, plugin_id, services)
+            data = home / "plugin-data" / plugin_id
+            run_dir = data / "run"
+            if any(path.is_symlink() for path in (home / "plugin-data", data, run_dir)):
+                raise ValueError("Plugin data path may not be a symlink")
+            run_dir.mkdir(parents=True, exist_ok=True)
+            names = set(services) | {p.stem for p in run_dir.glob("*.pid")}
+            if any(not isinstance(item, str) or not _SERVICE.fullmatch(item) for item in names):
+                raise ValueError("Invalid installed service name")
+            locks = []
+            try:
+                for service_name in sorted(names):
+                    fd = os.open(
+                        run_dir / f"{service_name}.lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600
+                    )
+                    if not try_lock(fd):
+                        os.close(fd)
+                        raise ValueError("A plugin service is running; stop it and try again")
+                    locks.append(fd)
+                    if _recorded_process_alive(run_dir / f"{service_name}.pid"):
+                        raise ValueError("A plugin service is running; stop it and try again")
+                remove_package(plugin_id, expected_record=prior, purge=args.purge)
+            finally:
+                for fd in reversed(locks):
+                    unlock(fd)
                     os.close(fd)
-                    raise ValueError("A plugin service is running; stop it and try again")
-                locks.append(fd)
-                if _recorded_process_alive(run_dir / f"{service_name}.pid"):
-                    raise ValueError("A plugin service is running; stop it and try again")
-            remove_package(plugin_id, expected_record=prior, purge=args.purge)
-        finally:
-            for fd in reversed(locks):
-                unlock(fd)
-                os.close(fd)
         print(f"Removed {plugin_id}" + (" and purged its data" if args.purge else ""))
         return 0
 
@@ -481,32 +498,37 @@ def main(argv: list[str]) -> int:
                 return 1
             from kollabor_config.file_lock import try_lock, unlock
 
-            if any(path.is_symlink() for path in (home / "plugin-data", run_dir.parent, run_dir)):
-                raise ValueError("Plugin data path may not be a symlink")
-            run_dir.mkdir(parents=True, exist_ok=True)
-            old_manifest = json.loads((root / "kollab-plugin.json").read_text(encoding="utf-8"))
-            old_services = old_manifest.get("services", {})
-            if not isinstance(old_services, dict):
-                raise ValueError("Invalid installed service declarations")
-            _stop_for_change(home, plugin_id, old_services)
-            names = set(old_services) | set(manifest.get("services", {})) | {p.stem for p in run_dir.glob("*.pid")}
-            if any(not isinstance(name, str) or not _SERVICE.fullmatch(name) for name in names):
-                raise ValueError("Invalid installed service name")
-            locks = []
-            try:
-                for name in sorted(names):
-                    fd = os.open(run_dir / f"{name}.lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-                    if not try_lock(fd):
+            with _inactive_agent_runs(home, plugin_id):
+                if any(path.is_symlink() for path in (home / "plugin-data", run_dir.parent, run_dir)):
+                    raise ValueError("Plugin data path may not be a symlink")
+                run_dir.mkdir(parents=True, exist_ok=True)
+                old_manifest = json.loads((root / "kollab-plugin.json").read_text(encoding="utf-8"))
+                old_services = old_manifest.get("services", {})
+                if not isinstance(old_services, dict):
+                    raise ValueError("Invalid installed service declarations")
+                _stop_for_change(home, plugin_id, old_services)
+                names = set(old_services) | set(manifest.get("services", {})) | {p.stem for p in run_dir.glob("*.pid")}
+                if any(not isinstance(name, str) or not _SERVICE.fullmatch(name) for name in names):
+                    raise ValueError("Invalid installed service name")
+                locks = []
+                try:
+                    for name in sorted(names):
+                        fd = os.open(
+                            run_dir / f"{name}.lock",
+                            os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
+                            0o600,
+                        )
+                        if not try_lock(fd):
+                            os.close(fd)
+                            raise ValueError("A plugin service is running; stop it and try again")
+                        locks.append(fd)
+                        if _recorded_process_alive(run_dir / f"{name}.pid"):
+                            raise ValueError("A plugin service is running; stop it and try again")
+                    install_stage(stage, staged, staged["commit"], staged["files_sha256"], expected_record=prior)
+                finally:
+                    for fd in reversed(locks):
+                        unlock(fd)
                         os.close(fd)
-                        raise ValueError("A plugin service is running; stop it and try again")
-                    locks.append(fd)
-                    if _recorded_process_alive(run_dir / f"{name}.pid"):
-                        raise ValueError("A plugin service is running; stop it and try again")
-                install_stage(stage, staged, staged["commit"], staged["files_sha256"], expected_record=prior)
-            finally:
-                for fd in reversed(locks):
-                    unlock(fd)
-                    os.close(fd)
             print(f"Updated {plugin_id}")
             return 0
 

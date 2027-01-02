@@ -103,8 +103,8 @@ describe("issue 2107 plugin cleanup", () => {
     const { readFile } = await import("node:fs/promises");
     const source = await readFile(new URL("../App.tsx", import.meta.url), "utf8");
     expect(source).toMatch(/setPluginHost\([\s\S]*?\),\s*\[\],/);
-    expect(source).toMatch(/pluginHostActions\.current = \{ returnToChat, selectSession \};/);
+    expect(source).toMatch(/pluginHostActions\.current = \{ returnToChat, openPluginAgent \};/);
     expect(source).toMatch(/openView: \(key\) => \{\s*pluginHostActions\.current\.returnToChat\(\);/);
-    expect(source).toMatch(/openSession: \(sessionId\) => \{\s*pluginHostActions\.current\.returnToChat\(\);\s*void pluginHostActions\.current\.selectSession\(sessionId\);/);
+    expect(source).toMatch(/openSession: \(sessionId\) => \{\s*pluginHostActions\.current\.returnToChat\(\);\s*void pluginHostActions\.current\.openPluginAgent\(sessionId\);/);
   });
 });

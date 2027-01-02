@@ -1,10 +1,11 @@
+import { clearDraftOwner, reportDraftDirty as reportHostDraftDirty } from "./draft-leave";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 /**
  * The contribution points kollab draws from the plugin registry: right-hand menu rows (SessionPanel), plugin
  * pages (App's main column), notices (above the chat, NoticeBar), plugin modals and the chat's plugin views.
  * With no plugin loaded each of them draws nothing, so the app looks exactly as it does without plugins.
  */
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { RefreshFilled, ComponentFilled, CloseCircleFilled } from "@aliimam/icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -27,7 +28,7 @@ import {
   type PluginsSnapshot,
   type PluginViewKey,
 } from "./registry";
-import { isOpenTarget, useRemote, type DeclaredRow } from "./sdk";
+import { isOpenTarget, useRemote, type DeclaredRow, type AgentHandoff, type WorkspaceRead, type WorkspaceDraft, type WorkspaceReview } from "./sdk";
 import { VoiceSetupRing } from "@/voice/setup-ring";
 
 /** Kollab knows this plugin is unwell: its code failed to load here, or a part of it failed in kollab. */
@@ -154,7 +155,11 @@ function PageMessage({ children, onExit }: { children: ReactNode; onExit: () => 
 }
 
 /** A plugin's page: the whole main area with its own tab bar. */
-export function PluginPage({ pluginId, pageId, onExit }: { pluginId: string; pageId: string; onExit: () => void }) {
+export function PluginPage({ pluginId, pageId, onExit, session }: {
+  pluginId: string; pageId: string; onExit: () => void;
+  /** The chat behind the page, if one is open. */
+  session?: { session_id: string; workspace?: string | null; name?: string; identity?: string };
+}) {
   const snapshot = usePlugins();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const record = snapshot.plugins.find((item) => item.id === pluginId);
@@ -168,6 +173,11 @@ export function PluginPage({ pluginId, pageId, onExit }: { pluginId: string; pag
   useEffect(() => {
     titleRef.current?.focus({ preventScroll: true });
   }, [pluginId, pageId]);
+  const { session_id, workspace, name: chatName, identity } = session ?? {};
+  const pluginSession = useMemo(
+    () => session_id ? { session_id, workspace: workspace ?? "", name: chatName, identity } : undefined,
+    [session_id, workspace, chatName, identity],
+  );
 
   let body: ReactNode;
   if (snapshot.off) body = <PageMessage onExit={onExit}>Plugins are off for this page.</PageMessage>;
@@ -181,7 +191,7 @@ export function PluginPage({ pluginId, pageId, onExit }: { pluginId: string; pag
   else if (record.status === "failed")
     body = <PluginFailure title={`${name} Failed to Load`} error={record.error ?? ""} onRetry={() => retryPlugin(record.id)} />;
   else if (!page) body = <PageMessage onExit={onExit}>{`${name} has no page to show here.`}</PageMessage>;
-  else body = <PluginTabs record={record} tabs={page.tabs} rendererPrefix="page-tab" surfaceId={page.id} />;
+  else body = <PluginTabs record={record} tabs={page.tabs} session={pluginSession} rendererPrefix="page-tab" surfaceId={page.id} />;
 
   return (
     <main aria-label={title} className="bg-background flex h-full min-h-0 min-w-0 flex-col text-sm">
@@ -361,8 +371,12 @@ export function pluginViewGone(snapshot: PluginsSnapshot, key: string): boolean 
 export function PluginViewHost({
   viewKey,
   session,
+  sendToCurrentAgent,
+  workspaceApi,
 }: {
   viewKey: string;
+  workspaceApi?: Pick<import("@/api").EngineApi, "request">;
+  sendToCurrentAgent?: (text: string) => Promise<void>;
   session: { session_id: string; workspace?: string | null; name?: string; identity?: string };
 }) {
   const snapshot = usePlugins();
@@ -375,10 +389,195 @@ export function PluginViewHost({
   const record = parsed ? snapshot.plugins.find((item) => item.id === parsed.pluginId) : undefined;
   const view = record?.contributions.views.find((item) => item.id === parsed?.viewId);
   if (!record?.k || !view) return null;
-  const View = view.render;
   return (
     <PluginMount record={record} renderer={`view:${view.id}`} resetKey={session_id}>
-      <View k={record.k} session={pluginSession} />
+      <SessionBoundPluginView key={JSON.stringify([record.id, view.id, session_id, workspace])}
+        record={record} View={view.render} session={pluginSession} send={sendToCurrentAgent} viewId={view.id} workspaceApi={workspaceApi} />
     </PluginMount>
   );
+}
+
+/** A chat view receives a host-owned, recipient-free callback. Old closures cannot send after unmount. */
+function SessionBoundPluginView({ record, View, session, send, viewId, workspaceApi }: {
+  viewId: string;
+  workspaceApi?: Pick<import("@/api").EngineApi, "request">;
+  record: PluginRecord;
+  View: import("./sdk").PluginComponent;
+  session: import("./sdk").PluginSession;
+  send?: (text: string) => Promise<void>;
+}) {
+  const live = useRef(false);
+  const pending = useRef(false);
+  useLayoutEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const current = useRef({ record, send, session, workspaceApi });
+  current.current = { record, send, session, workspaceApi };
+  const reads = useRef(new Set<AbortController>());
+  const hasWorkspaceGrant = (entry: PluginRecord["entry"], capability = "workspace:read") => Boolean(entry.enabled && !entry.shadowed &&
+    entry.state === "ok" && entry.uses?.includes(capability) && entry.granted?.includes(capability));
+  const workspaceReady = hasWorkspaceGrant(record.entry);
+  const draftReady = hasWorkspaceGrant(record.entry, "workspace:draft");
+  const draftOwner = useMemo(() => Symbol("selected draft view"), [record.k, workspaceApi, draftReady, session.session_id, session.workspace]);
+  const currentDraftOwner = useRef(draftOwner);
+  currentDraftOwner.current = draftOwner;
+  useLayoutEffect(() => () => clearDraftOwner(draftOwner), [draftOwner]);
+  const reportDraftDirty = useMemo(() => {
+    if (!workspaceApi || !session.workspace || !draftReady) return undefined;
+    const valid = () => {
+      const latest = pluginRegistry.getSnapshot().plugins.find(item => item.id === record.id);
+      return Boolean(live.current && currentDraftOwner.current === draftOwner && current.current.record.k === record.k &&
+        current.current.session.session_id === session.session_id &&
+        current.current.session.workspace === session.workspace &&
+        current.current.workspaceApi && latest && latest.k === record.k &&
+        latest.status === "ready" && hasWorkspaceGrant(latest.entry, "workspace:draft"));
+    };
+    return (dirty: boolean) => reportHostDraftDirty(draftOwner, dirty, valid);
+  }, [workspaceApi, session.session_id, session.workspace, record.k, record.id, draftReady, draftOwner]);
+  useLayoutEffect(() => () => {
+    for (const read of reads.current) read.abort();
+  }, [record.k, workspaceApi, workspaceReady, draftReady]);
+  const workspaceAction = useMemo(() => {
+    if (!workspaceApi || !session.workspace) return undefined;
+    return async (path: string, options: { body?: unknown; signal?: AbortSignal } | undefined, capability: "workspace:read" | "workspace:draft") => {
+      const check = () => {
+        const latest = pluginRegistry.getSnapshot().plugins.find(item => item.id === record.id);
+        if (!live.current || current.current.record.k !== record.k ||
+            current.current.session.session_id !== session.session_id ||
+            current.current.session.workspace !== session.workspace ||
+            !current.current.workspaceApi || !latest || latest.k !== record.k || latest.status !== "ready" ||
+            !hasWorkspaceGrant(latest.entry, capability)) throw new Error("This plugin workspace view is no longer available.");
+      };
+      check();
+      if (typeof path !== "string" || !/^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*(?:\?[^#]*)?$/.test(path) ||
+          path.split("?")[0].split("/").some(part => part === "." || part === "..")) throw new Error("Invalid workspace read route.");
+      const isDraft = capability === "workspace:draft";
+      const mutating = ["draft/start", "draft/save", "draft/restore"].includes(path);
+      if (isDraft && !["draft/base", "draft/open", "draft/revisions", "draft/start", "draft/save", "draft/restore"].includes(path)) throw new Error("Invalid draft operation.");
+      if (isDraft && (!options?.body || typeof options.body !== "object" || Array.isArray(options.body))) throw new Error("Draft request body required.");
+      let serialized = options?.body === undefined ? undefined : JSON.stringify(options.body);
+      let hash: string | undefined;
+      if (isDraft && serialized !== undefined) {
+        const snapshot = JSON.parse(serialized);
+        if (mutating) {
+          if (typeof snapshot.chapterId !== "string" || !snapshot.chapterId) throw new Error("Draft chapter required.");
+          if (!window.confirm(`${record.name}: ${path.split("/")[1]} a separate author draft for chapter ${snapshot.chapterId} in ${session.workspace}? The original manuscript is not changed.`)) return { cancelled: true };
+          check();
+          snapshot.confirmed = true;
+          serialized = JSON.stringify(snapshot);
+        }
+        hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(serialized)))).map(byte => byte.toString(16).padStart(2,"0")).join("");
+        check();
+      }
+      const method = serialized === undefined ? "GET" : "POST";
+      const controller = new AbortController();
+      reads.current.add(controller);
+      const abort = () => controller.abort();
+      options?.signal?.addEventListener("abort", abort, { once: true });
+      const api = workspaceApi;
+      const base = `/plugins/${record.id}`;
+      let nonce: string | undefined;
+      try {
+        if (options?.signal?.aborted) abort();
+        if (controller.signal.aborted) throw new Error("Workspace read cancelled.");
+        // Mint with no caller abort: if the view closes before this returns,
+        // the host can still revoke the returned capability in finally.
+        const minted = await api.request(`${base}/workspace-view`, {
+          method: "POST", body: JSON.stringify({ session_id: session.session_id, view_id: viewId, method, path, ...(isDraft ? {capability, body_sha256: hash} : {}) }),
+        });
+        const result = await minted.json() as { nonce?: unknown };
+        if (typeof result.nonce !== "string" || !/^[a-zA-Z0-9_-]{32,128}$/.test(result.nonce)) throw new Error("Invalid workspace view authorization.");
+        const issuedNonce = result.nonce;
+        nonce = issuedNonce;
+        check();
+        if (controller.signal.aborted) throw new Error("Workspace read cancelled.");
+        const response = await api.request(`${base}/api/${path}`, {
+          method, ...(serialized !== undefined ? {body: serialized} : {}),
+          headers: { "X-Kollab-Workspace-View": issuedNonce }, signal: controller.signal,
+        }, false);
+        const data = await response.json();
+        check();
+        if (controller.signal.aborted) throw new Error("Workspace read cancelled.");
+        return data;
+      } finally {
+        // Both successful and abandoned requests lose the one-use authorization.
+        if (nonce) void api.request(`${base}/workspace-view/${nonce}`, { method: "DELETE" }).catch(() => {});
+        reads.current.delete(controller);
+        options?.signal?.removeEventListener("abort", abort);
+      }
+    };
+  }, [workspaceApi, session.session_id, session.workspace, record.k, record.id, workspaceReady, draftReady, viewId]);
+  const workspaceRead = useMemo<WorkspaceRead | undefined>(() => workspaceReady && workspaceAction ? (path, options) => workspaceAction(path, options, "workspace:read") : undefined, [workspaceReady, workspaceAction]);
+  const workspaceDraft = useMemo<WorkspaceDraft | undefined>(() => draftReady && workspaceAction ? (path, options) => workspaceAction(path, options, "workspace:draft") : undefined, [draftReady, workspaceAction]);
+  const hasReviewGrant = (entry: PluginRecord["entry"]) => hasWorkspaceGrant(entry) &&
+    ["workspace:review", "agents"].every(cap => entry.uses?.includes(cap) && entry.granted?.includes(cap));
+  const reviewReady = hasReviewGrant(record.entry);
+  const reviewBusy = useRef(false);
+  const workspaceReview = useMemo<WorkspaceReview | undefined>(() => {
+    if (!workspaceApi || !session.workspace || !reviewReady || !["manucraft", "manucraft@dev"].includes(record.id) || viewId !== "book-workspace") return undefined;
+    return async (path, options) => {
+      const check = () => {
+        const latest = pluginRegistry.getSnapshot().plugins.find(item => item.id === record.id);
+        if (!live.current || current.current.record.k !== record.k || current.current.session.session_id !== session.session_id || current.current.session.workspace !== session.workspace || !current.current.workspaceApi || !latest || latest.k !== record.k || latest.status !== "ready" || !hasReviewGrant(latest.entry)) throw new Error("This chapter review view is no longer authorized.");
+      };
+      check();
+      if (!["review/start", "review/answer", "review/apply", "review/cancel"].includes(path) || !options?.body || reviewBusy.current) throw new Error("Invalid or pending chapter review action.");
+      const body = JSON.stringify(options.body);
+      const bytes = new TextEncoder().encode(body);
+      if (bytes.length > 32000) throw new Error("Chapter review request is too large.");
+      const detail = path === "review/start" ? "Sends only this chapter's text to the model you picked. It gets no tools and no other chapters. This may use model credits." : path === "review/answer" ? "Send this answer to the exact retained review session." : path === "review/apply" ? "Save the reviewed metadata only; the manuscript remains unchanged." : "Cancel this exact review session.";
+      reviewBusy.current = true;
+      const controller = new AbortController(); reads.current.add(controller);
+      const abort = () => controller.abort(); options.signal?.addEventListener("abort", abort, { once: true });
+      let nonce: string | undefined;
+      const base = `/plugins/${record.id}`;
+      try {
+        if (options.signal?.aborted) abort();
+        if (controller.signal.aborted) return null;
+        if (!window.confirm(`${record.name} — ${session.name ?? session.identity ?? session.session_id} in ${session.workspace}\n\n${detail}\n\nExact action: ${path}\n${body}`)) return null;
+        check();
+        const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))).map(value => value.toString(16).padStart(2,"0")).join("");
+        check();
+        if (controller.signal.aborted) return null;
+        const minted = await workspaceApi.request(`${base}/workspace-review`, {method:"POST",body:JSON.stringify({session_id:session.session_id,view_id:viewId,method:"POST",path,body_sha256:digest})});
+        const result = await minted.json() as {nonce?: unknown};
+        if (typeof result.nonce !== "string" || !/^[a-zA-Z0-9_-]{32,128}$/.test(result.nonce)) throw new Error("Invalid chapter review authorization.");
+        nonce = result.nonce;
+        check(); if (controller.signal.aborted) return null;
+        const reply = await workspaceApi.request(`${base}/api/${path}`, {method:"POST",body,headers:{"X-Kollab-Workspace-View":nonce},signal:controller.signal},false);
+        const data = await reply.json(); check(); if (controller.signal.aborted) throw new Error("Chapter review action interrupted; check status.");
+        if (!reply.ok) throw new Error("Chapter review action refused; check status.");
+        return data;
+      } finally {
+        if (nonce) void workspaceApi.request(`${base}/workspace-view/${nonce}`, {method:"DELETE"}).catch(()=>{});
+        reads.current.delete(controller); options.signal?.removeEventListener("abort", abort); reviewBusy.current=false;
+      }
+    };
+  }, [workspaceApi, session.session_id, session.workspace, record.k, record.id, reviewReady, viewId]);
+  const granted = (entry: PluginRecord["entry"]) =>
+    entry.enabled && !entry.shadowed && entry.state === "ok" &&
+    entry.uses?.includes("agents:handoff") && entry.granted?.includes("agents:handoff");
+  const handoffToAgent: AgentHandoff | undefined = send && session.workspace && granted(record.entry)
+    ? async (text) => {
+        const validate = () => {
+          const latest = pluginRegistry.getSnapshot().plugins.find((item) => item.id === record.id);
+          if (!live.current || current.current.record.k !== record.k ||
+              current.current.session.session_id !== session.session_id ||
+              current.current.session.workspace !== session.workspace ||
+              !current.current.send || !latest || latest.k !== record.k || latest.status !== "ready" ||
+              !granted(latest.entry)) throw new Error("This plugin handoff is no longer available.");
+        };
+        validate();
+        if (typeof text !== "string" || !text.trim() || text.length > 4000) {
+          throw new Error("Enter a message of 1 to 4000 characters.");
+        }
+        if (pending.current) throw new Error("A handoff is already pending.");
+        pending.current = true;
+        try {
+          if (!window.confirm(`${record.name} asks to send this message to ${session.name ?? session.identity ?? session.session_id} in ${session.workspace}:\n\n${text}`)) return "cancelled";
+          validate();
+          await current.current.send!(text);
+          return "sent";
+        } finally { pending.current = false; }
+      }
+    : undefined;
+  return <View k={record.k!} session={session} handoffToAgent={handoffToAgent} workspaceRead={workspaceRead} workspaceDraft={workspaceDraft} workspaceReview={workspaceReview} reportDraftDirty={reportDraftDirty} />;
 }

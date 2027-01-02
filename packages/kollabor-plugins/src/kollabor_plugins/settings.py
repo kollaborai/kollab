@@ -256,6 +256,8 @@ def set_enabled(
         registry = _read_registry(path)
         record = None if kind == "built-in" else registry["plugins"].get(plugin_id)
         if entry is not None and record is None:
+            if entry.get("source") == "bundled" and entry.get("uses"):
+                raise ValueError("Bundled plugin capabilities require explicit package review in local Settings")
             _save_builtin(
                 entry, {f"plugins.{plugin_id}.enabled": enabled}, enable=True,
                 config_service=config_service, save_target=save_target,

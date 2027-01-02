@@ -1298,6 +1298,21 @@ def plugin_entries(plugins_dir: Path | None = None) -> list[dict]:
         enabled = config.get(f"plugins.{plugin_id}.enabled", True)
         if type(enabled) is not bool:
             enabled = True
+        # Bundled web surfaces are ordinarily enabled by default. Packages
+        # requiring capabilities cannot share that implicit activation policy:
+        # until a revision-bound package review exists, remain off even if
+        # an old config toggle says otherwise.
+        granted = []
+        if manifest.get("uses"):
+            enabled = False
+            from .bundled_approval import approved_bundle
+            try:
+                bundled_home = Path.home() / ".kollab"
+                _, approval = approved_bundle(bundled_home, _read_registry(bundled_home / "plugins.json"), plugin_id)
+                granted = approval["granted"]
+                enabled = True
+            except (OSError, ValueError):
+                pass
         widgets = []
         settings = []
         settings_section = None
@@ -1346,7 +1361,7 @@ def plugin_entries(plugins_dir: Path | None = None) -> list[dict]:
                 "services": [],
                 "omitted": {"services": _omitted_service_count(manifest)},
                 "uses": manifest.get("uses", []),
-                "granted": [],
+                "granted": granted,
             }
         )
 

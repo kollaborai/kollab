@@ -85,7 +85,7 @@ class VoiceClient:
         # stop, VAD model load) can legitimately exceed a 2s budget while the
         # server still completes the claim. Callers retry on TimeoutError.
         # The start of a reading ends a talk and loads the same model.
-        budget = 8.0 if op in {"claim", "speaker_read"} else 2.0
+        budget = {"claim": 8.0, "speaker_read": 8.0, "dictate": 60.0}.get(op, 2.0)
         try:
             return await asyncio.wait_for(exchange(), budget)
         except TimeoutError:

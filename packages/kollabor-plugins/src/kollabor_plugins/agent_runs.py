@@ -41,19 +41,21 @@ def check_request(plugin_id: str, grants, body: dict) -> dict:
     if not grants & {"agents", "agents:unattended"}:
         raise Refused(f"{plugin_id} did not declare agents")
     unknown = set(body) - {
-        "brief", "folder", "agent", "loadout", "tools", "approval",
-        "secrets", "env", "timeout_s", "max_tokens", "labels",
+        "brief", "folder", "agent", "loadout", "model", "effort", "tools", "approval",
+        "secrets", "env", "timeout_s", "max_tokens", "labels", "allow_resume",
     }
     if unknown:
         raise Refused(f"Unknown agent run field: {sorted(unknown)[0]}", 400)
     for name in ("brief", "folder"):
         if not isinstance(body.get(name), str) or not body[name].strip():
             raise Refused(f"{name} is required", 400)
-    for name in ("agent", "loadout"):
+    for name in ("agent", "loadout", "model", "effort"):
         value = body.get(name)
         # No leading dash: these become command-line arguments.
         if value is not None and (not isinstance(value, str) or not value or value.startswith("-")):
             raise Refused(f"{name} must be a name", 400)
+    if (body.get("model") or body.get("effort")) and not body.get("loadout"):
+        raise Refused("model and effort cannot be set on their own", 400)
     approval = body.get("approval") or "ask"
     if approval not in ("ask", "trust_all"):
         raise Refused("approval must be ask or trust_all", 400)
@@ -66,6 +68,11 @@ def check_request(plugin_id: str, grants, body: dict) -> dict:
             raise Refused(f"{plugin_id} did not declare secret:{name}")
     if secrets and (tools is None or set(tools) - SECRET_SAFE_TOOLS):
         raise Refused("Secrets are refused for a run with a shell or network tool")
+    allow_resume = body.get("allow_resume", False)
+    if type(allow_resume) is not bool:
+        raise Refused("allow_resume must be boolean", 400)
+    if allow_resume and ("agents" not in grants or approval != "ask" or tools is None or "*" in tools or secrets):
+        raise Refused("A resumable run needs agents, ask, explicit tools and no secrets")
     env = body.get("env") or {}
     if not isinstance(env, dict):
         raise Refused("env must be an object", 400)
@@ -80,8 +87,9 @@ def check_request(plugin_id: str, grants, body: dict) -> dict:
     if not isinstance(labels, dict) or not all(isinstance(v, str) for v in labels.values()):
         raise Refused("labels must map names to text", 400)
     return {
-        "brief": body["brief"], "folder": body["folder"], "agent": body.get("agent"),
-        "loadout": body.get("loadout"), "tools": tools, "approval": approval,
+        "allow_resume": allow_resume, "brief": body["brief"], "folder": body["folder"], "agent": body.get("agent"),
+        "loadout": body.get("loadout"), "model": body.get("model"), "effort": body.get("effort"),
+        "tools": tools, "approval": approval,
         "secrets": secrets, "env": dict(env), "labels": dict(labels),
         "timeout_s": _positive(body, "timeout_s", DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S),
         "max_tokens": _positive(body, "max_tokens", DEFAULT_MAX_TOKENS),

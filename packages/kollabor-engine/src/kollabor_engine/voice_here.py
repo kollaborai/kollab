@@ -52,7 +52,13 @@ NO_VOICE = "Kollab could not get this voice. Check the internet connection, then
 WAKE_S = 5.0  # another computer asks again when the voice service takes longer to start
 
 # What another computer may ask, each with what it sends along. A change also needs this computer's consent to those.
-READS: dict[str, tuple[str, ...]] = {"status": (), "settings": (), "wake": (), "load": ()}
+READS: dict[str, tuple[str, ...]] = {
+    "status": (),
+    "settings": (),
+    "wake": (),
+    "load": (),
+    "dictate": ("sound", "id", "last"),
+}
 CHANGES: dict[str, tuple[str, ...]] = {
     "start": (),
     "pause": (),
@@ -241,14 +247,21 @@ class HereVoice:
         await self._client.forget_voiceprint()
         return await self.settings()
 
-    async def _speaker(self, op: str, **request: Any) -> dict[str, Any]:
-        """How far the reading is: "preparing", "reading", "done", "stopped" (voice was used elsewhere) or "error"."""
+    async def dictate(self, sound: bytes, id: str, last: bool) -> dict[str, Any]:
+        """The next moment of what somebody says into a text field. The `last` one brings the words."""
+        return await self._call("dictate", sound=base64.b64encode(sound).decode(), id=id, last=last)
+
+    async def _call(self, op: str, **request: Any) -> dict[str, Any]:
         try:
-            speaker = await self._client.call(op, **request)
+            return await self._client.call(op, **request)
         except ValueError as exc:
             raise invalid(str(exc)) from exc
         except (OSError, RuntimeError) as exc:  # VoiceError is a RuntimeError
             raise RuntimeHostError("voice_silent", 503, str(exc) or "Voice does not answer.", retryable=True) from exc
+
+    async def _speaker(self, op: str, **request: Any) -> dict[str, Any]:
+        """How far the reading is: "preparing", "reading", "done", "stopped" (voice was used elsewhere) or "error"."""
+        speaker = await self._call(op, **request)
         reading, state = speaker["enrollment"], "stopped"
         if speaker["state"] == "error":
             state = "error"
@@ -279,8 +292,8 @@ async def answer(question: dict[str, Any], *, writable: bool) -> dict[str, Any]:
         _here = HereVoice(LiveKitRuntime.ensure_service)
         await _here.resume()
     try:
-        if what == "read":
-            data = {"sound": adpcm.unpack(base64.b64decode(data["sound"], validate=True))}
+        if "sound" in data:
+            data = {**data, "sound": adpcm.unpack(base64.b64decode(data["sound"], validate=True))}
         return await _here.ask(what, **data) or {}
     except RuntimeHostError as exc:  # its words are for the person; those of a 5xx would not get through
         raise HTTPException(exc.status_code if exc.status_code < 500 else 409, exc.detail) from exc

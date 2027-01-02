@@ -503,6 +503,7 @@ _PHONE_VOICE_ROUTES = (
     ("DELETE", re.compile(r"/voice/own-voice")),
     ("POST", re.compile(r"/voice/voiceprint(/sound)?")),
     ("DELETE", re.compile(r"/voice/voiceprint(/reading)?")),
+    ("POST", re.compile(r"/voice/dictation")),
 )
 
 

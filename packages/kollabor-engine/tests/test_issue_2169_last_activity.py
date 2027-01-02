@@ -96,7 +96,7 @@ async def test_list_sessions_stamps_local_discovered_and_offline(tmp_path, monke
 
     monkeypatch.setattr(sessions.hidden_agents, "stamp_instances", stamp)
     monkeypatch.setattr(sessions.hidden_agents, "visible", lambda instances: [])
-    monkeypatch.setattr(sessions, "plugin_names_by_pid", lambda path: {})
+    monkeypatch.setattr(sessions, "plugin_agents_by_pid", lambda path: {})
     monkeypatch.setattr(
         sessions.sidebar_order, "read_order_state", lambda: SimpleNamespace(order=[], revision=0, warning=None)
     )

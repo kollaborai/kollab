@@ -61,6 +61,7 @@ const JOB_ERRORS = new Set([
   "Plugin approval, files, or active runs changed; check plugin status and stage again",
   "Cannot install plugin; check the plugin directory and try again",
   "Cannot install plugin; stage it again",
+  "This plugin's files changed after it was made. Make it again, then add it.",
   "Plugin review exceeds a display limit; reduce the manifest or changed folders and stage again.",
 ]);
 const JOB_WARNINGS = new Set([
@@ -282,6 +283,10 @@ export function describeUses(value: unknown): { throughKollab: string[]; onItsOw
   const throughKollab = [
     ...(uses.includes("agents:unattended") ? ["Can start agents that use tools without asking you."]
       : uses.includes("agents") ? ["Can start agents that ask before using tools."] : []),
+    ...(uses.includes("agents:handoff") ? ["Can ask you to send a visible message to the current local chat."] : []),
+    ...(uses.includes("workspace:draft") ? ["Can read and, after local confirmation, save separate author drafts in the selected workspace. Does not authorize editing manuscript sources."] : []),
+    ...(uses.includes("workspace:read") ? ["Can read validated workspace metadata and sections for the selected local session."] : []),
+    ...(uses.includes("workspace:review") ? ["Can ask you to send a verified selected chapter to an explicitly chosen native AI model and save separate review metadata; cannot edit manuscript text."] : []),
     ...uses.filter(item => item.startsWith("secret:")).map(item => `Can request the secret ${item.slice(7)} through Kollab.`),
   ];
   const onItsOwn = uses.flatMap(item => {
@@ -301,7 +306,7 @@ export function describeUses(value: unknown): { throughKollab: string[]; onItsOw
     if (kind === "files") return [`Reads or writes: ${detail}.`];
     return [];
   });
-  const other = uses.filter(item => item !== "agents" && item !== "agents:unattended" &&
+  const other = uses.filter(item => item !== "agents" && item !== "agents:unattended" && item !== "agents:handoff" && item !== "workspace:read" && item !== "workspace:draft" && item !== "workspace:review" &&
     !item.startsWith("secret:") && !/^(run|net|files):.+/.test(item));
   return { throughKollab, onItsOwn, other };
 }
@@ -340,10 +345,27 @@ export function shouldRetryPolling(job: Pick<Job, "status"> | null, failed: bool
   return shouldPollReview(job) && failed;
 }
 
-/** Ask the engine to stage a review of the source as it is now typed. */
-export async function startReview(api: EngineApi, { action, pluginId, url, gitRef }: {
-  action: "install" | "update"; pluginId?: string; url: string; gitRef: string;
+/** A plugin that Create Plugin made on this computer: its id and the digest of its files. */
+export type MadePlugin = { id: string; filesSha256: string };
+
+/** What Create Plugin's Add to Kollab button asks for, or null when it is not in that form. */
+export function madePluginOf(event: Event): MadePlugin | null {
+  const detail = objectRecord((event as CustomEvent<unknown>).detail);
+  const { id, filesSha256 } = detail ?? {};
+  return typeof id === "string" && /^generated-[a-f0-9]{24}$/.test(id) && typeof filesSha256 === "string" && /^[a-f0-9]{64}$/.test(filesSha256)
+    ? { id, filesSha256 } : null;
+}
+
+/** Ask the engine to stage a review of the source as it is now typed, or of a made plugin. */
+export async function startReview(api: EngineApi, { action, pluginId, made, url, gitRef }: {
+  action: "install" | "update"; pluginId?: string; made?: MadePlugin; url: string; gitRef: string;
 }): Promise<Job> {
+  if (made) {
+    const raw = await api.json<unknown>(`/plugins/made/${encodeURIComponent(made.id)}/install`, { method: "POST", body: JSON.stringify({ files_sha256: made.filesSha256 }) });
+    const job = normalizeReviewJob(raw);
+    if (!job) throw new Error("The plugin manager did not return a review job.");
+    return job;
+  }
   if (action === "install" && gitRef.trim() && url.includes("#")) throw new Error("Put the branch or tag in one field, not both.");
   const endpoint = action === "install" ? "/plugins/install" : `/plugins/${encodeURIComponent(pluginId ?? "")}/update`;
   const source = `${url.trim()}${gitRef.trim() ? `#${gitRef.trim()}` : ""}`;
@@ -377,10 +399,11 @@ async function discardReviewForDismissal(api: EngineApi, jobId: string): Promise
 }
 
 /** Preview stages untrusted source; only the explicit second action confirms its exact bytes. */
-export function PluginInstallDialog({ api, action, pluginId, onClose, onApplied, onRestoreFocus }: {
-  api: EngineApi; action: "install" | "update"; pluginId?: string; onClose: () => void; onApplied: () => Promise<void>;
+export function PluginInstallDialog({ api, action, pluginId, made, onClose, onApplied, onRestoreFocus }: {
+  api: EngineApi; action: "install" | "update"; pluginId?: string; made?: MadePlugin; onClose: () => void; onApplied: () => Promise<void>;
   onRestoreFocus: (event: Event) => void;
 }) {
+  const asksForSource = action === "install" && !made;
   const [url, setUrl] = useState("");
   const urlInputRef = useRef<HTMLInputElement>(null);
   const [gitRef, setGitRef] = useState("");
@@ -396,12 +419,12 @@ export function PluginInstallDialog({ api, action, pluginId, onClose, onApplied,
     try {
       if (job) await discardReview(api, job.job_id);
       setJob(null);
-      const result = await startReview(api, { action, pluginId, url, gitRef });
+      const result = await startReview(api, { action, pluginId, made, url, gitRef });
       setJob(result);
     } catch (caught) { setError(errorText(caught)); } finally { setBusy(false); }
   };
   useEffect(() => {
-    if (action === "update" && !started.current) { started.current = true; void start(); }
+    if (!asksForSource && !started.current) { started.current = true; void start(); }
   }, [action]);
   useEffect(() => {
     const status = job?.status ?? null;
@@ -521,17 +544,17 @@ export function PluginInstallDialog({ api, action, pluginId, onClose, onApplied,
       return secrets.length ? [`Background process ${name} receives: ${secrets.join(", ")}.`] : [];
     }),
   ];
-  const form = reviewFormState(action, job, error !== null);
+  const form = reviewFormState(asksForSource ? "install" : "update", job, error !== null);
   const missingInstallingJob = job?.status === "installing" && error === "Plugin review no longer exists.";
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogContent onOpenAutoFocus={(event) => {
-      if (action === "install") {
+      if (asksForSource) {
         event.preventDefault();
         urlInputRef.current?.focus();
       }
     }} onCloseAutoFocus={onRestoreFocus} className="flex min-h-0 flex-col overflow-hidden sm:max-w-[640px] max-sm:h-[100dvh] max-sm:max-w-none max-sm:rounded-none">
       <DialogHeader><DialogTitle>{action === "install" ? "Add Plugin" : "Update Plugin"}</DialogTitle>
-        <DialogDescription>Review the exact source and permissions before anything is installed or run.</DialogDescription></DialogHeader>
+        <DialogDescription>{made ? "See what this plugin adds and what it may do. Nothing is added until you choose Add Plugin." : "Review the exact source and permissions before anything is installed or run."}</DialogDescription></DialogHeader>
       <div role="region" tabIndex={0} aria-label="Plugin review details" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
         {form.source ? <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
           <label className="text-muted-foreground flex min-w-0 flex-col gap-2 text-sm">Git URL<Input ref={urlInputRef} className="pointer-coarse:min-h-11" value={url} onChange={event => setUrl(event.target.value)} placeholder="https://github.com/owner/plugin.git" autoComplete="url" /></label>
@@ -551,9 +574,9 @@ export function PluginInstallDialog({ api, action, pluginId, onClose, onApplied,
         {reviewAvailable && job ? <>
           <p className="break-words text-sm font-semibold">{job.manifest?.name ?? job.plugin_id ?? "Plugin"}</p>
           {job.manifest?.description ? <p className="text-muted-foreground break-words text-sm">{job.manifest.description}</p> : null}
-          {job.source ? <p className="break-all text-sm">From: {job.source}{job.ref ? ` (${job.ref})` : " (default branch)"}</p> : null}
+          {job.source ? <p className="break-all text-sm">From: {job.source}{made ? "" : job.ref ? ` (${job.ref})` : " (default branch)"}</p> : null}
           {job.previous_commit ? <p className="break-all text-xs">Previous Commit: {job.previous_commit}</p> : null}
-          <p className="break-all text-xs">Commit: {job.commit}</p><p className="break-all text-xs">Files SHA-256: {job.files_sha256}</p>
+          {made ? null : <p className="break-all text-xs">Commit: {job.commit}</p>}<p className="break-all text-xs">Files SHA-256: {job.files_sha256}</p>
           <DetailsList label="Changed Folders" values={job.changed_folders} />
           <DetailsList label="Adds" values={job.manifest ? describePluginAdds(job.manifest) : []} />
           <DetailsList label="Through Kollab" values={throughKollab} />
@@ -565,7 +588,7 @@ export function PluginInstallDialog({ api, action, pluginId, onClose, onApplied,
         {shouldRetryPolling(job, error !== null) ? <Button type="button" variant="outline" className="pointer-coarse:min-h-11 self-start" disabled={busy} onClick={() => { setError(null); setPollVersion((version) => version + 1); requestAnimationFrame(() => progressRef.current?.focus()); }}>Check Again</Button> : null}
       </div>
       <DialogFooter><Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={busy || (job?.status === "installing" && !missingInstallingJob)} onClick={close}>{job?.status === "installing" && !missingInstallingJob ? "Installing…" : job?.status === "complete" || missingInstallingJob ? "Close" : "Cancel"}</Button>
-                {form.review ? <Button type="button" className="pointer-coarse:min-h-11" disabled={busy || (action === "install" && !url.trim())} onClick={() => { void start(); }}>{action === "update" ? "Review Again" : "Review"}</Button> : null}
+                {form.review ? <Button type="button" className="pointer-coarse:min-h-11" disabled={busy || (asksForSource && !url.trim())} onClick={() => { void start(); }}>{asksForSource ? "Review" : "Review Again"}</Button> : null}
          {ready ? <Button type="button" className="pointer-coarse:min-h-11" disabled={busy} onClick={() => { void confirm(); }}>{action === "install" ? "Add Plugin" : "Update"}</Button> : null}
       </DialogFooter>
     </DialogContent>

@@ -363,6 +363,215 @@ describe("main-area views", () => {
     expect(html).toContain("body of hello in /work");
   });
 
+  it("hands a confirmed message only to its mounted chat, requires a grant, and rejects a retired view", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const first = vi.fn(async (_text: string) => {});
+    const second = vi.fn(async (_text: string) => {});
+    let send: import("./sdk").AgentHandoff | undefined;
+    const View = ({ handoffToAgent }: import("./sdk").PluginRenderProps) => {
+      send = handoffToAgent;
+      return <button onClick={() => void handoffToAgent?.("Start setup")}>Start fresh</button>;
+    };
+    const view = { contributions: contributions({ views: [{ id: "peek", label: "Peek", render: View }] }) };
+    const key = pluginViewKey("hello", "peek");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const props = (session_id: string, cb: (text: string) => Promise<void>) => ({
+      viewKey: key, session: { session_id, workspace: `/books/${session_id}`, name: session_id },
+      sendToCurrentAgent: cb,
+    });
+    try {
+      put("hello", "Hello", view);
+      await act(async () => root.render(<PluginViewHost {...props("a", first)} />));
+      expect(send).toBeUndefined();
+      await act(async () => put("hello", "Hello", view, { uses: ["agents:handoff"], granted: [] }));
+      expect(send).toBeUndefined();
+      await act(async () => put("hello", "Hello", view, { uses: ["agents:handoff"], granted: ["agents:handoff"] }));
+      const retired = send!;
+      confirm.mockReturnValueOnce(false);
+      expect(await retired("draft")).toBe("cancelled");
+      expect(first).not.toHaveBeenCalled();
+      await act(async () => { host.querySelector("button")!.click(); });
+      expect(first).toHaveBeenCalledWith("Start setup");
+      expect(confirm.mock.calls.at(-1)?.[0]).toContain("/books/a");
+      await act(async () => root.render(<PluginViewHost {...props("b", second)} />));
+      await expect(retired("wrong target")).rejects.toThrow("no longer available");
+      expect(second).not.toHaveBeenCalled();
+      expect(await send!("second book")).toBe("sent");
+      expect(second).toHaveBeenCalledWith("second book");
+      await expect(send!("")).rejects.toThrow("4000");
+      second.mockRejectedValueOnce(new Error("agent offline"));
+      await expect(send!("not admitted")).rejects.toThrow("agent offline");
+      let finish!: () => void;
+      second.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+      const pending = send!("pending");
+      await expect(send!("duplicate")).rejects.toThrow("already pending");
+      finish();
+      expect(await pending).toBe("sent");
+      const disabled = send!;
+      await act(async () => put("hello", "Hello", view, { uses: ["agents:handoff"], granted: [], enabled: false, state: "off" }));
+      await expect(disabled("disabled")).rejects.toThrow("no longer available");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      confirm.mockRestore();
+    }
+  });
+
+  it("binds workspace reads to the selected live view, hides the nonce, revokes, and refuses a retired view", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const nonce = "A".repeat(43);
+    const request = vi.fn(async (path: string, _init?: RequestInit, _retry?: boolean) => {
+      return { json: async () => path.endsWith("workspace-view") ? {nonce} : {marker:"fixture"} } as Response;
+    });
+    let read: import("./sdk").WorkspaceRead | undefined;
+    const View = ({ workspaceRead }: import("./sdk").PluginRenderProps) => {
+      read = workspaceRead;
+      return <p>fixture book</p>;
+    };
+    const view = {contributions: contributions({views:[{id:"book",label:"Book",render:View}]})};
+    const key = pluginViewKey("hello","book");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const props = (id: string) => ({viewKey:key,session:{session_id:id,workspace:`/books/${id}`},workspaceApi:{request}});
+    try {
+      put("hello","Hello",view,{uses:["workspace:read"],granted:[]});
+      await act(async () => root.render(<PluginViewHost {...props("a")} />));
+      expect(read).toBeUndefined();
+      await act(async () => put("hello","Hello",view,{uses:["workspace:read"],granted:["workspace:read"]}));
+      const old = read!;
+      expect(await old("chapter",{body:{chapterId:"c1"}})).toEqual({marker:"fixture"});
+      expect(JSON.parse(request.mock.calls[0][1]!.body as string)).toEqual({
+        session_id:"a",view_id:"book",method:"POST",path:"chapter",
+      });
+      expect(request.mock.calls[1][0]).toBe("/plugins/hello/api/chapter");
+      expect(request.mock.calls[1][1]?.headers).toEqual({"X-Kollab-Workspace-View":nonce});
+      expect(request.mock.calls[2]).toEqual(["/plugins/hello/workspace-view/"+nonce,{method:"DELETE"}]);
+      await expect(old("../other")).rejects.toThrow("Invalid workspace read route");
+      expect(request).toHaveBeenCalledTimes(3);
+      await act(async () => root.render(<PluginViewHost {...props("b")} />));
+      await expect(old("workspace")).rejects.toThrow("no longer available");
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(await read!("workspace")).toEqual({marker:"fixture"});
+      expect(JSON.parse(request.mock.calls[3][1]!.body as string).session_id).toBe("b");
+      // An old host/remote/room mount supplies no workspace API.
+      await act(async () => root.render(<PluginViewHost viewKey={key} session={{session_id:"b",workspace:"/books/b"}} />));
+      expect(read).toBeUndefined();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("requires separate draft grant and host confirmation before minting", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    // @ts-expect-error Node-only test runtime; browser tsconfig intentionally excludes Node types.
+    const {webcrypto} = await import("node:crypto");
+    vi.stubGlobal("crypto", webcrypto);
+    const nonce = "D".repeat(43);
+    const request = vi.fn(async (path: string, _init?: RequestInit) =>
+      ({json: async () => path.endsWith("workspace-view") ? {nonce} : {version:"fixture"}} as Response));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    let draft: import("./sdk").WorkspaceDraft | undefined;
+    const View = ({workspaceDraft}: import("./sdk").PluginRenderProps) => {draft=workspaceDraft; return <p>Draft fixture</p>;};
+    const view = {contributions: contributions({views:[{id:"book",label:"Book",render:View}]})};
+    const host = document.createElement("div"); document.body.append(host);
+    const root = createRoot(host);
+    const props = (id:string) => ({viewKey:pluginViewKey("hello","book"), session:{session_id:id,workspace:`/books/${id}`},workspaceApi:{request}});
+    try {
+      put("hello","Hello",view,{uses:["workspace:draft"],granted:["workspace:read"]});
+      await act(async () => root.render(<PluginViewHost {...props("a")} />));
+      expect(draft).toBeUndefined();
+      await act(async () => put("hello","Hello",view,{uses:["workspace:draft"],granted:["workspace:draft"]}));
+      const body={chapterId:"c1",text:"Synthetic draft",confirmed:false};
+      expect(await draft!("draft/start",{body})).toEqual({cancelled:true});
+      expect(request).not.toHaveBeenCalled();
+      confirm.mockReturnValue(true);
+      expect(await draft!("draft/start",{body})).toEqual({version:"fixture"});
+      const mint=JSON.parse(request.mock.calls[0][1]!.body as string);
+      const raw=request.mock.calls[1][1]!.body as string;
+      const expected=Array.from(new Uint8Array(await webcrypto.subtle.digest("SHA-256",new TextEncoder().encode(raw)))).map(byte=>byte.toString(16).padStart(2,"0")).join("");
+      expect(mint).toEqual({session_id:"a",view_id:"book",method:"POST",path:"draft/start",capability:"workspace:draft",body_sha256:expected});
+      expect(JSON.parse(raw)).toEqual({...body,confirmed:true});
+      expect(body.confirmed).toBe(false);
+      expect(confirm.mock.calls[0][0]).toContain("/books/a");
+      const old=draft!;
+      await act(async () => root.render(<PluginViewHost {...props("b")} />));
+      await expect(old("draft/save",{body})).rejects.toThrow("no longer available");
+      expect(request).toHaveBeenCalledTimes(3);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      confirm.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports a draft dirty boolean only from the approved active selected view and retires old callbacks", async () => {
+    const { requestDraftLeave, resolveDraftLeave } = await import("./draft-leave");
+    let report: ((dirty: boolean) => boolean) | undefined;
+    const View = ({reportDraftDirty}: import("./sdk").PluginRenderProps) => { report=reportDraftDirty; return <p>Draft fixture</p>; };
+    const view = {contributions: contributions({views:[{id:"book",label:"Book",render:View}]})};
+    const host=document.createElement("div"); document.body.append(host);
+    const root=createRoot(host);
+    const request=vi.fn();
+    const props=(id:string)=>({viewKey:pluginViewKey("hello","book"),session:{session_id:id,workspace:`/books/${id}`},workspaceApi:{request}});
+    try {
+      put("hello","Hello",view,{uses:["workspace:draft"],granted:[]});
+      await act(async()=>root.render(<PluginViewHost {...props("a")} />));
+      expect(report).toBeUndefined();
+      await act(async()=>put("hello","Hello",view,{uses:["workspace:draft"],granted:["workspace:draft"]}));
+      const old=report!;
+      expect(old(true)).toBe(true);
+      const pending=requestDraftLeave();
+      resolveDraftLeave(false);
+      expect(await pending).toBe(false);
+      await act(async()=>root.render(<PluginViewHost {...props("b")} />));
+      expect(old(true)).toBe(false);
+      expect(requestDraftLeave()).toBe(true);
+      const revoked=report!;
+      expect(revoked(true)).toBe(true);
+      await act(async()=>put("hello","Hello",view,{uses:["workspace:draft"],granted:[]}));
+      expect(report).toBeUndefined();
+      expect(requestDraftLeave()).toBe(true);
+      await act(async()=>put("hello","Hello",view,{uses:["workspace:draft"],granted:["workspace:draft"]}));
+      expect(revoked(true)).toBe(false);
+      expect(requestDraftLeave()).toBe(true);
+      expect(report!(true)).toBe(true);
+    } finally {
+      await act(async()=>root.unmount());
+      host.remove();
+    }
+  });
+
+  it("confirms chapter review before mint, binds exact body, and revokes retired view", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const hash=vi.fn(async (_algorithm: string, _bytes: Uint8Array)=>new Uint8Array(32).fill(42).buffer);
+    vi.stubGlobal("crypto",{subtle:{digest:hash}});
+    const confirm=vi.spyOn(window,"confirm").mockReturnValue(false);
+    const nonce="B".repeat(43);
+    const request=vi.fn(async(path:string,_init?:RequestInit,_retry?:boolean)=>({ok:true,json:async()=>path.endsWith("workspace-review")?{nonce}:{state:"running"}} as Response));
+    let review: import("./sdk").WorkspaceReview|undefined;
+    const View=({workspaceReview}:import("./sdk").PluginRenderProps)=>{review=workspaceReview;return <p>fixture book</p>;};
+    const view={contributions:contributions({views:[{id:"book-workspace",label:"Book",render:View}]})};
+    const key=pluginViewKey("manucraft","book-workspace");const host=document.createElement("div");document.body.append(host);const root=createRoot(host);
+    const props=(id:string)=>({viewKey:key,session:{session_id:id,workspace:`/books/${id}`},workspaceApi:{request}});
+    const body={chapterId:"c1",sourceSha256:"a".repeat(64),loadout:"native-fixture"};
+    try {
+      put("manucraft","ManuCraft",view,{uses:["workspace:read","workspace:review","agents"],granted:["workspace:read","agents"]});
+      await act(async()=>root.render(<PluginViewHost {...props("a")}/>));expect(review).toBeUndefined();
+      await act(async()=>put("manucraft","ManuCraft",view,{uses:["workspace:read","workspace:review","agents"],granted:["workspace:read","workspace:review","agents"]}));
+      const old=review!;expect(await old("review/start",{body})).toBeNull();expect(request).not.toHaveBeenCalled();
+      confirm.mockReturnValue(true);expect(await old("review/start",{body})).toEqual({state:"running"});expect(confirm.mock.calls.at(-1)?.[0]).toContain("native-fixture");
+      expect(JSON.parse(request.mock.calls[0][1]!.body as string)).toEqual({session_id:"a",view_id:"book-workspace",method:"POST",path:"review/start",body_sha256:"2a".repeat(32)});
+      expect(Array.from(hash.mock.calls[0][1])).toEqual(Array.from(new TextEncoder().encode(JSON.stringify(body))));expect(request.mock.calls[1][1]?.body).toBe(JSON.stringify(body));expect(request.mock.calls[1][1]?.headers).toEqual({"X-Kollab-Workspace-View":nonce});expect(request.mock.calls[2]).toEqual(["/plugins/manucraft/workspace-view/"+nonce,{method:"DELETE"}]);
+      await act(async()=>root.render(<PluginViewHost {...props("b")}/>));await expect(old("review/start",{body})).rejects.toThrow("no longer authorized");expect(request).toHaveBeenCalledTimes(3);
+    } finally {await act(async()=>root.unmount());host.remove();confirm.mockRestore();vi.unstubAllGlobals();}
+  });
+
   it("contains a suspended real chat view and names that surface in its failure panel", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.useFakeTimers();

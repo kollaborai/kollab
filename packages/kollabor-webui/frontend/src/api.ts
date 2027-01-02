@@ -35,6 +35,8 @@ export type Session = {
   pick_restore?: { profile: string; model: string; effort: string; error?: string };
   /** Set while a plugin's agent run owns this session; the sidebar groups on it. */
   plugin?: string;
+  /** The id that plugin knows the run by (`k.agents.open`); the row's own id is the agent's. */
+  plugin_session?: string;
   /** A halt waiter's line ("Network halted by mac. Resume needs ..."): the chat runs no turn. */
   halted?: string;
   harness?: string;

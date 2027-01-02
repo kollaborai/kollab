@@ -2,10 +2,11 @@ import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { compareBuildIdentity } from "./engine-version";
 import { shouldShowUpdateNotice } from "./update-notice";
 import { refreshesSessionData } from "./session-refresh-events";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
 import type { ReactNode } from "react";
 import { ChatStoreProvider, LiveChatStore, useChatStore } from "./chat-store";
+import { newInputId } from "./chat-stream";
 import { browserChatRowCache } from "./chat-row-cache";
 import { useChatRuntime } from "./chat-runtime";
 import { PermissionCancellationProvider } from "./permission-cancellation";
@@ -118,7 +119,10 @@ import {
 } from "./api";
 import { applyModelChoice, pickLabel, runningKey, stateAfterPick } from "@/components/shell/model-choice";
 import { NoticeAction, NoticeBar } from "@/components/shell/NoticeBar";
-import { setPluginHost, startPluginRuntime } from "@/plugins/loader";
+import { waitForPluginAgent } from "@/plugins/open-agent";
+import { madePluginOf, PluginInstallDialog, type MadePlugin } from "@/plugins/install";
+import { refreshPlugins, setPluginHost, startPluginRuntime } from "@/plugins/loader";
+import { DraftLeaveHost, requestDraftLeave, withDraftLeave } from "@/plugins/draft-leave";
 import { pluginRegistry, usePlugins, type PluginsSnapshot } from "@/plugins/registry";
 import {
   PluginModalHost,
@@ -148,7 +152,7 @@ import { providerReady } from "@/provider-readiness";
 import { WhatsNewPage } from "@/components/updates/WhatsNewPage";
 import { FileLinksContext, useFileLinks } from "@/components/code/file-links";
 import { navigateToLearn } from "@/learn/navigation";
-import { inPhoneApp, inStoreDemo, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
+import { inPhoneApp, inStoreDemo, navigateToPluginPage, navigateToWhatsNew, pagePath, readMainPageRoute } from "@/utils/page-route";
 import { loadCanonicalWhatsNew } from "@/learn/changelog";
 import { WhatsNewDialog } from "@/whats-new/WhatsNewDialog";
 import { answerBackButton } from "@/phonelink/android-back";
@@ -288,7 +292,9 @@ function shownView(view: SessionView, hasFolder: boolean, plugins: PluginsSnapsh
   return missing ? "chat" : view;
 }
 
-function SessionViews({ session, shown, setView, refreshSignal, agentIsCurrent, daemonNotice }: {
+function SessionViews({ session, shown, setView, refreshSignal, agentIsCurrent, daemonNotice, sendToCurrentAgent, workspaceReadEnabled }: {
+  workspaceReadEnabled?: boolean;
+  sendToCurrentAgent?: (text: string) => Promise<void>;
   session: Session;
   shown: SessionView;
   setView: (view: SessionView) => void;
@@ -321,7 +327,7 @@ function SessionViews({ session, shown, setView, refreshSignal, agentIsCurrent, 
     ) : shown === "gallery" ? (
       <GalleryView api={api} sessionId={session.session_id} />
     ) : shown.startsWith("plugin:") ? (
-      <PluginViewHost viewKey={shown} session={session} />
+      <PluginViewHost viewKey={shown} session={session} sendToCurrentAgent={sendToCurrentAgent} workspaceApi={workspaceReadEnabled ? api : undefined} />
     ) : null}
     {/* Opened once, then kept mounted and hidden, so open files and shells survive a switch to Chat. */}
     {workspace && visited.editor ? (
@@ -421,6 +427,13 @@ function RuntimeShell({
   const roleBundles = useRoleBundles(api, workspace, !session.device);
   const plugins = usePlugins();
   const shown = shownView(view, Boolean(workspace), plugins);
+  const handoffView = useRef({ sessionId: session.session_id, shown });
+  handoffView.current = { sessionId: session.session_id, shown };
+  const handoffMounted = useRef(false);
+  useLayoutEffect(() => {
+    handoffMounted.current = true;
+    return () => { handoffMounted.current = false; };
+  }, []);
   // A plugin tab that is gone for good (plugin off or failed) moves the chat to Chat, so Chat is the tab marked.
   const viewGone = pluginViewGone(plugins, view);
   useEffect(() => {
@@ -531,7 +544,16 @@ function RuntimeShell({
               </FileLinksContext.Provider>
             ) : null}
             <SessionViews session={session} refreshSignal={refreshSignal} shown={shown} setView={setView}
-              agentIsCurrent={agentIsCurrent} daemonNotice={daemonNotice} />
+              agentIsCurrent={agentIsCurrent} daemonNotice={daemonNotice}
+              workspaceReadEnabled={Boolean(!session.device && workspace && !locked && store.connection === "live" && agentIsCurrent)}
+              sendToCurrentAgent={!session.device && workspace && !locked && store.connection === "live" && agentIsCurrent
+                ? async (text) => {
+                    await store.send({ id: newInputId("plugin-handoff"), text });
+                    // The original input was accepted; don't navigate someone who has switched chats/views.
+                    if (handoffMounted.current && handoffView.current.sessionId === session.session_id &&
+                        handoffView.current.shown === shown) setView("chat");
+                  }
+                : undefined} />
           </div>
         </div>
         <SessionPanel
@@ -750,7 +772,13 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   const [opening, setOpening] = useState<{ id: string; error?: string } | null>(null);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [supervisorEvents, setSupervisorEvents] = useState<StreamEvent[]>([]);
-  const [sessionView, setSessionView] = useState<SessionView>("chat");
+  const [sessionView, setSessionViewRaw] = useState<SessionView>("chat");
+  const sessionViewRef = useRef(sessionView);
+  sessionViewRef.current = sessionView;
+  const setSessionView = useCallback((view: SessionView) => {
+    if (view === sessionViewRef.current) return;
+    withDraftLeave(() => setSessionViewRaw(view));
+  }, []);
   const [activeActivity, setActiveActivity] = useState<Activity | null>(null);
   // Folded from the open session's events, so a hub-driven turn still animates.
   const eventActivityRef = useRef(NO_LIVE_ACTIVITY);
@@ -1402,6 +1430,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
     restore?: boolean;
     resumeConversationId?: string;
   } = {}): Promise<boolean> => {
+    if (!(await requestDraftLeave())) return false;
     openedRef.current = true;
     const operation = ++operationRef.current;
     setBusy(true);
@@ -1512,6 +1541,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   /** Open an agent on another computer. With no agent here on its network, start the
    * koordinator of that network's folder to carry it first (GET /sessions `network`). */
   const selectRemote = async (handle: string): Promise<boolean> => {
+    if (!(await requestDraftLeave())) return false;
     openedRef.current = true;
     const operation = ++operationRef.current;
     setOpening({ id: handle });
@@ -1554,6 +1584,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   const deleteSession = async (sessionId: string) => {
+    if (!(await requestDraftLeave())) return;
     openedRef.current = true;
     const operation = ++operationRef.current;
     setError(null);
@@ -1592,6 +1623,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   /** Resolves true once the chat is open (false if it failed or a newer click took over). */
   const selectSession = async (sessionId: string): Promise<boolean> => {
+    if (!(await requestDraftLeave())) return false;
     openedRef.current = true;
     const operation = ++operationRef.current;
     setBusy(true);
@@ -1800,8 +1832,28 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   };
 
   const aliveKey = agents.filter((agent) => agent.active).map((agent) => agent.name).join(",");
-  const pluginHostActions = useRef({ returnToChat, selectSession });
-  pluginHostActions.current = { returnToChat, selectSession };
+  const openPluginAgent = async (id: string) => {
+    const operation = ++operationRef.current;
+    const wanted = () => operation === operationRef.current;
+    setBusy(true);
+    setBusyMessage("Opening the agent…");
+    const found = await waitForPluginAgent(id, () => loadSessions(), wanted);
+    if (!wanted()) return; // the person opened something else meanwhile
+    setBusy(false);
+    setBusyMessage("");
+    if (found) await selectSession(found);
+    else setError("The agent could not be opened. It may have finished already.");
+  };
+  const pluginHostActions = useRef({ returnToChat, openPluginAgent });
+  pluginHostActions.current = { returnToChat, openPluginAgent };
+
+  // Create Plugin asks for its Add to Kollab button. The person still reviews and confirms it in Kollab's own window.
+  const [madePlugin, setMadePlugin] = useState<MadePlugin | null>(null);
+  useEffect(() => {
+    const review = (event: Event) => setMadePlugin(madePluginOf(event));
+    window.addEventListener("kollab:add-made-plugin", review);
+    return () => window.removeEventListener("kollab:add-made-plugin", review);
+  }, []);
 
   // Web plugins (docs/specs/plugins.md): loaded once per page; they reach the chat's views and chats through the host.
   useEffect(() => startPluginRuntime(api), []);
@@ -1815,7 +1867,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
         },
         openSession: (sessionId) => {
           pluginHostActions.current.returnToChat();
-          void pluginHostActions.current.selectSession(sessionId);
+          void pluginHostActions.current.openPluginAgent(sessionId);
         },
       }),
     [],
@@ -1838,6 +1890,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   return (
     <PhoneAppSecurityBoundary>
+    <DraftLeaveHost />
     <GemAppearanceProvider api={api} refreshKey={aliveKey}>
       <VoiceSetupContext.Provider value={voiceSetup}>
       <AvatarImageProvider api={api}>
@@ -1849,7 +1902,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           rooms={rooms.rooms}
           roomId={rooms.active?.id}
           roomActivity={rooms.activity}
-          onRoom={(room) => { returnToChat(); rooms.select(room); }}
+          onRoom={(room) => withDraftLeave(() => { returnToChat(); rooms.select(room); })}
           onUpdateRoom={rooms.update}
           onForgetRoom={rooms.forget}
           learnActive={learnRoute !== null}
@@ -2017,6 +2070,19 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             face={voiceFace}
           />
         ) : null}
+        {madePlugin ? (
+          <PluginInstallDialog
+            api={api}
+            action="install"
+            made={madePlugin}
+            onClose={() => setMadePlugin(null)}
+            onApplied={async () => {
+              await refreshPlugins();
+              navigateToPluginPage(madePlugin.id, "workspace");
+            }}
+            onRestoreFocus={() => undefined}
+          />
+        ) : null}
         {learnRoute ? <Suspense fallback={null}><LearnDialog route={learnRoute} onNavigate={navigateToLearn} onExit={returnToChat} /></Suspense> : null}
         <SidebarInset
           id="app-main-pane"
@@ -2024,7 +2090,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           className={`${contained ? "h-[calc(100%-1rem)] max-h-[calc(100%-1rem)]" : "h-[calc(var(--visual-viewport-height,100svh)-1rem-var(--safe-top))] max-h-[calc(var(--visual-viewport-height,100svh)-1rem-var(--safe-top))]"} min-h-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}
         >
           {whatsNewActive ? <WhatsNewPage onExit={returnToChat} /> : null}
-          {pluginPage ? <PluginPage pluginId={pluginPage.plugin} pageId={pluginPage.page} onExit={returnToChat} /> : null}
+          {pluginPage ? <PluginPage pluginId={pluginPage.plugin} pageId={pluginPage.page} onExit={returnToChat} session={activeSession} /> : null}
           <div className={whatsNewActive || pluginPage ? "hidden" : "contents"}>
           {/* An open chat and a room have the ring in their own header. */}
           {!rooms.active && (!activeSession || activeSession.halted) ? <VoiceSetupRing className="absolute top-2 right-3 z-20" /> : null}

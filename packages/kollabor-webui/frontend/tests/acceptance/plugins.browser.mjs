@@ -74,7 +74,35 @@ const brokenPlugin = {
   services: [],
   uses: [],
 };
-let pluginEntries = [plugin];
+const candidateRoot = process.env.MANUCRAFT_HANDOFF_ROOT ? path.resolve(process.env.MANUCRAFT_HANDOFF_ROOT) : null;
+const candidateManifest = candidateRoot ? JSON.parse(readFileSync(path.join(candidateRoot, "kollab-plugin.json"), "utf8")) : null;
+const candidate = candidateManifest ? {
+  ...plugin, id: "manucraft@dev", name: candidateManifest.name, version: candidateManifest.version,
+  kind: "dev", source: candidateRoot, services: [],
+  web: { ...candidateManifest.web, hash: sha256(readFileSync(path.join(candidateRoot, candidateManifest.web.entry)), "hex") },
+  contributes: candidateManifest.contributes, uses: candidateManifest.uses, granted: candidateManifest.uses,
+} : null;
+const candidateInputs = [];
+// Optional real candidate engine proof uses the scratch token produced by the fixture's normal auth.
+const realEngineFixture = process.env.MANUCRAFT_REAL_ENGINE_FIXTURE;
+const realEnginePort = realEngineFixture ? Number(readFileSync(path.join(realEngineFixture,"engine-port"),"utf8")) : null;
+const realEngineToken = realEngineFixture ? readFileSync(path.join(realEngineFixture,"home/.kollab/engine.token"),"utf8").trim() : null;
+function realEngineProxy(pathname, req, res) {
+  const proxy = http.request({hostname:"127.0.0.1",port:realEnginePort,path:pathname,
+    method:req.method,headers:{Authorization:`Bearer ${realEngineToken}`,"Content-Type":"application/json",
+      ...(req.headers["x-kollab-workspace-view"] ? {"X-Kollab-Workspace-View":req.headers["x-kollab-workspace-view"]} : {})}}, reply => {
+    res.writeHead(reply.statusCode, {"content-type":reply.headers["content-type"] ?? "application/json"});
+    reply.pipe(res);
+  });
+  proxy.on("error", () => send(res,502,"application/json",'{"detail":"fixture engine unavailable"}'));
+  req.pipe(proxy);
+}
+function recordedCandidateInputs() {
+  const file = realEngineFixture ? path.join(realEngineFixture,"rpc.jsonl") : null;
+  if (!file) return candidateInputs;
+  return existsSync(file) ? readFileSync(file,"utf8").trim().split("\n").filter(Boolean).map(line=>JSON.parse(line)) : [];
+}
+let pluginEntries = candidate ? [candidate] : [plugin];
 const pluginEventStreams = new Set();
 const chatStreams = new Set();
 let chatStreamRequests = 0;
@@ -169,7 +197,7 @@ function engine(url, req, res) {
   const { pathname } = url;
   if (pathname.startsWith("/plugins/") || pathname === "/engine/plugins/events") pluginLoadRequests += 1;
   if (pathname === "/api/config") {
-    sendJson(res, { engine_url: "/engine" });
+    sendJson(res, { engine_url: "/engine", ...(candidate ? {engine_version: "0.36.0"} : {}) });
     return true;
   }
   if (pathname === "/engine/update/check") {
@@ -187,6 +215,33 @@ function engine(url, req, res) {
     });
     return true;
   }
+  if (candidate && pathname.startsWith("/plugins/manucraft@dev/web/")) {
+    const name = pathname.slice("/plugins/manucraft@dev/web/".length);
+    if (!["index.js", "index.css", "config-editor.js", "config-model.js", "workspace-schema.js", "setup-handoff.js"].includes(name)) {
+      send(res, 404, "text/plain", "not found"); return true;
+    }
+    send(res, 200, mime[path.extname(name)], readFileSync(path.join(candidateRoot, "web/dist", name)));
+    return true;
+  }
+  if (candidate && pathname === "/engine/agents") {
+    sendJson(res, { agents: [], live: [{name:"local-coder", agent_id:"fixture-agent", state:"idle", current_task:"", solo:true, project:"/fixture", version:"0.36.0"}] });
+    return true;
+  }
+  if (candidate && realEngineFixture &&
+      /^\/engine\/plugins\/manucraft@dev\/(?:workspace-view(?:\/[A-Za-z0-9_-]+)?|api\/workspace)$/.test(pathname)) {
+    realEngineProxy(pathname.slice("/engine".length),req,res);
+    return true;
+  }
+  if (candidate && pathname === "/engine/sessions/fixture-session/inputs" && req.method === "POST") {
+    if (realEngineFixture) {
+      realEngineProxy("/sessions/fixture-session/inputs",req,res);
+      return true;
+    }
+    let body = "";
+    req.on("data", chunk => body += chunk);
+    req.on("end", () => { candidateInputs.push(JSON.parse(body)); sendJson(res, {accepted:true}); });
+    return true;
+  }
   if (pathname === "/plugins/hello/web/index.js") {
     send(res, 200, mime[".js"], helloJs);
     return true;
@@ -201,6 +256,10 @@ function engine(url, req, res) {
   }
   if (pathname === "/engine/plugins" && req.method === "GET") {
     pluginListRequests += 1;
+    if (realEngineFixture) {
+      realEngineProxy("/plugins",req,res);
+      return true;
+    }
     sendJson(res, { schema: 1, server_time: Math.floor(Date.now() / 1000), plugins: pluginEntries });
     return true;
   }
@@ -338,6 +397,59 @@ async function showHelloView(page, panel) {
   const button = panel.getByRole("button", { name: "Hello View", exact: true });
   await clickPluginControl(page, button, "Hello View");
   await page.getByText("Hello from your plugin!", { exact: true }).waitFor({ timeout: 5000 });
+}
+
+async function manucraftWorkspaceFlow() {
+  const {context,page} = await openApp(1440,900);
+  try {
+    const panel = page.getByRole("complementary",{name:"Session Controls"});
+    await panel.waitFor({timeout:10000});
+    await clickPluginControl(page,panel.getByRole("button",{name:"ManuCraft",exact:true}).first(),"ManuCraft view");
+    const click = page.getByRole("button",{name:"Read fixture book",exact:true});
+    await click.waitFor({timeout:10000});
+    const mint = page.waitForResponse(r=>new URL(r.url()).pathname === "/engine/plugins/manucraft@dev/workspace-view" && r.request().method() === "POST");
+    const read = page.waitForResponse(r=>new URL(r.url()).pathname === "/engine/plugins/manucraft@dev/api/workspace");
+    await click.click();
+    assert.equal((await mint).status(),200);
+    assert.equal((await read).status(),200);
+    await page.getByText("fixture-a",{exact:true}).waitFor({timeout:10000});
+    console.log("Workspace proof: real built host selected-view callback reads only fixture-a through actual authenticated engine lease");
+  } finally { await context.close(); }
+}
+
+async function manucraftHandoffFlow() {
+  const { context, page } = await openApp(1440, 900);
+  try {
+    const panel = page.getByRole("complementary", {name:"Session Controls"});
+    await panel.waitFor({timeout:10000});
+    await clickPluginControl(page, panel.getByRole("button", {name:"ManuCraft", exact:true}).first(), "ManuCraft view");
+    // Menu and view share the same name; choose session view if the global page opens first.
+    const start = page.getByRole("button",{name:"Start fresh",exact:true});
+    await start.waitFor({timeout:10000});
+    const initial = page.waitForEvent("dialog", {timeout:5000});
+    const firstClick = start.click();
+    const declined = await initial;
+    assert.match(declined.message(), /ManuCraft.*\/fixture[\s\S]*Start fresh[\s\S]*Do not change the manuscript/);
+    await declined.dismiss();
+    await firstClick;
+    await page.getByText("Cancelled. Nothing was sent.",{exact:true}).waitFor();
+    assert.equal(recordedCandidateInputs().length,0);
+    const next = page.waitForEvent("dialog",{timeout:5000});
+    const admitted = page.waitForResponse(resp => new URL(resp.url()).pathname === "/engine/sessions/fixture-session/inputs" && resp.request().method() === "POST", {timeout:5000});
+    const secondClick = page.getByRole("button",{name:"Review and send setup",exact:true}).click();
+    const approved = await next;
+    await approved.accept();
+    await secondClick;
+    await admitted;
+    const captured = recordedCandidateInputs();
+    assert.equal(captured.length,1);
+    if (realEngineFixture) {
+      assert.equal(captured[0].session,"fixture-session");
+      assert.equal(captured[0].method,"state.chat_stream.add_input");
+    }
+    assert.match((realEngineFixture ? captured[0].params : captured[0]).text, /Start fresh.*\/fixture.*Do not change the manuscript/);
+    console.log(`ManuCraft browser proof: real built host and candidate, refusal sends zero, approval posts exactly one fixture input${realEngineFixture ? " through real authenticated engine and isolated RPC recorder" : ""}`);
+  } finally { await context.close(); }
 }
 
 async function desktopFlow() {
@@ -535,7 +647,7 @@ try {
   buildOut = process.env.PLUGIN_BUILD_OUT
     ? path.resolve(process.env.PLUGIN_BUILD_OUT)
     : mkdtempSync(path.join(os.tmpdir(), "kollab-plugins-"));
-  execFileSync(process.execPath, ["scripts/build.mjs", "--outDir", buildOut], {
+  if (!process.env.PLUGIN_REUSE_BUILD) execFileSync(process.execPath, ["scripts/build.mjs", "--outDir", buildOut], {
     cwd: frontendRoot,
     stdio: "inherit",
     timeout: 600000,
@@ -549,13 +661,16 @@ try {
   origin = `http://127.0.0.1:${server.address().port}`;
   await assertMalformedPathIsGeneric(server.address().port);
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH ?? chromium.executablePath() });
-  if (process.env.PLUGIN_CSS_WARNING_ONLY === "1") {
+  if (candidate) {
+    if (process.env.MANUCRAFT_WORKSPACE_PROOF === "1") await manucraftWorkspaceFlow();
+    else await manucraftHandoffFlow();
+  } else if (process.env.PLUGIN_CSS_WARNING_ONLY === "1") {
     await pluginCssWarningFlow();
     console.log("plugin CSS scope browser proof: install review shows the unscoped selector warning");
   } else {
     await desktopFlow();
   }
-  if (process.env.PLUGIN_CSS_WARNING_ONLY !== "1" && process.env.PLUGIN_DESKTOP_ONLY !== "1") {
+  if (!candidate && process.env.PLUGIN_CSS_WARNING_ONLY !== "1" && process.env.PLUGIN_DESKTOP_ONLY !== "1") {
     await tabletFlow();
     await phoneFlow();
     await livePluginRemovalFlow();
@@ -564,7 +679,7 @@ try {
   }
   assert.ok(chatStreamRequests > 0, "the open chat reads its stream from the fixture");
   assert.deepEqual(problems, [], "no page errors or CSP violations");
-  if (process.env.PLUGIN_CSS_WARNING_ONLY !== "1") {
+  if (!candidate && process.env.PLUGIN_CSS_WARNING_ONLY !== "1") {
     console.log(process.env.PLUGIN_DESKTOP_ONLY === "1"
       ? "plugins acceptance: desktop Hello view, page and dialog pass at 1440 px"
       : "plugins acceptance: Hello view, page and dialog pass at 1440, 820 and 390 px; live removal, throwing bundle and plugins=off pass");

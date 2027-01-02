@@ -289,10 +289,84 @@ the UI calls them Background Processes.
 |---|---|---|
 | `agents` | start agent runs that ask before each tool | yes |
 | `agents:unattended` | start `trust_all` agent runs | yes |
+| `agents:handoff` | ask the user to confirm a visible message to the current local session, without starting a new agent | yes |
+| `workspace:read` | resolve the selected local session's workspace for validated read-only metadata and section reads | yes |
+| `workspace:draft` | separate author draft storage via fixed selected-view routes; never manuscript-source mutation | yes |
+| `workspace:review` | explicitly confirmed ManuCraft selected chapter review action; requires `workspace:read` and `agents` as well | yes |
 | `secret:<NAME>` | read that one secret through `ctx.secrets`; or hand it to a read-only agent run | yes |
 | `run:<programs>` | run these programs | no |
 | `net:<hosts>` | talk to these hosts | no |
 | `files:<paths>` | read or write outside its data folder | no |
+
+For `workspace:draft`, the optional selected-view `workspaceDraft(path, {body, signal})`
+callback requires an independently reviewed grant and a live local workspace.
+Only POST routes `draft/base`, `draft/open`, `draft/revisions`, `draft/start`,
+`draft/save`, and `draft/restore` are admitted; the host confirms every mutation,
+serializes a snapshot, and binds a single-use selected-view lease to the exact
+body digest. A cancelled host confirmation does not mint or send anything.
+Ordinary read leases, generic plugin tokens, remote views, stale or revoked
+leases, and changed session roots cannot authorize a draft. The plugin resolves
+the body-bound scope with `ctx.workspace_sessions.resolve_draft(raw_body)`.
+An approved mounted local draft view may also report a dirty boolean via the
+optional `reportDraftDirty(dirty)` callback. The host binds the callback to
+that exact view, local workspace and active approved package revision. It
+never receives editor text or a plugin function to run during navigation.
+Host-initiated session/view transitions which would unmount the editor ask
+Keep editing or Discard and leave; stale, revoked and unmounted reporters
+cannot keep a guard active. Hidden page overlays which retain the editor
+do not discard it. Forced engine/capability loss or direct browser routing
+is not a controllable navigation and may unmount a view.
+
+Local account confirmation is NOT independent proof of a specific author's
+identity, and this grant does not authorize manuscript-source writes.
+
+For `workspace:read`, the selected live local folder's plugin view receives
+a first-party `workspaceRead(path, {body?, signal?})` callback. Ordinary
+`k.api`, global plugin pages, rooms, remote views, and background plugin
+bearers cannot acquire a workspace scope. The host mints a 15-second,
+one-use nonce via local full-user-authenticated
+`POST /plugins/<id>/workspace-view` with the captured session ID, declared
+view ID, method and own-plugin API path/query. The opaque nonce stays in
+the host and is carried in the `X-Kollab-Workspace-View` header on the
+matching authenticated request. The engine binds it to the exact registered
+session object, canonical workspace, approved revision, plugin and route.
+Unloading a view aborts reads, revokes returned nonces through local
+`DELETE /plugins/<id>/workspace-view/<nonce>`, and discards stale results.
+The request scope is consumed once and marked inactive in dispatch cleanup
+(including in any inherited async context), so replay or background access
+fails. A grant change, stale or remote session, workspace relocation, changed
+plugin revision, mismatched route, or expired/revoked nonce refuses access.
+
+Inside a plugin router, `ctx.workspace_sessions.resolve()` resolves only
+that active request scope; it never trusts a browser-supplied path. An
+optional session ID is only a consistency check, never a selector.
+
+For `workspace:review`, only the declared ManuCraft `book-workspace` local view
+receives `workspaceReview(path, {body, signal?})` after all three capabilities
+(`workspace:read`, `workspace:review`, `agents`) are declared and granted. The
+host displays the selected session/folder, chapter/source fingerprint, explicit
+native loadout, exact request body and action disclosure for confirmation. A
+decline sends nothing. After confirmation, the host mints a short-lived one-use
+lease tied to the same session object, root, view, approved plugin revision,
+POST route and exact canonical serialized body SHA-256. The dispatcher consumes
+it and checks the received bytes before exposing `resolve_review()`; no normal
+workspace read lease or generic plugin bearer can perform review actions. Only
+`review/start` and `review/answer` additionally create the native interactive
+agent admission context; `review/apply` and `review/cancel` cannot start agents.
+`review/status` remains a selected-view read route. ManuCraft native runs must
+use the plugin-owned direct disposable project, local `panel-update` agent,
+explicit native loadout, ask, no tools, secrets or environment. Manuscript
+readers and source files stay unchanged; only explicit Apply writes scoped
+plugin-owned review metadata. This is an application capability boundary, not a
+sandbox for arbitrary approved plugin code. Actual author authorization to send
+chapter text is a separate user decision, not implied by installing the plugin.
+
+The ManuCraft adapter uses `workspaceRead("workspace")` and
+`workspaceRead("chapter", {body:{chapterId, expectedManifestVersion,
+expectedIndexVersion}})` for read-only metadata and section content;
+there is no generic write/relocation endpoint. This is a boundary for the
+supported plugin capability APIs, not a sandbox around trusted code that
+already runs in Kollab's process.
 
 Saving a granted secret from the web UI uses two engine routes (#2590). `GET /plugins/<id>/secrets`
 returns `[{"name", "saved"}]` for each secret the plugin was granted and never a value; it answers 409
@@ -430,7 +504,10 @@ Passed to `make_router(ctx)`:
 | `ctx.settings.get()`, `ctx.settings.save(values)` | its settings (the one writer, below) |
 | `ctx.events.publish(topic, data)` | SSE to its web code |
 | `ctx.notify(text, button=None)` | a NoticeBar notice in every open web UI |
-| `await ctx.agents.run(**request)`, `ctx.agents.get(run_id)`, `ctx.agents.cancel(run_id)` | agent runs (below); in the engine only |
+| `await ctx.agents.run(**request)`, `ctx.agents.get(run_id)`, `ctx.agents.cancel(run_id)`, `await ctx.agents.resume(**answer)`, `ctx.agents.close(run_id)` | agent runs (below); in the engine only |
+| `ctx.workspace_sessions.resolve()` | canonical workspace root bound to the authenticated, active selected-view read request; only with `workspace:read` declared and granted |
+| `ctx.workspace_sessions.resolve_draft(raw_body)` | same selected-view restriction, separate `workspace:draft` grant and exact body digest |
+| `ctx.workspace_sessions.resolve_review()` | exact scoped ManuCraft review action lease, separate from read, after local confirmation and all review grants |
 | `ctx.secrets.get(name)` | a secret from this plugin's own slot in kollab's secret store, saved in Settings > Plugins or with `kollab plugin secret <id> <name>`; needs `secret:<name>` |
 | `ctx.services.status()` | its own background processes |
 | `ctx.lock(name)` | a `kollabor_config.file_lock` lock in its data folder |
@@ -464,6 +541,7 @@ their plugin token.
   final_text, transcript, error, usage: {input, cached, output, cost, model}, session_id, started}`; `input` is uncached prompt
   tokens, `cached` the prompt tokens served from the provider cache, `model` the one that answered last, and `cost` is USD
   from the usage ledger's price list with cache reads at the cache discount, or `null` for a model with no price. `DELETE .../agents/{run_id}` cancels.
+- `loadout` names a saved profile or a login; with a login, `model` and `effort` pick the exact model, the way a chat starts.
 - `folder` goes through `folder_or_400`. `approval` is `ask` when absent, which confirms every tool call and ignores
   approvals saved for the project; `trust_all` needs
   `agents:unattended`. Each name in `secrets` needs `secret:<NAME>`, and secrets are refused for a run
@@ -493,6 +571,65 @@ their plugin token.
   These fields let the daily counter assign and deduplicate a completed run even after a crash.
 - At most `max_concurrent_runs` (default 4) runs per plugin run at once.
 - `tools` narrows the agent bundle's tools allowlist; it never widens it.
+
+### Explicit local inline answer/resume
+
+One-turn behavior is unchanged unless a local browser POST to the plugin's own
+engine router requests `allow_resume: true` in `await ctx.agents.run(...)`.
+It requires a declared and approved `agents` grant, `approval: "ask"`, an explicit
+tool allowlist (no wildcard), and no secrets. The existing normal permission prompts
+remain active; saved approvals are not used. A user-facing plugin must validate its
+question and answer correlation and call resume only in response to the user's
+explicit answer. Host enforcement is a matching, active, local full-engine-user-
+authenticated POST, not a background plugin token, remote route, stale task,
+or proof of a physical mouse gesture. Opt-in runs are local/solo.
+
+On a successful turn, `get(run_id)` returns the normal `done` result and
+`resumable: true` while its exact daemon waits. Retention ends after at most
+five minutes, the remaining original deadline, release, or process exit.
+A waiting daemon retains its concurrency slot. The plugin may use:
+
+```python
+receipt = await ctx.agents.resume(
+    previous_run_id=last_run_id,
+    answer_text=user_answer,
+    idempotency_key=f"{answer_id}:{answer_attempt}",
+)
+# receipt = {"run_id": "...", "session_id": original_session_id}
+```
+
+No session, folder, model, tools, approval or secret override is accepted. The
+engine rechecks current approval, plugin revision, the exact previous row and
+live PID/start time, original folder, daily token admission and remaining
+cumulative budget. A locked, atomic durable row transition admits at most one
+successor. Exact retry of the same answer key/predecessor/text returns the same
+receipt even after a lost response; changing any of those is refused. The same
+daemon consumes the successor exactly once, keeps its application/conversation,
+and uses a unique correlated native client broker request ID. A daemon crash
+after admission/claim fails rather than starting another daemon or replaying an
+unknown-delivery answer. No successful result is fabricated from an earlier
+turn's output; if conversation compaction makes the new result ambiguous, fail
+closed. Every successor uses remaining original deadline and token budget.
+
+Poll `ctx.agents.get(new_run_id)`, never the predecessor, for the resumed result.
+For a completed final result, call `ctx.agents.close(run_id)` to release retention,
+preserving its result. For cancellation call `ctx.agents.cancel(latest_run_id)`;
+a stale predecessor is refused. A retained run's `session_closed` is true only
+when its PID/start-time pair is no longer live and spawning is not pending.
+When status is cancelled, require `cancellation_confirmed: true` before deleting
+any disposable workspace. A cancellation acknowledgement is not confirmed exit.
+No direct generic HTTP resume route or unattended answer transport is added.
+Answers, initial briefs and resulting transcripts are persisted in the plugin's
+existing private run archive; do not solicit secrets or credentials in inline
+answers. Lifecycle operations (engine and CLI disable/remove/purge, and CLI
+approval-changing attach/detach/update) refuse while a run or retained daemon
+is active, while a launch is unresolved, or until its exact PID/start identity
+is confirmed gone. Access denied and unknown process state are not proof of exit.
+Admission rechecks the current package approval inside the shared run-table lock.
+Released/expired/cancelled daemons occupy concurrency capacity until confirmed
+exit. A retained launch whose owner crashed before recording completion remains
+blocked rather than guessing that no daemon can appear.
+A selected-view workspace-read request is never a context for admitting agent work.
 
 ### Usage and the daily cap
 
@@ -621,9 +758,24 @@ background processes; the `python` part reaches agents when they restart.
   `{label, open}` or `{label, run}` and returns its dismissal; a notice from `ctx.notify` arrives on
   `GET /plugins/events` as topic `notice` with a `{label, open}` button. `k.toast(text)` is a notice that
   leaves after 5 s: the app has no separate toast.
+- **Dictate**: `k.Dictate` is a microphone button for a text field, `{field, onText, disabled, onBusy}`. Kollab opens the microphone,
+  writes the words down on the computer that hears for voice (`POST /voice/dictation`, a minute at most) and hands the plugin
+  the text. The plugin gets no sound and needs no permission for it.
 - A plugin view's key among the chat's views is `plugin:<plugin id>:<view id>`. The app keeps one view for
   every chat (as for Code Editor), so "each chat remembers its own tab" is not built; a chat that cannot
   show the plugin's tab shows Chat.
+- **Explicit agent handoff:** a local, connected session view with a folder may receive
+  `handoffToAgent(text): Promise<"sent" | "cancelled">`, only when the plugin declares
+  and is granted `agents:handoff`. Global pages, modals, remote and room views get no
+  handoff. The host confirms the plugin name, exact selected agent/folder and full
+  text before sending it using the open chat's normal authenticated input path. No
+  plugin-specified destination, hidden turn, unattended send, or change to approval
+  mode is allowed. A stale/unmounted view, disabled or replaced plugin, missing grant,
+  rejected request or concurrent handoff must not silently send. The accepted input
+  becomes a visible chat turn; on success the host returns to Chat. A failed send
+  leaves the view visible with an error; the plugin must not automatically retry.
+  Test with two isolated session fixtures, confirmation accept/decline, unmount,
+  missing grant, rejected send and inaccessible surfaces.
 - The menu count kollab sets, in order: `Failed to Load` (its web code failed on this page, or `/plugins`
   reports `state: "error"`), `Stopped` (a background process is `crash-stopped`), `Stopping` (without the
   minutes left); otherwise the plugin's own `{text, hint}`.

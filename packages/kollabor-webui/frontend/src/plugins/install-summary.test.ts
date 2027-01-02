@@ -122,6 +122,22 @@ describe("declared plugin uses", () => {
     ]);
   });
 
+  it("discloses consent-only handoff separately from autonomous agent runs", () => {
+    expect(describeUses(["agents:handoff"])).toEqual({
+      throughKollab: ["Can ask you to send a visible message to the current local chat."],
+      onItsOwn: [],
+      other: [],
+    });
+  });
+
+  it("discloses workspace:read as a session-scoped Kollab capability", () => {
+    expect(describeUses(["workspace:read"])).toEqual({
+      throughKollab: ["Can read validated workspace metadata and sections for the selected local session."],
+      onItsOwn: [],
+      other: [],
+    });
+  });
+
   it("says declared agents may run without asking when unattended is declared", () => {
     expect(describeUses(["agents", "agents:unattended", "secret:GITHUB_TOKEN"])).toEqual({
       throughKollab: [

@@ -1,0 +1,1 @@
+The JSON renderer uses @json-render/core and @json-render/react 0.24.0 (Apache-2.0). Zod is MIT-licensed: standalone lock 4.3.6, root frontend lock 4.6.6 for the bundled production build. License texts are in licenses/. React and its JSX runtime are supplied by Kollab. Recheck applicable license and notice requirements before distributing.

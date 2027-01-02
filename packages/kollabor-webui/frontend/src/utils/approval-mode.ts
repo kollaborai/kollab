@@ -26,8 +26,8 @@ function titleizeMode(value: string): string {
 }
 
 export function normalizeApprovalMode(value: unknown): string {
-  if (value === null || value === undefined) return "trust_all";
-  const raw = String(value);
+  // The engine sends nothing when it could not read the mode. Naming a real one would be a guess.
+  const raw = String(value ?? "") || "unknown";
   return MODE_BY_ORDINAL[raw] ?? raw.toLowerCase();
 }
 

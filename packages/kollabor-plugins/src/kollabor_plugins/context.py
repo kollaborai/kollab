@@ -1,6 +1,7 @@
 """Capability-scoped context supplied to an engine plugin router."""
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -64,6 +65,15 @@ class _Agents:
         """Start an agent run; returns {run_id, session_id} at once."""
         return await self._require().start(request)
 
+    async def resume(self, *, previous_run_id, answer_text, idempotency_key):
+        """Admit one user-requested continuation on an opted-in retained run."""
+        return await self._require().resume(previous_run_id=previous_run_id,
+                                           answer_text=answer_text, idempotency_key=idempotency_key)
+
+    def close(self, run_id):
+        """Release a completed retained session without discarding its result."""
+        return self._require().close(run_id)
+
     def get(self, run_id):
         return self._require().get(run_id)
 
@@ -96,6 +106,39 @@ class _Services:
         return services
 
 
+class PluginWorkspaceSessionError(Exception):
+    """A safe, structured refusal from the engine workspace-session capability."""
+
+    def __init__(self, status_code: int, code: str, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class WorkspaceSessionScope:
+    """Immutable authorization for one plugin and one selected workspace session."""
+
+    plugin_id: str
+    session_id: str
+    workspace_root: Path
+
+    def assert_binding(self, plugin_id: str, session_id: str) -> None:
+        if self.plugin_id != plugin_id or self.session_id != session_id:
+            raise PluginWorkspaceSessionError(
+                403,
+                "workspace_scope_mismatch",
+                "Workspace scope does not match this plugin and session.",
+            )
+
+    def __repr__(self) -> str:
+        return (
+            f"WorkspaceSessionScope(plugin_id={self.plugin_id!r}, "
+            f"session_id={self.session_id!r}, workspace_root=<redacted>)"
+        )
+
+
 class PluginContext:
     def __init__(
         self,
@@ -111,6 +154,7 @@ class PluginContext:
         local_guard: Callable | None = None,
         token: str | None = None,
         agent_runner=None,
+        workspace_sessions=None,
     ):
         if not _valid_data_id(plugin_id):
             raise ValueError("Invalid plugin id")
@@ -124,6 +168,7 @@ class PluginContext:
         self.events = _Events(plugin_id, publish)
         self.services = _Services(self)
         self.agents = _Agents(agent_runner)
+        self.workspace_sessions = workspace_sessions
         self._notify = notify
         self._heartbeat = heartbeat
         self._local_guard = local_guard

@@ -649,7 +649,14 @@ def create_app(
                         root = package_root.resolve()
                         if root.parent != bundle_dir.resolve():
                             return None
-                        approved = files_sha256(root)
+                        if builtin.get("uses"):
+                            from kollabor_plugins.bundled_approval import approved_bundle
+                            approved_root, approval = approved_bundle(home, registry, base_id)
+                            if approved_root.resolve() != root:
+                                return None
+                            approved = approval["files_sha256"]
+                        else:
+                            approved = files_sha256(root)
                     else:
                         record = registry["plugins"].get(base_id)
                         if not isinstance(record, dict) or not record.get("enabled"):

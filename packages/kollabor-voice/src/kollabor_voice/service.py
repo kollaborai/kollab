@@ -46,6 +46,9 @@ RECORDER_TIMEOUT_S = 5
 # A page that records a voiceprint sends its sound twice a second. After this long without any, it is closed.
 READING_SILENT_S = 10
 MAX_SOUND_S = 2  # in one request
+MAX_DICTATIONS = 4  # at once, each at most as long as the page may talk
+# A service that only wrote down text fields ends after this long without one: its models hold gigabytes of memory.
+DICTATION_IDLE_S = 300.0
 
 
 class VoiceService:
@@ -117,6 +120,9 @@ class VoiceService:
         self.gate = SpeakerGate(root)
         self.gate_task = None
         self.reading = None  # the segmenter for what a page sends while it records a voiceprint
+        self.dictations = {}  # by id: what pages said into a text field, until it is written down
+        self.dictated_at = None  # the last time somebody talked into a text field
+        self.claimed = False  # a chat had a talk here: the models stay for its next one
         self.reading_tasks = set()
         self.read_at = 0.0  # when that page last sent something
         self.left_out_lines = 0  # how many of them a room remembers
@@ -373,6 +379,7 @@ class VoiceService:
                     return self.claim_result()
                 await self.release_owner()
                 self.last_activation = activated
+                self.claimed = True
                 self.error = None
                 self.last_transcript = None
                 self.owner = dict(
@@ -403,6 +410,8 @@ class VoiceService:
             return self.gate.status()
         if op == "speaker_read":
             return await self.read_aloud(request)
+        if op == "dictate":
+            return await self.dictate(request)
         delegated = self.delegates.get(request.get("token"))
         if delegated:
             if op not in {
@@ -764,8 +773,6 @@ class VoiceService:
 
         The sound is judged and forgotten: it is not written down and no agent gets it.
         """
-        import numpy as np
-
         want_setup(self.root)  # a service that only this page needs stays while it loads its models
         if request.get("start"):
             async with self.lifecycle:
@@ -776,20 +783,66 @@ class VoiceService:
                 self.reading = await asyncio.to_thread(self.new_segmenter)
                 self.read_at = time.monotonic()
         elif self.reading and self.gate.recording:
-            try:
-                heard = np.frombuffer(base64.b64decode(request["sound"], validate=True), "<i2")
-            except (KeyError, TypeError, ValueError):
-                heard = ()
-            if not 0 < len(heard) <= MAX_SOUND_S * 16000:
-                raise VoiceError("invalid_audio", "This is not sound that Kollab can hear")
+            heard = self.sound_of(request)
             self.read_at = time.monotonic()
             started_at = time.time() - len(heard) / 16000
-            for segment in self.reading.feed(heard.astype(np.float32) / 32768, started_at):
+            for segment in self.reading.feed(heard, started_at):
                 self.unjudged += len(segment.audio)
                 task = asyncio.create_task(self.learn(segment))
                 self.reading_tasks.add(task)
                 task.add_done_callback(self.reading_tasks.discard)
         return self.gate.status(self.unjudged_seconds())
+
+    @staticmethod
+    def sound_of(request):
+        """What a page's microphone heard: at most MAX_SOUND_S, 16 bits, mono, 16000 a second."""
+        import numpy as np
+
+        try:
+            heard = np.frombuffer(base64.b64decode(request["sound"], validate=True), "<i2")
+        except (KeyError, TypeError, ValueError):
+            heard = ()
+        if not 0 < len(heard) <= MAX_SOUND_S * 16000:
+            raise VoiceError("invalid_audio", "This is not sound that Kollab can hear")
+        return heard.astype(np.float32) / 32768
+
+    def dictation_over(self):
+        """Only text fields used this service, and none does any more."""
+        if self.claimed or self.owner or self.reading or self.dictations or self.dictated_at is None:
+            return False
+        return time.monotonic() - self.dictated_at > DICTATION_IDLE_S
+
+    def forget_dictations(self):
+        """A page that went away: what it said is dropped."""
+        for key in [key for key, kept in self.dictations.items() if time.monotonic() - kept["at"] > READING_SILENT_S]:
+            del self.dictations[key]
+
+    async def dictate(self, request):
+        """The words in what a person said into a text field (`last` ends it). No microphone opens here, so no lease.
+
+        The sound is written down and forgotten: no file, no transcript record, and no agent gets it.
+        """
+        want_setup(self.root)
+        now = self.dictated_at = time.monotonic()
+        if request.get("sound") == "":
+            return {"text": ""}  # somebody pressed the button and talks now
+        key, heard = str(request.get("id"))[:64], self.sound_of(request)
+        self.forget_dictations()
+        if key not in self.dictations:
+            if len(self.dictations) >= MAX_DICTATIONS:
+                raise VoiceError("busy", "Kollab is writing down something else. Try again in a moment.")
+            self.dictations[key] = {"segmenter": await asyncio.to_thread(self.new_segmenter), "said": [], "at": now}
+        kept = self.dictations[key]
+        kept["at"] = now
+        kept["said"] += kept["segmenter"].feed(heard, 0)
+        if not request.get("last"):
+            return {"text": None}
+        del self.dictations[key]
+        if rest := kept["segmenter"].flush():
+            kept["said"].append(rest)
+        texts = [(await asyncio.to_thread(self.stt.transcribe, segment.audio))[0] for segment in kept["said"]]
+        self.dictated_at = time.monotonic()
+        return {"text": " ".join(text.strip() for text in texts if text.strip())}
 
     async def learn(self, segment):
         async with self.learning:  # one after the other: they all go into one voiceprint
@@ -879,6 +932,12 @@ class VoiceService:
                 if revision != self._capture_preferences_revision:
                     self._capture_preferences_revision = revision
                     self.apply_capture_preferences()
+                self.forget_dictations()
+                if self.dictation_over():
+                    log.info("Nobody talks into a text field any more: ending the voice service")
+                    (self.root / "setup.json").unlink(missing_ok=True)
+                    self.shutdown.set()
+                    return
                 async with self.lifecycle:
                     if self.reading and time.monotonic() - self.read_at > READING_SILENT_S:
                         self.reading = None

@@ -13,12 +13,10 @@ import {
   listMicrophones, onMicrophonePick, pickedMicrophone, pickMicrophone, type DeviceMicrophone,
 } from "@/voice/device-microphone";
 import { listen, type Ear } from "@/voice/listen";
-import { microphoneTrouble } from "@/voice/microphone";
-import { troubleWith } from "@/voice/room-controller";
+import { Levels, useMicrophoneTrouble } from "@/voice/listening";
 import { Bar, useVoiceSetup } from "@/voice/setup-ring";
-import { useVoiceLevel } from "@/voice/voice-buttons";
 import { useSound, VoiceNames, VOICES } from "@/voice/voice-names";
-import { allowMicrophone, REACHABLE } from "@/voice/voice-room";
+import { REACHABLE } from "@/voice/voice-room";
 import {
   answersLine, computerNote, kokoroName, modelInUse, MODELS, reasonOf, SOUND, thisDevice, THINKING, TONES, useVoiceSettings,
   voiceLine, whereLine, type Reading, type Tone, type VoiceModel, type VoiceSettings,
@@ -250,45 +248,7 @@ function SpeaksWith({ page }: { page: Page }) {
   );
 }
 
-const BARS = [0.5, 0.9, 0.7, 1, 0.6, 0.85, 0.45, 0.75];
 const TEST_MS = 10_000;
-
-/** Bars that follow the voice of whoever talks. */
-function Levels({ level }: Pick<Ear, "level">) {
-  const bars = useVoiceLevel(level);
-  return (
-    <span ref={bars} aria-hidden="true" className="flex h-6 items-center gap-[3px]">
-      {BARS.map((share) => (
-        <span key={share} className="bg-highlight w-1 rounded-sm" style={{ height: `max(4px, calc(${22 * share}px * var(--voice-level, 0)))` }} />
-      ))}
-    </span>
-  );
-}
-
-/** Why there is no microphone, and the button that helps. */
-function useMicrophoneTrouble(phone: boolean) {
-  const [now, setNow] = useState<{ why: ReturnType<typeof troubleWith>; again: () => Promise<boolean> } | null>(null);
-  /** Returns whether the browser said no. */
-  const failed = useCallback((error: unknown, again: () => Promise<boolean>) => {
-    const why = troubleWith(error);
-    setNow({ why, again });
-    return why === "blocked";
-  }, []);
-  const { line, button } = now?.why ? microphoneTrouble(now.why, phone) : { line: "The microphone did not open.", button: "Try Again" };
-  const press = () => now?.why === "blocked"
-    ? allowMicrophone(now.again, () => setNow({ ...now, why: "denied" }))
-    : now?.again();
-  return {
-    failed,
-    clear: useCallback(() => setNow(null), []),
-    element: now ? (
-      <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]">
-        <span>{line}</span>
-        <Button type="button" size="sm" variant="secondary" onClick={() => void press()}>{button}</Button>
-      </div>
-    ) : null,
-  };
-}
 
 function MicrophoneSetting({ phone }: { phone: boolean }) {
   const [list, setList] = useState<Awaited<ReturnType<typeof listMicrophones>>>(null);

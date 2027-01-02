@@ -280,7 +280,9 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirmation, setConfirmation] = useState<"disable" | "remove" | null>(null);
+  const [confirmation, setConfirmation] = useState<"enable" | "disable" | "remove" | null>(null);
+  const [bundleReview, setBundleReview] = useState<{files_sha256: string; grants: string[]} | null>(null);
+  const reviewedBundle = entry.kind === "built-in" && entry.id === "create-plugin" && entry.source === "bundled";
   const confirmationOpener = useRef<HTMLElement | null>(null);
   const restoreConfirmationFocus = (event: Event) => {
     if (!confirmationOpener.current?.isConnected) return;
@@ -324,7 +326,13 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
     try {
       const target = `${pathFor(entry.id)}/${action}`;
       const kindQuery = action === "remove" ? "" : `?kind=${encodeURIComponent(entry.kind)}`;
-      await api.json(`${target}${kindQuery}`, { method: "POST" });
+      if (action === "enable" && reviewedBundle) {
+        if (!bundleReview) throw new Error("Review the bundled revision before enabling.");
+        await api.json(`${pathFor(entry.id)}/builtin-review`, {method:"POST", body: JSON.stringify(bundleReview)});
+      } else {
+        await api.json(`${target}${kindQuery}`, { method: "POST" });
+      }
+      setBundleReview(null);
       setConfirmation(null);
       await refreshPlugins();
       if (action === "remove") onRemoved();
@@ -335,6 +343,25 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
       // Keep the dialog open while the plugin is still on, so the error shows there; otherwise close it and the page shows the error.
       const current = listedPluginEntries().find((item) => entryKey(item) === entryKey(entry));
       if (action !== "enable" && !current?.enabled) setConfirmation(null);
+    } finally {
+      setOperationBusy(false);
+    }
+  };
+  const fetchBundleReview = async () => {
+    setOperationBusy(true);
+    setError(null);
+    setBundleReview(null);
+    try {
+      const data = await api.json(`${pathFor(entry.id)}/builtin-review`);
+      if (!data || typeof data !== "object" || !("files_sha256" in data) ||
+          typeof data.files_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(data.files_sha256) ||
+          !("grants" in data) || !Array.isArray(data.grants) || !data.grants.length ||
+          !data.grants.every((grant: unknown) => typeof grant === "string")) throw new Error("Invalid bundled review");
+      setBundleReview({files_sha256:data.files_sha256,grants:data.grants});
+      setConfirmation("enable");
+    } catch (caught) {
+      logPluginFailure(entry.id, "bundled review failed", caught);
+      setError(SAFE_PLUGIN_SETTINGS_ERROR);
     } finally {
       setOperationBusy(false);
     }
@@ -353,7 +380,10 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
               disabled={!switchEnabled || busy || operationBusy}
               onPointerDown={(event) => { confirmationOpener.current = event.currentTarget; }}
               onCheckedChange={(checked) => {
-                if (checked) void perform("enable");
+                if (checked) {
+                  if (reviewedBundle) void fetchBundleReview();
+                  else void perform("enable");
+                }
                 else {
                   const active = document.activeElement;
                   confirmationOpener.current = active instanceof HTMLElement && active !== document.body
@@ -461,16 +491,17 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
       <Dialog open={confirmation !== null} onOpenChange={(open) => { if (!open && !busy && !operationBusy) setConfirmation(null); }}>
         <DialogContent onCloseAutoFocus={restoreConfirmationFocus}>
           <DialogHeader>
-            <DialogTitle>{confirmation === "remove" ? "Remove" : "Turn Off"} {entry.name}?</DialogTitle>
+            <DialogTitle>{confirmation === "enable" ? "Enable" : confirmation === "remove" ? "Remove" : "Turn Off"} {entry.name}?</DialogTitle>
             <DialogDescription>
-              {confirmation === "remove" ? "Background processes will stop. Plugin requests must finish before removal." : "Background processes will stop."}
+              {confirmation === "enable" ? "Create Plugin starts an agent only when you ask for one, and the agent gets none of your saved secrets. It opens and saves text files only in the folder you pick. Kollab asks you again if the plugin's files change." : confirmation === "remove" ? "Background processes will stop. Plugin requests must finish before removal." : "Background processes will stop."}
             </DialogDescription>
           </DialogHeader>
+          {confirmation === "enable" && bundleReview ? <p className="text-muted-foreground break-all text-xs">Revision: {bundleReview.files_sha256}</p> : null}
           {error ? <p role="alert" className="text-destructive break-words text-sm">{error}</p> : null}
           <DialogFooter>
             <Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={busy || operationBusy} onClick={() => setConfirmation(null)}>Cancel</Button>
-            <Button type="button" variant="destructive" className="pointer-coarse:min-h-11" disabled={busy || operationBusy || !confirmation} onClick={() => { if (confirmation) void perform(confirmation); }}>
-              {confirmation === "remove" ? "Remove" : "Turn Off"}
+            <Button type="button" variant={confirmation === "enable" ? "default" : "destructive"} className="pointer-coarse:min-h-11" disabled={busy || operationBusy || !confirmation || (confirmation === "enable" && !bundleReview)} onClick={() => { if (confirmation) void perform(confirmation); }}>
+              {confirmation === "enable" ? "Approve and Enable" : confirmation === "remove" ? "Remove" : "Turn Off"}
             </Button>
           </DialogFooter>
         </DialogContent>

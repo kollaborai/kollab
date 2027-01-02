@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import secrets
+import time
 from typing import Any
 
 from .voice_computers import VoiceComputers
@@ -18,6 +20,9 @@ from .voice_runtime_host import RuntimeHostError
 from .voice_settings import invalid
 
 TALK = ("instructions", "personality", "reasoning")
+LOAD_S = 60.0  # for the speech model to load
+LOAD_AGAIN_S = 1.0
+PART_BYTES = 64_000  # two seconds of sound, the most the voice service takes at once
 
 
 class VoicePage:
@@ -101,6 +106,32 @@ class VoicePage:
     async def forget(self) -> dict[str, Any]:
         await self._ask("forget")
         return await self.state()
+
+    # --- a text field ---
+
+    async def dictate(self, sound: bytes) -> dict[str, str]:
+        """The words in what somebody said into a text field. Nothing keeps the sound.
+
+        No sound yet: somebody starts to talk. The speech model loads meanwhile, and a voice that cannot hear
+        says so now. The voice service hears of it too, so that it ends by itself when nothing more comes.
+        """
+        if len(sound) % 2:
+            raise invalid("This is not sound that Kollab can hear.")
+        voice, patience = await self.computers.now(), time.monotonic() + LOAD_S
+        try:
+            while not (await voice.ask("load"))["on"]:
+                if time.monotonic() > patience:
+                    raise RuntimeHostError("voice_silent", 503, "Voice does not start. Try again.", retryable=True)
+                await asyncio.sleep(LOAD_AGAIN_S)
+        except RuntimeHostError:
+            raise
+        except (OSError, RuntimeError, MemoryError) as exc:  # its models did not load
+            raise RuntimeHostError("voice_silent", 503, str(exc) or "Voice does not start.", retryable=True) from exc
+        id, said = secrets.token_hex(8), {"text": ""}
+        for at in range(0, max(1, len(sound)), PART_BYTES):
+            part = sound[at : at + PART_BYTES]
+            said = await voice.ask("dictate", sound=part, id=id, last=at + PART_BYTES >= len(sound))
+        return {"text": said["text"]}
 
     # --- which computer ---
 

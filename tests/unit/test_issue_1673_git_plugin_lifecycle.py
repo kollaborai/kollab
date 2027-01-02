@@ -179,3 +179,21 @@ def test_binary_builder_rejects_missing_bundled_web_assets(tmp_path):
         archive.writestr("bundles/plugins/git/web/dist/index.css", ".git-panel {}\n")
     with pytest.raises(SystemExit, match="index.js"):
         verifier([broken_wheel])
+
+
+def test_bundled_capability_plugin_is_off_without_review(plugin_environment):
+    home, bundle_dir, loose_plugins = plugin_environment
+    root = _write_bundle(bundle_dir, "create-plugin")
+    manifest = _manifest("create-plugin")
+    manifest["uses"] = ["agents"]
+    (root / "kollab-plugin.json").write_text(json.dumps(manifest))
+    entry = _inventory_entry(loose_plugins, "create-plugin")
+    assert entry["kind"] == "built-in"
+    assert entry["enabled"] is False
+    assert entry["state"] == "off"
+    assert entry["uses"] == ["agents"]
+    assert entry["granted"] == []
+    with pytest.raises(ValueError, match="review"):
+        set_enabled("create-plugin", True, kind="built-in")
+    client = TestClient(create_app(), base_url="http://localhost", client=("127.0.0.1", 1234))
+    assert client.get("/plugins/create-plugin/web/index.js").status_code == 404
