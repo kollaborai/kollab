@@ -72,23 +72,28 @@ def places(wt, d, python, node):
     """[(folder, may be written)]: all that the stack sees under the real home. Decided before any code of the
     worktree runs, and never by something that came with it. The git folder is read-only: a hook or a setting that the
     stack left there would run later, outside of the limits."""
-    asked = subprocess.run([python, "-I", "-c", "import sys; print(sys.prefix, sys.base_prefix, sep='\\n')"],
-                           cwd="/", capture_output=True, text=True, timeout=60)
+    # The last one is the program that a virtual environment links to. Its folder is often a link as well (3.14 to
+    # 3.14.7), and bubblewrap hides that link too, so this one place keeps its name.
+    ask = "import sys; print(sys.prefix, sys.base_prefix, sys._base_executable, sep='\\n')"
+    asked = subprocess.run([python, "-I", "-c", ask], cwd="/", capture_output=True, text=True, timeout=60)
     if asked.returncode:
         raise SystemExit(f"{python} does not start: {asked.stderr.strip()[-300:] or 'no error text'}")
     git = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=wt,
                          capture_output=True, text=True, timeout=60)
     if git.returncode:
         raise SystemExit(f"{wt} has no git folder: {git.stderr.strip()[-300:]}")
-    readable = [*asked.stdout.splitlines(), node, git.stdout.strip(), wt / ".git", frontend_packages(wt), __file__,
+    prefix, base_prefix, base_python = asked.stdout.splitlines()
+    readable = [prefix, base_prefix, node, git.stdout.strip(), wt / ".git", frontend_packages(wt), __file__,
                 *(os.environ.get(name) for name in CERTIFICATES)]
     found = {Path(path).resolve(): False for path in readable if path and Path(path).exists()}
+    found[Path(base_python).parent.parent] = False
     homes, temp = real_homes(), Path(os.environ.get("TMPDIR") or "/tmp").resolve()
     found |= {wt: True, d: True} | {temp: True for home in homes if temp.is_relative_to(home)}
-    for folder in found:
-        for home in homes:
-            if home.is_relative_to(folder):
+    for home in homes:
+        for folder in [folder for folder in found if home.is_relative_to(folder)]:
+            if found[folder] or folder == home:
                 raise SystemExit(f"the stack needs {folder}, which holds the home folder {home} that it must not see")
+            del found[folder]  # such as / for /bin/python3: all but the home folder is visible anyway
     return sorted(found.items())  # a folder comes before the folders in it, whose own rule then wins
 
 
