@@ -180,6 +180,10 @@ Your command communicates back via exit code and stdout JSON.
 | `2` | Block the event - stderr becomes the reason |
 | Other | Log warning, continue normally |
 
+When a `PreToolUse` hook blocks a tool, its stderr reason is returned in the
+tool result, even if the permission check approved the call earlier. If stderr
+is empty, the reason is `Blocked by config hook`.
+
 ### Response JSON (exit 0)
 
 ```json
