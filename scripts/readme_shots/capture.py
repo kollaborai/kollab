@@ -107,6 +107,7 @@ def dismiss_notices(page: Page) -> None:
         visible[0].click(timeout=10000)
 
 
+PAGE_MS = 60000  # as long as page.goto may take; a busy CI Mac needed more than 30 seconds (#4001)
 WORKSPACE_VIEWS = (("code", "shot-code-dark"), ("git", "shot-git-dark"), ("terminal", "shot-terminal-dark"))
 
 
@@ -222,22 +223,12 @@ def capture(out: Path, port: int) -> None:
             "button", name="claude", exact=True
         ).first.click(timeout=20000)
         page.wait_for_timeout(700)
-        # The entries sit in a group that starts closed. Its label has changed before, so find it by its slot.
-        cards = page.locator('[data-slot="tool-group-trigger"]').last
-        if cards.count() and cards.get_attribute("aria-expanded") != "true":
-            cards.click()
-            page.wait_for_timeout(500)
-        first_tool = page.get_by_role("button", name=re.compile(r"cart\.py", re.I))
-        if not first_tool.count():
-            raise RuntimeError("Claude chat has no first ACP file card")
-        align_thread_card(first_tool.first)
+        first_tool, checkout_tools = open_file_cards(page)
+        align_thread_card(first_tool)
         page.wait_for_timeout(400)
-        checkout_tools = page.get_by_role("button", name=re.compile(r"checkout\.py", re.I))
-        if checkout_tools.count() < 2:
-            raise RuntimeError("Claude chat has no read and edit cards for checkout.py")
         checkout_tools.last.click()
         checkout_tools.last.scroll_into_view_if_needed()
-        align_thread_card(first_tool.first)
+        align_thread_card(first_tool)
         page.wait_for_timeout(500)
         diff_visible = page.get_by_text("Before", exact=True).count() and page.get_by_text(
             "After", exact=True
@@ -267,24 +258,40 @@ def capture(out: Path, port: int) -> None:
 
         context, mobile = open_page(390, 844, 3, True)
         dismiss_notices(mobile)
-        sidebar_toggle = mobile.get_by_role("button", name=re.compile("sidebar", re.I))
-        if sidebar_toggle.count() and sidebar_toggle.first.is_visible():
-            sidebar_toggle.first.click()
-            mobile.wait_for_timeout(300)
-        koordinator = mobile.locator("[data-sidebar-agent-row]").get_by_role("button", name="Koordinator", exact=True)
-        if koordinator.count():
-            koordinator.first.click()
-            mobile.wait_for_timeout(400)
-        dismiss_notices(mobile)
-        review = mobile.get_by_text("Reviewed the diff:", exact=False).last
-        if not review.count():
-            raise RuntimeError("phone chat has no scripted review to frame")
+        review = open_phone_review(mobile)
         align_thread_card(review)
         mobile.wait_for_timeout(300)
         save(mobile, output / "shot-mobile-dark.png", deny)
         context.close()
         browser.close()
     print("capture browser closed", flush=True)
+
+
+def open_file_cards(page: Page) -> tuple[Locator, Locator]:
+    """Open the steps of the Claude chat. Return the cart.py card and both cards of checkout.py (read and edit)."""
+    # The entries sit in a group that starts closed. Its label has changed before, so find it by its slot.
+    group = page.locator('[data-slot="tool-group-trigger"]').last
+    group.wait_for(state="attached", timeout=PAGE_MS)
+    if group.get_attribute("aria-expanded") != "true":
+        group.click()
+        page.wait_for_timeout(500)
+    first = page.get_by_role("button", name=re.compile(r"cart\.py", re.I)).first
+    first.wait_for(state="attached", timeout=PAGE_MS)
+    checkout = page.get_by_role("button", name=re.compile(r"checkout\.py", re.I))
+    checkout.nth(1).wait_for(state="attached", timeout=PAGE_MS)
+    return first, checkout
+
+
+def open_phone_review(mobile: Page) -> Locator:
+    """Open the Koordinator chat on the phone, where the sidebar starts closed. Return the review it ends with."""
+    mobile.get_by_role("button", name=re.compile("sidebar", re.I)).first.click(timeout=PAGE_MS)
+    koordinator = mobile.locator("[data-sidebar-agent-row]").get_by_role("button", name="Koordinator", exact=True)
+    koordinator.first.click(timeout=PAGE_MS)
+    review = mobile.get_by_text("Reviewed the diff:", exact=False).last
+    review.wait_for(state="attached", timeout=PAGE_MS)
+    mobile.wait_for_timeout(400)
+    dismiss_notices(mobile)
+    return review
 
 
 def sys_platform() -> str:
