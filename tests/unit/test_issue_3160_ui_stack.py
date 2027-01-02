@@ -203,6 +203,9 @@ def _fake_boot(monkeypatch, demo_session):
     """Let `up` run without a build, a server or a network."""
 
     def built(cmd, **_):
+        if "start" in cmd:  # `up` runs the rest of itself inside the file limits
+            args = argparse.Namespace(wt=cmd[-5], dir=cmd[-3], python=cmd[-1])
+            return subprocess.CompletedProcess(cmd, ui_stack.start(args))
         dist = Path(cmd[-1])
         dist.mkdir()
         (dist / "index.html").write_text("<head></head>")
@@ -213,8 +216,9 @@ def _fake_boot(monkeypatch, demo_session):
     monkeypatch.setattr(
         ui_stack.subprocess, "Popen", lambda *_, **__: argparse.Namespace(pid=0)
     )
-    monkeypatch.setattr(ui_stack, "private_hub_cmd", lambda _: [])
-    monkeypatch.setattr(ui_stack, "sandbox_cmd", lambda: [])
+    monkeypatch.setattr(ui_stack, "places", lambda *_: [])
+    monkeypatch.setattr(ui_stack, "private_hub_cmd", lambda *_, **__: [])
+    monkeypatch.setattr(ui_stack, "sandbox_cmd", lambda **_: [])
     monkeypatch.setattr(ui_stack, "node_folder", lambda: "/usr/bin", raising=False)
     monkeypatch.setattr(ui_stack, "free_port", lambda: 7500)
     monkeypatch.setattr(ui_stack.time, "sleep", lambda _: None)

@@ -40,12 +40,10 @@ def test_a_stack_that_starts_before_the_first_one_listens_gets_other_ports(
     monkeypatch.setattr(ui_stack.subprocess, "run", build)
     monkeypatch.setattr(ui_stack.subprocess, "Popen", start)
     monkeypatch.setattr(ui_stack.time, "sleep", lambda _: None)
-    monkeypatch.setattr(ui_stack, "private_hub_cmd", lambda _: [])
-    monkeypatch.setattr(ui_stack, "sandbox_cmd", lambda: [])
-    monkeypatch.setattr(ui_stack, "node_folder", lambda: "/usr/bin")
     monkeypatch.setattr(ui_stack, "match_bundle_version", lambda _: None)
 
     for name in ("first", "second"):
+        (tmp_path / name).mkdir()
         args = type(
             "Args",
             (),
@@ -56,7 +54,7 @@ def test_a_stack_that_starts_before_the_first_one_listens_gets_other_ports(
             },
         )
         try:
-            ui_stack.up(args)
+            ui_stack.start(args)
         except RuntimeError as stop:
             assert str(stop) == "far enough"
 
