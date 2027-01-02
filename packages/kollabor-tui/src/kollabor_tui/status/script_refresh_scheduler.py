@@ -126,6 +126,7 @@ class ScriptWidgetRefreshScheduler:
         self.event_bus = event_bus
         self._schedules: Dict[str, WidgetSchedule] = {}
         self._lock = asyncio.Lock()
+        self._wake = asyncio.Event()
         self._running = False
         self._paused = False
         self._task: Optional[asyncio.Task] = None
@@ -152,6 +153,7 @@ class ScriptWidgetRefreshScheduler:
         queued render requests that burst on thaw.
         """
         self._paused = True
+        self._wake.set()
         logger.debug("ScriptWidgetRefreshScheduler paused")
 
     def resume(self) -> None:
@@ -160,6 +162,7 @@ class ScriptWidgetRefreshScheduler:
         Called when exiting alternate buffer to resume normal operation.
         """
         self._paused = False
+        self._wake.set()
         logger.debug("ScriptWidgetRefreshScheduler resumed")
 
     async def start(self) -> None:
@@ -181,6 +184,7 @@ class ScriptWidgetRefreshScheduler:
         Unregisters event hooks and cancels the background task.
         """
         self._running = False
+        self._wake.set()
 
         # Cancel scheduler loop
         if self._task:
@@ -264,6 +268,7 @@ class ScriptWidgetRefreshScheduler:
                 )
 
             self._schedules[widget_id] = schedule
+            self._wake.set()
             logger.info(
                 f"Scheduled widget '{widget_id}': mode={mode.value}, "
                 f"interval={interval_seconds}s, hooks={[h.value for h in event_types]}"
@@ -285,6 +290,7 @@ class ScriptWidgetRefreshScheduler:
                 return False
 
             del self._schedules[widget_id]
+            self._wake.set()
             logger.info(f"Unscheduled widget '{widget_id}'")
             return True
 
@@ -342,29 +348,31 @@ class ScriptWidgetRefreshScheduler:
 
         while self._running:
             try:
-                # Skip all refresh work while paused (altview active)
-                if self._paused:
-                    await asyncio.sleep(0.1)
-                    continue
+                self._wake.clear()
+                if not self._paused:
+                    for widget_id, schedule in list(self._schedules.items()):
+                        if self._paused or not self._running:
+                            break
+                        if not schedule.enabled or self._schedules.get(widget_id) is not schedule:
+                            continue
+                        if schedule.should_refresh_time() or schedule.should_refresh_once():
+                            await self._execute_refresh(schedule)
 
-                # Check each scheduled widget
-                for widget_id, schedule in list(self._schedules.items()):
-                    if not schedule.enabled:
-                        continue
-
-                    # Time-based refresh
-                    if schedule.should_refresh_time():
-                        logger.debug(f"Time-based refresh triggered for '{widget_id}'")
-                        await self._execute_refresh(schedule)
-
-                    # Once mode refresh
-                    elif schedule.should_refresh_once():
-                        logger.debug(f"Once-mode refresh for '{widget_id}'")
-                        await self._execute_refresh(schedule)
-
-                # Sleep for a short interval before next check
-                await asyncio.sleep(0.1)
-
+                deadlines = [
+                    schedule.next_refresh
+                    for schedule in self._schedules.values()
+                    if schedule.enabled
+                    and schedule.refresh_mode in (RefreshMode.TIME, RefreshMode.SMART)
+                    and schedule.next_refresh is not None
+                ] if not self._paused else []
+                if deadlines:
+                    delay = max(0, (min(deadlines) - datetime.now()).total_seconds())
+                    try:
+                        await asyncio.wait_for(self._wake.wait(), timeout=delay)
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await self._wake.wait()
             except asyncio.CancelledError:
                 logger.debug("Scheduler loop cancelled")
                 break
@@ -392,6 +400,7 @@ class ScriptWidgetRefreshScheduler:
             schedule.last_refresh = datetime.now()
             schedule.has_run_once = True
             schedule.update_next_refresh()
+            self._wake.set()
 
             logger.debug(f"Refreshed widget '{widget_id}' successfully")
 
@@ -401,6 +410,9 @@ class ScriptWidgetRefreshScheduler:
 
         except Exception as e:
             logger.error(f"Error refreshing widget '{widget_id}': {e}", exc_info=True)
+            schedule.has_run_once = True
+            schedule.update_next_refresh()
+            self._wake.set()
 
     def _parse_refresh_config(
         self,
