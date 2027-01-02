@@ -1659,6 +1659,7 @@ class RelayAgentBridge:
         next_election = 0.0
         while not self._closed:
             self._wake.clear()
+            round_failed = False
             try:
                 if time.monotonic() >= next_election:
                     await self._ensure_owner()
@@ -1698,6 +1699,7 @@ class RelayAgentBridge:
             except Exception:
                 # No content, state paths, tokens, or remote exception text.
                 logger.warning("relay agent processing temporarily unavailable")
+                round_failed = True
             if self._closed:
                 break
             try:
@@ -1722,7 +1724,11 @@ class RelayAgentBridge:
                     deadlines.append(self._next_arrivals)
             if self.peer_mesh:
                 deadlines.append(self._next_peer_refresh)
-            delay = min([0.2 if busy else 1.0, *(deadline - now for deadline in deadlines if deadline > now)])
+            delay = min(
+                [0.2 if busy else 1.0]
+                + [max(0.0, deadline - now) for deadline in deadlines
+                   if deadline > 0 and (deadline > now or not round_failed)]
+            )
             try:
                 await asyncio.wait_for(self._wake.wait(), timeout=delay)
             except asyncio.TimeoutError:
