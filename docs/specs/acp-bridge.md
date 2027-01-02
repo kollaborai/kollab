@@ -150,8 +150,8 @@ explicit shell/PATH selection wins, otherwise the new managed pin is used. If
 only the existing managed 2.1.1 is available, it remains usable, including on
 a cold cache. Version 2.1.1 reports only its last request even on the prompt
 response, so kollab does not treat that response as a turn total; its context
-sample is labeled `last req`. A remote device may request a built-in adapter
-install on the agent's computer. The `adapter_install` agent-settings operation
+sample is labeled `last req`. Kollab does not install an adapter in the background
+on its own. A remote device may request a built-in adapter install on the agent's computer. The `adapter_install` agent-settings operation
 requires open trust and remote editing and returns immediately; repeated starts
 while it runs share the same installation. `adapter_install_state` reads its
 device-local, in-memory `idle`, `installing`, `done`, or `failed` state and a
