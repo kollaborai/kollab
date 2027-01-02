@@ -1525,7 +1525,9 @@ class RelayAgentBridge:
 
     async def close(self):
         self._closed = True
-        self._wake.set()
+        wake = getattr(self, "_wake", None)
+        if wake is not None:
+            wake.set()
         # Cancel queued starts before yielding to the owned cleanup task, so a
         # start already in the event loop's ready queue cannot install its
         # handler after shutdown has been requested.
