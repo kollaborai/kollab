@@ -7,7 +7,6 @@ import { refreshPlugins, retryPlugin, usePluginInventory } from "@/plugins/loade
 import { usePlugins, type PluginRecord } from "@/plugins/registry";
 import type { PluginEntry } from "@/plugins/sdk";
 import { pluginRowControls, pluginStatus, SURFACE_LABELS } from "@/plugins/settings";
-import { inPhoneApp } from "@/utils/page-route";
 import { AppIcon } from "./AppIcon";
 
 const keyOf = (entry: PluginEntry) => `${entry.kind}:${entry.id}:${entry.source ?? ""}`;
@@ -32,7 +31,6 @@ export function AppsPlugins({ api, plugins, onManagePlugins }: {
   const [installing, setInstalling] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const remote = inPhoneApp(window.location.pathname);
 
   const toggle = async (entry: PluginEntry, on: boolean) => {
     if (!on && entry.services.length > 0 && !window.confirm(`Turning off ${entry.name} stops its background processes. Turn it off?`)) return;
@@ -59,11 +57,9 @@ export function AppsPlugins({ api, plugins, onManagePlugins }: {
               Manage Built In Plugins
             </Button>
           ) : null}
-          {!remote ? (
-            <Button type="button" size="xs" variant="ghost" className="text-muted-foreground hover:text-foreground" onClick={() => setInstalling(true)}>
-              Add Plugin
-            </Button>
-          ) : null}
+          <Button type="button" size="xs" variant="ghost" className="text-muted-foreground hover:text-foreground" onClick={() => setInstalling(true)}>
+            Add Plugin
+          </Button>
         </div>
       </div>
       {error ? <p role="alert" className="text-destructive text-xs break-words">{error}</p> : null}
@@ -75,7 +71,7 @@ export function AppsPlugins({ api, plugins, onManagePlugins }: {
             const record = records.get(keyOf(entry));
             const status = pluginStatus(entry, record);
             const problem = status !== "On" && status !== "Off";
-            const { switchEnabled } = pluginRowControls(entry, remote);
+            const { switchEnabled } = pluginRowControls(entry);
             const failed = record?.status === "failed" || entry.state === "error";
             return (
               <li key={keyOf(entry)}>

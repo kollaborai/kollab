@@ -555,7 +555,7 @@ describe("plugin settings page", () => {
     expect(source).toMatch(/disabled=\{busyPluginKey !== null\}/);
   });
 
-  it("renders PhoneLink as read-only through the plugin page controls", async () => {
+  it("renders PhoneLink with plugin management controls", async () => {
     const markup = await markupFor([{
       ...plugin([{
         type: "spinbox", label: "Daily Token Cap", path: "plugin-values.hello.max_tokens_per_day",
@@ -566,13 +566,12 @@ describe("plugin settings page", () => {
       services: [{ name: "worker", state: "stopped" }],
     }], "/relay/v1/phone");
 
-    expect(markup).toContain("Manage plugins on this computer");
-    expect(markup).not.toContain("Add Plugin");
-    expect(markup).not.toContain(">Update</button>");
-    expect(markup).not.toContain(">Remove</button>");
-    expect(markup).not.toContain(">Start</button>");
-    expect(markup).toContain('data-disabled="" disabled=""');
-    expect(markup).not.toContain(">Save</button>");
+    expect(markup).not.toContain("Manage plugins on this computer");
+    expect(markup).toContain("Add Plugin");
+    expect(markup).toContain(">Update</button>");
+    expect(markup).toContain(">Remove</button>");
+    expect(markup).toContain(">Start</button>");
+    expect(markup).toContain(">Save</button>");
   });
 
   it("moves focus to the remaining plugin after the removed detail unmounts", async () => {

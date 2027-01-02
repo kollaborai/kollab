@@ -607,6 +607,9 @@ def make_router(ctx):
         assert client.get("/plugins/hello/api/hello").json()["load"] == 1
         assert client.post("/plugins/hello/api/local").status_code == 200
         assert client.post("/plugins/hello/api/local", headers={"x-kollab-plugin-remote": "1"}).status_code == 403
+        assert client.post(
+            "/plugins/hello/api/local", headers={"x-kollab-plugin-remote": "phone"}
+        ).status_code == 403
         record["enabled"] = False
         registry.write_text(json.dumps({"plugins": {"hello": record}, "dev": {}}))
         assert client.get("/plugins/hello/api/hello").status_code == 404

@@ -1483,6 +1483,7 @@
       "src/components/apps/AppsPlugins.tsx:AppsPlugins:PluginInstallDialog:1",
       "src/components/apps/AppsPlugins.tsx:AppsPlugins:Switch:1",
       "src/components/apps/AppsPlugins.tsx:AppsPlugins:p:1",
+      "src/components/apps/issue_3082_phone_plugins.test.tsx:AppsPlugins:1",
       "src/components/assistant-ui/assistant-modal.tsx:AssistantModal:AssistantModalButton:1",
       "src/components/assistant-ui/assistant-modal.tsx:AssistantModal:AssistantModalPrimitive.Anchor:1",
       "src/components/assistant-ui/assistant-modal.tsx:AssistantModal:AssistantModalPrimitive.Content:1",

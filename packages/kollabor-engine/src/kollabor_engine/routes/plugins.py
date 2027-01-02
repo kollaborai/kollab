@@ -1494,7 +1494,7 @@ class PluginDispatcher:
                 await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
             return
         remote = any(
-            k.lower() == b"x-kollab-plugin-remote" and v.strip() == b"1"
+            k.lower() == b"x-kollab-plugin-remote" and v.strip() in {b"1", b"phone"}
             for k, v in scope.get("headers", [])
         )
         token = _remote_plugin_request.set(scope["type"] if remote else None)

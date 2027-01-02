@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
-import { inPhoneApp } from "@/utils/page-route";
 import { PLUGIN_TRUST_NOTICE, PluginInstallDialog, describeUses } from "./install";
 import { listedPluginEntries, refreshPlugins, retryPlugin, usePluginInventory } from "./loader";
 import { PluginMount, PluginFailure, PluginRendererSurface } from "./mount";
@@ -259,11 +258,11 @@ function ServiceRow({ service, api, id, now, canControl, enabled, disabled, oper
 
 /**
  * The controls a plugin's Settings detail offers. Every plugin gets the switch; built-in services and removal 404
- * on the engine. Over PhoneLink (`remote`) every row is read-only.
+ * on the engine.
  */
-export function pluginRowControls(entry: Pick<PluginEntry, "kind" | "shadowed" | "state">, remote = false) {
+export function pluginRowControls(entry: Pick<PluginEntry, "kind" | "shadowed" | "state">) {
   const managed = entry.kind !== "built-in";
-  const live = !remote && !entry.shadowed && entry.state !== "stopping";
+  const live = !entry.shadowed && entry.state !== "stopping";
   return {
     managed,
     switchEnabled: live && entry.kind !== "dev" && entry.state !== "changed-on-disk",
@@ -274,8 +273,8 @@ export function pluginRowControls(entry: Pick<PluginEntry, "kind" | "shadowed" |
 
 export const SURFACE_LABELS = { both: "Terminal and web UI", terminal: "Terminal only", web: "Web UI only" } as const;
 
-function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange, onDirtyChange, onRemoved, operationBusy, detailRef }: {
-  entry: PluginEntry; record: PluginRecord | undefined; api: EngineApi; remote: boolean; now: number; onUpdate: (id: string, opener: HTMLElement) => void;
+function PluginDetail({ entry, record, api, now, onUpdate, onBusyChange, onDirtyChange, onRemoved, operationBusy, detailRef }: {
+  entry: PluginEntry; record: PluginRecord | undefined; api: EngineApi; now: number; onUpdate: (id: string, opener: HTMLElement) => void;
   onBusyChange: (busy: boolean) => void; onDirtyChange?: (count: number) => void; onRemoved: () => void; operationBusy: boolean; detailRef: RefObject<HTMLElement | null>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -292,7 +291,7 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
     onDirtyChange?.(Object.keys(settingsDraft).length);
   }, [onDirtyChange, settingsDraft]);
   useEffect(() => () => onDirtyChange?.(0), [onDirtyChange]);
-  const { managed, switchEnabled, services, updateRemove } = pluginRowControls(entry, remote);
+  const { managed, switchEnabled, services, updateRemove } = pluginRowControls(entry);
   const stopping = entry.state === "stopping";
   const failure = failureOf(entry, record);
   const uses = describeUses(entry.uses);
@@ -398,7 +397,7 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
             ))}
           </div>
         ) : null}
-        {entry.kind === "installed" && !remote ? (
+        {entry.kind === "installed" ? (
           <PluginSecrets api={api} id={entry.id} onSaved={async (name) => {
             for (const service of entry.services) {
               if (!entry.enabled || !Array.isArray(service.secrets) || !service.secrets.includes(name)) continue;
@@ -432,22 +431,20 @@ function PluginDetail({ entry, record, api, remote, now, onUpdate, onBusyChange,
                 key={field.path}
                 field={field}
                 draft={settingsDraft}
-                disabled={remote || busy || operationBusy || entry.state === "changed-on-disk"}
+                disabled={busy || operationBusy || entry.state === "changed-on-disk"}
                 onChange={setSettingsDraft}
               />
             ))}
-            {!remote ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="pointer-coarse:min-h-11"
-                disabled={busy || operationBusy || !Object.keys(settingsDraft).length}
-                onClick={() => { void saveSettings(); }}
-              >
-                Save
-              </Button>
-            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="pointer-coarse:min-h-11"
+              disabled={busy || operationBusy || !Object.keys(settingsDraft).length}
+              onClick={() => { void saveSettings(); }}
+            >
+              Save
+            </Button>
           </div>
         ) : null}
         {SettingsView && record?.k ? (
@@ -523,11 +520,9 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
     { title: "Built In", entries: entries.filter((entry) => entry.kind === "built-in") },
   ];
   const selected = entries.find((entry) => entryKey(entry) === selectedKey) ?? entries[0];
-  const remote = inPhoneApp(window.location.pathname);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
       {snapshot.off ? <p className="text-muted-foreground mb-4 text-sm">Plugins are off for this page. Remove <code>?plugins=off</code> and reload.</p> : null}
-      {remote ? <p className="text-muted-foreground mb-4 text-sm">Manage plugins on this computer</p> : null}
       {inventory.error ? <p role="alert" className="text-destructive mb-4 break-words text-sm">{inventory.error}</p> : null}
       {!snapshot.listed && !snapshot.off && !inventory.error ? <p className="text-muted-foreground mb-4 text-sm">Loading plugins…</p> : null}
       <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)] md:gap-8">
@@ -536,7 +531,7 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
             <section key={group.title} className="mb-5">
               <div className="mb-1.5 flex min-h-7 items-center justify-between gap-2">
                 <h2 className="text-muted-foreground text-[11px] font-medium tracking-wider uppercase">{group.title}</h2>
-                {group.title === "Installed" && !snapshot.off && !remote ? (
+                {group.title === "Installed" && !snapshot.off ? (
                   <Button type="button" size="xs" variant="ghost" className="text-muted-foreground hover:text-foreground -mr-1.5 pointer-coarse:min-h-11" disabled={busyPluginKey !== null} onClick={(event) => { operationOpener.current = event.currentTarget; setOperation({ action: "install" }); }}>
                   Add Plugin
                   </Button>
@@ -601,7 +596,6 @@ export function PluginsSettings({ api, onDirtyChange }: { api: EngineApi; onDirt
             entry={selected}
             record={records.get(entryKey(selected))}
             api={api}
-            remote={remote}
             now={now}
             operationBusy={busyPluginKey === entryKey(selected)}
             onBusyChange={(busy) => reportPluginBusy(entryKey(selected), busy)}

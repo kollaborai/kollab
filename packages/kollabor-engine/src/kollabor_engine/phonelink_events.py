@@ -197,7 +197,7 @@ def actor_from_request(request: Any, route: str) -> dict[str, Any]:
     headers = request.headers
     raw_kind = str(headers.get("x-kollab-client", "")).lower()
     user_agent = str(headers.get("user-agent", ""))
-    if str(headers.get("x-kollab-plugin-remote", "")).strip() == "1":
+    if str(headers.get("x-kollab-plugin-remote", "")).strip() == "phone":
         # The engine sets this on every PhoneLink request and drops the phone's own headers (#3081).
         raw_kind = "phone"
     elif raw_kind not in _CLIENT_KINDS or raw_kind == "phone":
