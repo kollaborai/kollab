@@ -2161,14 +2161,17 @@ class ToolExecutor:
 
             # Check if event was cancelled (permission denied)
             if pre_call_results and pre_call_results.get("cancelled", False):
-                # Get permission decision details from the final data
+                # A config hook can block after permission has already been granted.
                 final_data = pre_call_results.get("main", {}).get("final_data", {})
                 permission_decision = final_data.get("permission_decision", {})
-                reason = permission_decision.get("reason", "Permission denied")
-                if permission_decision.get("needs_yes") is True:
+                if final_data.get("_hook_blocked"):
+                    reason = final_data.get("_hook_reason") or "Blocked by config hook"
+                elif permission_decision.get("needs_yes") is True:
                     # A prompt it did not wait on: the manager's own decision, never
                     # a tool's text, keeps the call for the user's yes.
                     reason = self._ask_for_yes(tool_data, execution_context)
+                else:
+                    reason = permission_decision.get("reason", "Permission denied")
 
                 logger.warning(f"Tool {tool_id} execution denied: {reason}")
                 return ToolExecutionResult(
