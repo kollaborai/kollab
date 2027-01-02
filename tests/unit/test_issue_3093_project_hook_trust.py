@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from kollabor import config_hooks, project_trust
+from kollabor import config_hooks
 from kollabor.application import TerminalLLMChat
-from kollabor.config_hooks import ALLOW_FOLDER, DENY_FOLDER, ConfigHookLoader
+from kollabor.config_hooks import ConfigHookLoader
 from kollabor.llm.permissions.attach_bridge import resolution_event
 from kollabor.user_input_source import UserInputSource
 from kollabor_events import EventBus
@@ -20,6 +20,8 @@ from kollabor_events.permissions_models import ConfirmationResponse
 from kollabor_tui.status.permission_status_view import PermissionStatusView
 
 PERSON = UserInputSource.TUI.value
+ALLOW_FOLDER = getattr(config_hooks, "ALLOW_FOLDER", "allow_folder")
+DENY_FOLDER = getattr(config_hooks, "DENY_FOLDER", "deny_folder")
 
 
 def write_hooks(directory, command, event="PreToolUse"):
@@ -77,6 +79,25 @@ async def start(answer=None, ask=True):
     session = Session(answer, ask)
     session.registered = await session.loader.load_and_register()
     return session
+
+
+@pytest.mark.asyncio
+async def test_untrusted_project_hook_does_not_run(project):
+    bus = EventBus()
+    loader = ConfigHookLoader(bus, {})
+    ran = []
+
+    async def run(command, payload, timeout):
+        ran.append(command)
+        return 0, "", ""
+
+    loader._run_command = run
+    await loader.load_and_register()
+    await bus.emit_with_hooks(
+        EventType.TOOL_CALL_PRE, {"tool_data": {"name": "x"}}, "tool_executor"
+    )
+
+    assert ran == []
 
 
 @pytest.mark.asyncio
@@ -341,6 +362,8 @@ async def test_an_answer_that_cannot_be_saved_counts_for_this_session(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no POSIX file modes")
 def test_only_the_person_can_read_the_list(project, home):
+    from kollabor import project_trust
+
     project_trust.trust(project, "hooks.json", b"{}")
     assert os.stat(home / "trusted_folders.json").st_mode & 0o777 == 0o600
     assert project_trust.is_trusted(project, "hooks.json", b"{}")
