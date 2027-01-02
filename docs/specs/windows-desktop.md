@@ -125,10 +125,12 @@ The previous encoder could produce a drive-relative name such as `D:_work_demo`.
 The current encoder uses a safe directory name such as `D_work_demo`, but either
 name can describe more than one workspace. For a new project, Kollab creates
 the state directory and atomically records its exact project path. A marked
-directory is reused only for that project. Kollab does not move or merge old
-and current directories. If an existing directory has no trustworthy ownership
-marker, if a marker is unreadable or names another project, or if both locations
-exist, Kollab stops with an error rather than guessing. This also applies to
+directory is reused only for that project. When the name already belongs to
+another project, as with `C:\work\a_b` and `C:\work\a\b`, the second project
+gets a directory of its own, `project-` and a hash of its path, and keeps it.
+Kollab does not move or merge old and current directories. If an existing
+directory has no trustworthy ownership marker, if a marker is unreadable, or if
+both locations exist, Kollab stops with an error rather than guessing. This also applies to
 headless starts. Simultaneous starts wait briefly for an in-progress ownership
 marker; an abandoned or unowned directory still requires an explicit choice.
 

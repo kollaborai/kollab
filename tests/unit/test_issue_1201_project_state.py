@@ -55,7 +55,7 @@ def test_a_folder_an_older_version_makes_later_does_not_stop_the_project(tmp_pat
 
 def test_a_start_that_ended_before_the_owner_mark_does_not_stop_the_next_one(tmp_path):
     root, project = tmp_path / "config", tmp_path / "work"
-    own = root / "projects" / paths._posix_project_state_name(project)
+    own = root / "projects" / paths._own_project_state_name(project)
     own.mkdir(parents=True)
     assert paths._posix_project_state_dir(project, root) == own.resolve()
     assert paths._posix_project_state_dir(project, root, create_new=False) == own.resolve()
@@ -98,7 +98,7 @@ def test_a_folder_that_cannot_be_marked_still_starts(tmp_path, monkeypatch):
 
     monkeypatch.setattr(paths.os, "link", no_links)
     state = paths._posix_project_state_dir(project, root)
-    own = root / "projects" / paths._posix_project_state_name(project)
+    own = root / "projects" / paths._own_project_state_name(project)
     assert state == own.resolve()
     assert (old / "saved").read_text(encoding="utf-8") == "keep"
     assert paths._posix_project_state_dir(tmp_path / "new", root).is_dir()
@@ -148,7 +148,7 @@ def test_config_lookup_does_not_create_project_state(tmp_path, monkeypatch):
     project.mkdir()
     monkeypatch.chdir(project)
     monkeypatch.setattr(paths, "get_config_directory_candidates", lambda: [root])
-    assert _project_config_dirs() == [root / "projects" / paths._posix_project_state_name(project)]
+    assert _project_config_dirs() == [root / "projects" / paths._own_project_state_name(project)]
     assert not root.exists()
 
 

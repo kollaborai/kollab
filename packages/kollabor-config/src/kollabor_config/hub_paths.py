@@ -22,8 +22,5 @@ def hub_socket_root() -> Path:
 
 def hub_project_socket_key(project_path: str | Path) -> str:
     """Return the short stable key used to scope local Hub runtime files."""
-    from .config_utils import encode_project_path
-
-    project = Path(project_path).resolve()
-    project_id = encode_project_path(project) if os.name == "nt" else str(project)
+    project_id = os.path.normcase(str(Path(project_path).resolve()))  # Windows ignores upper and lower case
     return hashlib.sha256(os.fsencode(project_id)).hexdigest()[:12]
