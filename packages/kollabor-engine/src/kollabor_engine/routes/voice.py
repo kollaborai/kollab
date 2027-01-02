@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -220,6 +220,24 @@ async def get_voice_computers(request: Request):
 async def pick_voice_computer(request: Request, body: PickedComputer):
     async def run():
         return JSONResponse(await _page(request).runs_on(body.id))
+
+    return await _guard(run)
+
+
+@router.post("/voice/servers/{kind}")
+async def add_voice_server(request: Request, kind: Literal["server", "online"], payload: dict = Body(...)):
+    """Try the person's own server, or an online service. If it hears and speaks, it is saved and used (#3685)."""
+
+    async def run():
+        return JSONResponse(await _page(request).add_server(kind, payload))
+
+    return await _guard(run)
+
+
+@router.delete("/voice/servers/{kind}")
+async def forget_voice_server(request: Request, kind: Literal["server", "online"]):
+    async def run():
+        return JSONResponse(await _page(request).forget_server(kind))
 
     return await _guard(run)
 

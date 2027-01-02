@@ -14,13 +14,14 @@ Create one priority issue for each failed CI commit on `main`, and leave one lin
 
 ## What people see
 
-The issue title is `main CI red at <short SHA> after #<PR number>` when a merged PR is found, or `main CI red at <short SHA>` otherwise. Its body includes the workflow run URL, failed job names, a link to the merged PR when available, and `git revert -m 1 <full SHA>`. The associated PR receives a comment linking to the issue.
+The issue title is `main CI red at <short SHA> after #<PR number>` when a merged PR is found, or `main CI red at <short SHA>` otherwise. Its body includes the workflow run URL, failed job names, a link to the merged PR when available, and `git revert -m 1 <full SHA>` for ordinary failures. If the runner loses communication again after a retry, the issue describes the lost runner instead of suggesting a revert. The associated PR receives a comment linking to the issue.
 
 ## Contract
 
 - `.github/workflows/main-red.yml` listens for completed runs of `CI` and processes failed and successful runs whose head branch is `main` and whose event was `push` or `workflow_dispatch`.
-- The job checks out the repository default branch, with checkout credentials disabled. Its permissions are `contents: read`, `issues: write`, `pull-requests: read`, and `actions: read`.
+- The job checks out the repository default branch, with checkout credentials disabled. Its permissions are `contents: read`, `issues: write`, `pull-requests: write`, `actions: write`, and `checks: read`.
 - `scripts/main_red_issue.py` reads the run, failed jobs, and associated PR; it creates an issue marked with `<!-- main-red:<full SHA> -->` and applies `bug`, `priority/p0`, and `area/ci` labels.
+- When all failed jobs other than `ci/tests` have no failed step and each has a lost-communication check annotation, the first attempt retries failed jobs once; a later lost attempt opens an issue without a revert command. Missing evidence or any failed step retains normal failure reporting. Stale completion events are skipped.
 - The marker deduplicates across open and closed issues. For overlapping calls, the lowest numbered matching issue remains open; duplicate issues are closed. Before returning, processing ensures the surviving issue is linked from the PR comment when the comment API is available.
 - If no merged PR is found, the issue is still created without a PR link or comment.
 - A successful run closes each open marked issue for its commit or an ancestor after commenting with the green run URL. Unrelated commits and unmarked issues remain open. The close job uses `contents: read`, `issues: write`, and `actions: read`.

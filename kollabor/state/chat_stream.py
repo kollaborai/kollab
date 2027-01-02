@@ -1999,6 +1999,13 @@ class ChatStreamService:
                 result = event.get("output")
                 if status == "failed":
                     result = _failed_result(event.get("error"), result)
+            if acp_data:
+                result = {
+                    "success": status != "failed",
+                    "output": result if result is not None else "",
+                    "error": "",
+                    "metadata": {"acp": copy.deepcopy(acp_data)},
+                }
             if result is not None:
                 part["result"] = copy.deepcopy(result)
             part["is_error"] = status == "failed"

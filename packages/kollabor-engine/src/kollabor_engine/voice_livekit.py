@@ -14,8 +14,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import hashlib
-import hmac
 import json
 import logging
 import os
@@ -26,9 +24,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
+
+from kollabor_voice.livekit_token import sign
 
 from kollabor_config.proc_ctl import pid_alive
 
@@ -71,12 +71,8 @@ _SUPERVISE = (
 )
 
 
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
 def mint_livekit_jwt(
-    api_key: str,
+    key_name: str,
     api_secret: str,
     *,
     identity: str,
@@ -84,23 +80,10 @@ def mint_livekit_jwt(
     expires_at_s: int,
     now_s: int | None = None,
 ) -> str:
-    """HS256 LiveKit access token (iss=key, sub=identity, video grants)."""
+    """HS256 LiveKit access token (iss=the key's name, sub=identity, video grants)."""
     now = int(time.time()) if now_s is None else now_s
-    header = _b64(
-        json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode()
-    )
-    claims = {
-        "iss": api_key,
-        "sub": identity,
-        "nbf": now,
-        "exp": expires_at_s,
-        "video": video,
-    }
-    body = _b64(json.dumps(claims, separators=(",", ":")).encode())
-    signature = hmac.new(
-        api_secret.encode(), f"{header}.{body}".encode(), hashlib.sha256
-    ).digest()
-    return f"{header}.{body}.{_b64(signature)}"
+    claims = {"sub": identity, "nbf": now, "exp": expires_at_s, "video": video}
+    return sign(key_name, api_secret, claims)
 
 
 def room_name_for(binding: VoiceSessionBinding) -> str:
@@ -316,7 +299,8 @@ class LiveKitRuntime:
         self.port = 0
         self.rtc_udp_port = 0
         self.livekit_url = "ws://127.0.0.1:0"
-        self._api_key = "kv" + secrets.token_hex(8)
+        # The server's key pair: the name stands in every token, the secret only signs it.
+        self._key_name = "kv" + secrets.token_hex(8)
         self._api_secret = secrets.token_urlsafe(32)
         self._server: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
@@ -390,7 +374,7 @@ class LiveKitRuntime:
                 self.rtc_udp_port = _free_port(socket.SOCK_DGRAM)
                 self.livekit_url = f"ws://127.0.0.1:{self.port}"
                 env = dict(os.environ)
-                env["LIVEKIT_KEYS"] = f"{self._api_key}: {self._api_secret}"
+                env["LIVEKIT_KEYS"] = f"{self._key_name}: {self._api_secret}"
                 rtc_config = json.dumps(
                     {
                         "rtc": {
@@ -447,7 +431,7 @@ class LiveKitRuntime:
         if process is None or process.returncode is not None:
             return False
         token = mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity="engine-health",
             video={"roomList": True},
@@ -624,7 +608,7 @@ class LiveKitRuntime:
         config = {
             "livekit_url": self.livekit_url,
             "worker_token": mint_livekit_jwt(
-                self._api_key,
+                self._key_name,
                 self._api_secret,
                 identity=f"worker-{binding.voice_session_id}",
                 video={
@@ -641,6 +625,7 @@ class LiveKitRuntime:
             "engine_url": self._engine_url(),
             "engine_token": self._engine_token(),
             "computer": binding.computer.name if binding.computer else "",
+            "server": asdict(binding.computer.server) if binding.computer and binding.computer.server else None,
         }
         env = self._child_env(cmd_env)
         env.pop("KOLLAB_VOICE_WORKER_CONFIG", None)
@@ -679,7 +664,7 @@ class LiveKitRuntime:
         cmd, cmd_env = await self._bridge_command()
         room = room_name_for(binding)
         token = mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity=f"phone-{binding.voice_session_id}",
             video={
@@ -794,7 +779,7 @@ class LiveKitRuntime:
     async def _user_in_room(self, room: str) -> bool | None:
         """Whether a browser is in the room, from the server's RoomService; None if it cannot say."""
         token = mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity="engine",
             video={"room": room, "roomAdmin": True},
@@ -837,7 +822,7 @@ class LiveKitRuntime:
         self, binding: VoiceSessionBinding, *, room_name: str, expires_at_utc_ms: int
     ) -> str:
         return mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity=f"{USER_PREFIX}{binding.owner_id}-{binding.voice_session_id[:8]}",
             video={

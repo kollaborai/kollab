@@ -93,6 +93,9 @@ Approvals use the offered opaque option IDs. Reusable grants are scoped to
 the structured operation, workspace and harness profile. A vendor's saved
 approval remains the vendor's setting and cannot be undone by Kollab.
 
+In web chat, harness tool cards show the tool's title and status. Edits with
+diff content include Before and After views while the conversation is live.
+
 ## Send a message while the agent works
 
 In the web UI, a message you send during a job goes to the agent at once when its harness takes messages mid-job

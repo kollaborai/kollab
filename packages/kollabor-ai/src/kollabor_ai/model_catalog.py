@@ -241,6 +241,28 @@ def cached_provider_models(
     return list(entry.get("models", [])) if entry else []
 
 
+def cached_openrouter_price(model_id: str) -> tuple[bool, Any]:
+    """Find an exact model in the newest fresh OpenRouter catalog with prices."""
+    entries = list(_load_disk_cache().values()) + list(_MEMORY_CACHE.values())
+    fresh_entries = []
+    for entry in entries:
+        try:
+            if _fresh(entry, CACHE_TTL_SECONDS) and entry.get("provider") == "openrouter":
+                fresh_entries.append(entry)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    entries = fresh_entries
+    entries.sort(key=lambda entry: float(entry.get("timestamp", 0) or 0), reverse=True)
+    for entry in entries:
+        if not any(isinstance(model, dict) and "pricing" in model for model in entry["models"]):
+            continue
+        for model in entry["models"]:
+            if isinstance(model, dict) and model.get("id") == model_id and "pricing" in model:
+                return True, model["pricing"]
+        return True, None
+    return False, None
+
+
 def cached_provider_models_updated_at(
     profile: Any, max_age: float = float("inf")
 ) -> float:
@@ -530,7 +552,7 @@ async def _openrouter_models() -> List[Dict[str, Any]]:
         supports_tools = "tools" in params or "tool_choice" in params
         ctx_note = f"{ctx:,} ctx" if isinstance(ctx, int) else "openrouter"
         tool_note = "tools" if supports_tools else "no tools"
-        result.append({"id": model_id, "note": f"{ctx_note} • {tool_note}"})
+        result.append({"id": model_id, "note": f"{ctx_note} • {tool_note}", "pricing": model.get("pricing")})
     return result
 
 
