@@ -30,6 +30,10 @@ reported as complete or empty.
 The displayed count includes readable cards only. `/hub status` counts readable
 cards too and adds a warning that the task ledger is incomplete.
 
+When the task folder itself cannot be read, the same places say so instead of
+reporting no tasks. Nothing is changed or deleted. Once the folder is readable
+again, the next read shows every task.
+
 Tools (registered in plugins/hub/plugin.py):
 
 - task_checkpoint — report progress on a task

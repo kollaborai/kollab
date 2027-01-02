@@ -126,7 +126,7 @@ from .supervisor import (
 from .supervisor import (
     evaluate as evaluate_supervisor,
 )
-from .task_ledger import APPROVED_ON_RECEIPT, TaskLedger
+from .task_ledger import APPROVED_ON_RECEIPT, TaskLedger, unreadable_tasks_text
 from .vault import AgentVault, sanitize_rebirth_text
 from .wake_hooks import WakeAction, WakeEvent, WakeHookEngine, default_hook_config
 from .xml_tags import embedded_attrs, tag_attrs, tag_pattern
@@ -11712,11 +11712,9 @@ class HubPlugin(BasePlugin):
                 task_lines.append("--- end tasks ---")
                 roster_block += "\n" + "\n".join(task_lines)
             if read_errors:
-                unreadable_count = len(read_errors)
-                card_label = "card" if unreadable_count == 1 else "cards"
                 roster_block += (
                     "\nWARNING: Task ledger is incomplete; "
-                    f"{unreadable_count} task {card_label} could not be read."
+                    f"{unreadable_tasks_text(read_errors)}"
                 )
 
         # Scratchpad remains intentionally absent here. Session state is
@@ -12683,11 +12681,9 @@ class HubPlugin(BasePlugin):
             f" {len(self._supervisor_alerts)} alert(s)"
         ]
         if read_errors:
-            unreadable_count = len(set(read_errors))
-            card_label = "card" if unreadable_count == 1 else "cards"
             lines.append(
                 "  WARNING: Task ledger is incomplete; "
-                f"{unreadable_count} task {card_label} could not be read."
+                f"{unreadable_tasks_text(read_errors)}"
             )
         if state.wakes_since_turn and state.last_turn_end:
             idle = max(0, int((time.time() - state.last_turn_end) // 60))
@@ -17581,11 +17577,9 @@ class HubPlugin(BasePlugin):
             )
             lines.append(f"       {card.directive[:70]}")
         if read_errors:
-            unreadable_count = len(read_errors)
-            card_label = "card" if unreadable_count == 1 else "cards"
             lines.append(
                 "WARNING: Task ledger is incomplete; "
-                f"{unreadable_count} task {card_label} could not be read."
+                f"{unreadable_tasks_text(read_errors)}"
             )
         return "\n".join(lines)
 
@@ -17619,11 +17613,9 @@ class HubPlugin(BasePlugin):
             if card.status == "qa_review":
                 lines.append("    status: awaiting QA review")
         if read_errors:
-            unreadable_count = len(read_errors)
-            card_label = "card" if unreadable_count == 1 else "cards"
             lines.append(
                 "WARNING: Task ledger is incomplete; "
-                f"{unreadable_count} task {card_label} could not be read."
+                f"{unreadable_tasks_text(read_errors)}"
             )
         return "\n".join(lines)
 

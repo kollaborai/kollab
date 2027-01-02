@@ -22,6 +22,8 @@ operator nudge.
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from .task_ledger import TASK_FOLDER
+
 DEFAULT_POLL_INTERVAL = 10.0
 DEFAULT_STALL_THRESHOLD = 900.0
 """Seconds of card inactivity before a worker is nudged (15m default)."""
@@ -338,12 +340,17 @@ def evaluate(
     if unreadable_ids and now - state.last_alert >= alert_cooldown:
         card_list = ", ".join(unreadable_ids)
         card_label = "card" if len(unreadable_ids) == 1 else "cards"
+        unread = (
+            "the task folder"
+            if TASK_FOLDER in unreadable_ids
+            else f"task {card_label} {card_list}"
+        )
         decisions.append(
             SupervisorDecision(
                 kind="alert_handoff_unreadable",
                 card_id=unreadable_ids[0],
                 text=(
-                    f"could not read task {card_label} {card_list}; their status "
+                    f"could not read {unread}; task status "
                     "and handoff acknowledgement are unknown, so an "
                     "unacknowledged handoff may have been skipped"
                 ),
