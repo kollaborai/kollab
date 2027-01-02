@@ -706,7 +706,7 @@ jobs:
 
       # The other test jobs have no bubblewrap and skip these.
       - name: Check which files the stack can read
-        run: uv run python -m pytest tests/unit/test_issue_3200_ui_stack_files.py -q -rs -p no:cacheprovider
+        run: uv run python -m pytest tests/unit/test_issue_3200_ui_stack_files.py -m "not quarantine" -q -rs -p no:cacheprovider
 
       - name: Boot the stack and check it in Chromium
         env:

@@ -85,10 +85,10 @@ class Computer:
         git(self.wt, "add", "-A")
         git(self.wt, "commit", "-qm", "code")
 
-    def up(self, read=(), write=(), code=0, wt=None):
+    def up(self, read=(), write=(), code=0, wt=None, python=sys.executable):
         asked = {"read": [str(p) for p in read], "write": [str(p) for p in write], "code": code}
         (self.out / "asked.json").write_text(json.dumps(asked))
-        args = argparse.Namespace(wt=str(wt or self.wt), dir=str(self.out), python=sys.executable)
+        args = argparse.Namespace(wt=str(wt or self.wt), dir=str(self.out), python=str(python))
         assert ui_stack.up(args) == code
         return json.loads((self.out / "answer.json").read_text())
 
@@ -157,6 +157,20 @@ def test_linked_frontend_packages_can_be_read_and_not_changed(computer):
 
     assert answer["listed"][str(computer.frontend / "node_modules")] == ["vite"]
     assert answer["write"] == {str(packages): False}
+
+
+@needs_limits
+def test_a_python_that_is_reached_through_a_link_starts(computer):
+    """uv and mise link `3.14` to `3.14.7`, and a virtual environment remembers the link."""
+    (computer.home / "pythons").mkdir()
+    version = computer.home / "pythons" / "3"
+    version.symlink_to(sys.base_prefix)
+    base = version / "bin" / f"python{sys.version_info.major}.{sys.version_info.minor}"
+    subprocess.run([base, "-m", "venv", "--without-pip", "--symlinks", computer.home / "venv"], check=True)
+
+    answer = computer.up(read=[computer.secret], python=computer.home / "venv" / "bin" / "python")
+
+    assert answer["read"] == {str(computer.secret): False}
 
 
 def refused(computer, match, **changes):
