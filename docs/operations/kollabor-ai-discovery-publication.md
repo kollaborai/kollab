@@ -147,6 +147,8 @@ Configure the HTTPS reverse proxy for the same origin:
 - Knocks, contact-route lookups and cross-room link declarations ride the WebSocket; there is no `/relay/v1/contact/` route to forward (a proxy that still forwards it gets 404s from the relay).
 - Do not publish `/relay/v1/metrics`. Keep worker listeners and metrics private.
 
+From an authorized account on the relay host, read a private worker listener, for example `curl --unix-socket /run/kollab-relay/relay-1.sock http://relay/relay/v1/metrics`, or use the private worker TCP listener when configured. The `relay_devices_joined{day="YYYY-MM-DD"}` lines report the last 31 UTC days with counts: each is a device reporting a completed join by its first stored encrypted installation receipt. Retries do not count again, but leaving and joining again does. Workers using the shared Redis backend report the same totals. A count-write failure logs a warning and may leave the total low; a read failure omits these lines.
+
 The enrollment prefix is POST-only; the application rejects query strings and caps every request body at 64 KiB regardless of route.
 
 The `origin` in the service config, TLS endpoint, discovery publisher, and advertised relay URL must match exactly. Add a reverse-proxy address to `trusted_proxies` only when the relay must use `X-Real-IP`; use the exact immediate peer address, or put the proxy on `unix_socket_dir` when it shares the host. The relay does not trust `X-Forwarded-For`.
