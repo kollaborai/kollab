@@ -30,6 +30,7 @@ import stat
 import sys
 import time
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -63,6 +64,7 @@ from .relay_backend import (
     RelayBackendError,
     RelayLimits,
     RelayRouteTooLargeError,
+    _utc_today,
     validate_backend_url,
 )
 
@@ -1159,6 +1161,15 @@ async def metrics_handler(request: web.Request) -> web.Response:
         ),
     }
     body = "".join(f"{name} {value}\n" for name, value in sorted(values.items()))
+    try:
+        counts = await state.backend.devices_joined()
+    except RelayBackendError:
+        counts = {}
+    today = _utc_today()
+    for offset in range(30, -1, -1):
+        day = (today - timedelta(days=offset)).isoformat()
+        if day in counts:
+            body += f'relay_devices_joined{{day="{day}"}} {counts[day]}\n'
     return web.Response(
         text=body,
         content_type="text/plain",

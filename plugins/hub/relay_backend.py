@@ -21,12 +21,17 @@ import sys
 import time
 from collections import Counter
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
 from .device_names import contact_route_hex
 
 logger = logging.getLogger(__name__)
+
+
+def _utc_today() -> date:
+    return datetime.now(timezone.utc).date()
 
 
 def _connection_quota_ip(source_ip: str) -> str:
@@ -150,6 +155,7 @@ class InMemoryBackend:
         self.source_byte_buckets: dict[str, tuple[float, float]] = {}
         self.rooms: dict[str, dict[str, PeerRecord]] = {}
         self.enrollment_offers: dict[str, dict[str, Any]] = {}
+        self._devices_joined: dict[str, int] = {}
         self.enrollment_lookup_index: dict[str, str] = {}
         self.enrollment_rate: dict[str, tuple[int, float]] = {}
         self._rate_expiry: list[tuple[float, str, str]] = []
@@ -775,7 +781,18 @@ class InMemoryBackend:
             return "duplicate" if previous_digest == content_digest else "conflict"
         offer["install_ack_frame"] = dict(frame)
         offer["install_ack_digest"] = content_digest
+        try:
+            await self._increment_devices_joined()
+        except Exception:
+            logger.warning("Failed to count joined device")
         return "stored"
+
+    async def _increment_devices_joined(self) -> None:
+        day = _utc_today().isoformat()
+        self._devices_joined[day] = self._devices_joined.get(day, 0) + 1
+
+    async def devices_joined(self) -> dict[str, int]:
+        return dict(self._devices_joined)
 
     async def poll_enrollment_install_ack(
         self, offer_id: str, *, issuer_key: str
@@ -2240,11 +2257,26 @@ class RedisRelayBackend:
                 content_digest,
                 encoded_frame,
             )
-            return str(result)
         except Exception as exc:
             raise RelayBackendError(
                 "enrollment installation receipt storage is unavailable"
             ) from exc
+        if str(result) == "stored":
+            try:
+                await self._increment_devices_joined()
+            except Exception:
+                logger.warning("Failed to count joined device")
+        return str(result)
+
+    async def _increment_devices_joined(self) -> None:
+        await self._redis.hincrby("kollab:relay:joined", _utc_today().isoformat(), 1)
+
+    async def devices_joined(self) -> dict[str, int]:
+        try:
+            counts = await self._redis.hgetall("kollab:relay:joined")
+            return {str(day): int(count) for day, count in counts.items()}
+        except Exception as exc:
+            raise RelayBackendError("joined device counts are unavailable") from exc
 
     async def poll_enrollment_install_ack(
         self, offer_id: str, *, issuer_key: str
