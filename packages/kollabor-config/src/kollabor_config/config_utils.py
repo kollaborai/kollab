@@ -241,6 +241,18 @@ def _write_project_owner(directory: Path, owner: dict) -> None:
         os.unlink(temporary)
 
 
+def _wait_for_project_owner(directory: Path) -> dict | None:
+    """Read the ownership claim of a directory that another process may have created just now."""
+    # A second process may observe the new directory between mkdir and
+    # the atomic marker publication. Never claim it on its behalf.
+    recorded = _read_project_owner(directory)
+    deadline = time.monotonic() + _PROJECT_OWNER_WAIT_SECONDS
+    while recorded is None and time.monotonic() < deadline:
+        time.sleep(min(_PROJECT_OWNER_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
+        recorded = _read_project_owner(directory)
+    return recorded
+
+
 def _own_project_state_name(project_path: Path) -> str:
     """Bounded name that only this project can have, unlike its readable one: that is the same for `a_b` and `a/b`."""
     return "project-" + hashlib.sha256(os.fsencode(os.path.normcase(str(project_path.resolve())))).hexdigest()
@@ -297,9 +309,8 @@ def _windows_project_state_dir(
 
     own = root / "projects" / _own_project_state_name(project)
     if identity is None and _is_windows_state_dir(own):
-        recorded = _read_project_owner(own)
-        owner = _project_owner(project, None)
-        if recorded == owner:
+        recorded = _wait_for_project_owner(own)
+        if recorded == _project_owner(project, None):
             return own.resolve()
         if recorded is None:
             raise ProjectStateLocationError(
@@ -334,12 +345,7 @@ def _windows_project_state_dir(
             recorded is None and identity is None
             and os.path.normcase(str(existing[0])) == os.path.normcase(str(current.resolve()))
         ):
-            # A second process may observe the new directory between mkdir and
-            # the atomic marker publication. Never claim it on its behalf.
-            deadline = time.monotonic() + _PROJECT_OWNER_WAIT_SECONDS
-            while recorded is None and time.monotonic() < deadline:
-                time.sleep(min(_PROJECT_OWNER_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
-                recorded = _read_project_owner(existing[0])
+            recorded = _wait_for_project_owner(existing[0])
         if recorded == _project_owner(project, identity):
             # A legacy candidate might have appeared while we waited for the
             # claim. Do not start using the new location if that happened.
