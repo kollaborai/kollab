@@ -1,6 +1,7 @@
 """On Windows, two projects whose paths get the same folder name each have their own state (#3984)."""
 
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -83,7 +84,8 @@ def test_something_else_in_the_place_of_its_own_folder_is_not_used(work):
     assert place.read_text(encoding="utf-8") == "not a folder"
 
 
-def test_an_unowned_own_folder_still_stops_the_start(work):
+def test_an_unowned_own_folder_still_stops_the_start(work, monkeypatch):
+    monkeypatch.setattr(paths, "_PROJECT_OWNER_WAIT_SECONDS", 0)
     root, _, second = work
     own = root / "projects" / paths._own_project_state_name(second)
     own.mkdir(parents=True)
@@ -92,6 +94,18 @@ def test_an_unowned_own_folder_still_stops_the_start(work):
     with pytest.raises(paths.ProjectStateLocationError, match="Cannot establish ownership"):
         state(second, root)
     assert (own / "saved-data").read_text(encoding="utf-8") == "keep"
+
+
+def test_a_start_waits_for_the_owner_file_of_a_start_just_before_it(work, monkeypatch):
+    root, _, second = work
+    own = root / "projects" / paths._own_project_state_name(second)
+    own.mkdir(parents=True)  # the other start has made the folder and writes its owner file next
+
+    def other_start(_seconds):
+        paths._write_project_owner(own, paths._project_owner(second, None))
+
+    monkeypatch.setattr(paths, "time", SimpleNamespace(monotonic=time.monotonic, sleep=other_start))
+    assert state(second, root) == own.resolve()
 
 
 def test_both_started_at_once_get_different_folders(work):
