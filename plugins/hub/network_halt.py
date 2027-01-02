@@ -1390,12 +1390,17 @@ def _backgrounded(
 
 
 def _ppid_closure(roots: set[int], tree: dict[int, tuple[int, int, int]], protected: set[int]) -> set[int]:
+    """``roots`` and their descendants in ``tree``.
+
+    A root that is not in ``tree`` has exited. On Windows its pid can still be the parent number of an
+    older process's orphan, which is not ours to stop (#4031).
+    """
     members = set(roots)
     grew = True
     while grew:
         grew = False
         for pid, (ppid, _pg, _sid) in tree.items():
-            if ppid in members and pid not in members and pid not in protected:
+            if ppid in members and ppid in tree and pid not in members and pid not in protected:
                 members.add(pid)
                 grew = True
     return members

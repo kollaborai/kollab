@@ -329,11 +329,15 @@ def _win_tree_members(
     """``pid`` and its descendants as (pid, created): leaves first, root last."""
     if pid == os.getpid() or pid in protect:
         return []
+    if not root_created:
+        # It exited, or cannot be read. An orphan keeps its dead parent's pid, and Windows gives that
+        # pid out again, so the number alone does not say whose child it is (#4031).
+        return [(pid, root_created)]
     table = process_table()
     kids: dict[int, list[int]] = {}
     for child, (ppid, _, _) in table.items():
         kids.setdefault(ppid, []).append(child)
-    created_of: dict[int, int | None] = {pid: root_created}
+    created_of: dict[int, int] = {pid: root_created}
     order = [pid]
     for parent in order:  # breadth-first; the list grows while we walk it
         for child in kids.get(parent, []):
@@ -347,7 +351,7 @@ def _win_tree_members(
                 )
                 continue
             # a child created before its parent means the parent pid was reused
-            if child_created < (created_of[parent] or 0):
+            if child_created < created_of[parent]:
                 continue
             created_of[child] = child_created
             order.append(child)
