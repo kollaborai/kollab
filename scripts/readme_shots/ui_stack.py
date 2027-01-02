@@ -6,10 +6,12 @@
 Isolation: its own HOME (never ~/.kollab), its own random ports (never 7433, 8080 or the dev server
 ports), KOLLAB_HUB_SOLO=1, BROWSER=true, KOLLAB_WEBUI_HOSTS unset, PYTHONSAFEPATH=1 so the worktree code is what runs,
 and the dist is built from the worktree (a stale bundle lies). The URL is written to <outdir>/stack.json.
-This keeps the stack's state apart from yours. It is not a sandbox: code in the worktree runs as you and can read your
-files by their full path, so use it only for code you would run yourself (#3200).
-The stack has a hub folder of its own. On macOS sandbox-exec also hides the shared ones. On Linux it needs bubblewrap,
-and `up` refuses to run without it.
+The build, the engine, the web UI and the demo session run inside sandbox-exec (macOS) or bubblewrap (Linux; `up`
+refuses to run without it). Of your home folder they see the worktree, <outdir>, Python, Node and the frontend packages,
+and nothing else (#3200); `places` has the list. It limits files only. Code in the worktree still runs as you, with the
+network and with the programs that listen on this computer, such as Docker, tmux or a desktop session, so a worktree
+that means harm still needs a computer or container of its own.
+The stack has a hub folder of its own, and the shared ones are hidden.
 """
 
 import argparse
@@ -32,15 +34,72 @@ from pathlib import Path
 # screenshot. Only the listing is denied: a stat is not, and the hub's own startup runs mkdir(exist_ok=True) on it.
 HUB_ROOT = "/private/tmp/kollabor-hub"  # /tmp is a symlink; sandbox rules match the real path
 FORBIDDEN = {7433, 8080, 7434, 8081, 5173}
-STAMPED = "packages/kollabor-webui/frontend/package.json"
+FRONTEND = "packages/kollabor-webui/frontend"
+STAMPED = f"{FRONTEND}/package.json"
 PROC = Path("/proc")
 READY_SECONDS = 300  # a slow or busy computer needs more than a minute (#3586)
 
 
-def sandbox_cmd(root=HUB_ROOT):
+def real_homes():
+    """The folders to hide. HOME may name a scratch folder (a review chain sets one), so the account's own one counts
+    as well."""
+    import pwd
+
+    found = {Path.home().resolve(), Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()}
+    return sorted(folder for folder in found if folder.is_dir())
+
+
+def frontend_packages(wt):
+    """The folder that `node_modules` links to, or None when the packages are in the worktree itself. Only the person
+    who set up the worktree may choose a folder outside of it: a link that git tracks came with the code."""
+    frontend = wt / FRONTEND
+    link = frontend / "node_modules"
+    if frontend.resolve() != frontend:
+        raise SystemExit(f"{FRONTEND} is behind a link that came with the code; the stack does not follow it")
+    if not link.is_symlink():
+        return None
+    asked = subprocess.run(["git", "ls-files", "--error-unmatch", "--", str(link)], cwd=wt, capture_output=True,
+                           text=True, timeout=60)
+    if asked.returncode != 1:  # 0: tracked. Anything else: git could not tell.
+        raise SystemExit(f"{FRONTEND}/node_modules is a link that came with the code; the stack does not follow it")
+    target = link.resolve()
+    if target.name != "node_modules" or not target.is_dir():
+        raise SystemExit(f"{FRONTEND}/node_modules does not lead to a folder named node_modules")
+    return target
+
+
+def places(wt, d, python, node):
+    """[(folder, may be written)]: all that the stack sees under the real home. Decided before any code of the
+    worktree runs, and never by something that came with it. The git folder is read-only: a hook or a setting that the
+    stack left there would run later, outside of the limits."""
+    asked = subprocess.run([python, "-I", "-c", "import sys; print(sys.prefix, sys.base_prefix, sep='\\n')"],
+                           cwd="/", capture_output=True, text=True, timeout=60)
+    if asked.returncode:
+        raise SystemExit(f"{python} does not start: {asked.stderr.strip()[-300:] or 'no error text'}")
+    git = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=wt,
+                         capture_output=True, text=True, timeout=60)
+    if git.returncode:
+        raise SystemExit(f"{wt} has no git folder: {git.stderr.strip()[-300:]}")
+    readable = [*asked.stdout.splitlines(), node, git.stdout.strip(), wt / ".git", frontend_packages(wt), __file__,
+                *(os.environ.get(name) for name in CERTIFICATES)]
+    found = {Path(path).resolve(): False for path in readable if path and Path(path).exists()}
+    homes, temp = real_homes(), Path(os.environ.get("TMPDIR") or "/tmp").resolve()
+    found |= {wt: True, d: True} | {temp: True for home in homes if temp.is_relative_to(home)}
+    for folder in found:
+        for home in homes:
+            if home.is_relative_to(folder):
+                raise SystemExit(f"the stack needs {folder}, which holds the home folder {home} that it must not see")
+    return sorted(found.items())  # a folder comes before the folders in it, whose own rule then wins
+
+
+def sandbox_cmd(root=HUB_ROOT, homes=(), places=()):
     uid = getattr(os, "getuid", lambda: 1000)()
     roots = (root, f"{root}-dev", f"{root}-{uid}", f"{root}-dev-{uid}")
-    rules = "".join(f'(deny file-read-data (literal "{path}"))' for path in roots)
+    rules = "".join(f"(deny file-read-data file-write* (subpath {json.dumps(str(home))}))" for home in homes)
+    for path, writable in places:  # a later rule wins
+        rules += f"(allow file-read-data (subpath {json.dumps(str(path))}))"
+        rules += f"({'allow' if writable else 'deny'} file-write* (subpath {json.dumps(str(path))}))"
+    rules += "".join(f'(deny file-read-data (literal "{path}"))' for path in roots)
     return ["/usr/bin/sandbox-exec", "-p", f"(version 1)(allow default){rules}"]
 
 
@@ -52,7 +111,7 @@ def hub_dir(d):
     return Path("/tmp") / name if sys.platform == "darwin" else Path.home() / ".rv" / name
 
 
-def private_hub_cmd(d):
+def private_hub_cmd(d, homes=(), places=()):
     """Linux: give the stack its own empty hub folders. The real ones hold live agents, which a stack that can log in
     would list and could message. Engine and web share hub_dir(d), and the daemons they start inherit the mounts."""
     if not shutil.which("bwrap"):
@@ -65,6 +124,10 @@ def private_hub_cmd(d):
             "(on Ubuntu 24.04: kernel.apparmor_restrict_unprivileged_userns)."
         )
     cmd = ["bwrap", "--dev-bind", "/", "/"]
+    for home in homes:
+        cmd += ["--tmpfs", str(home)]
+    for path, writable in places:
+        cmd += ["--bind" if writable else "--ro-bind", str(path), str(path)]
     for name in ("kollabor-hub", "kollabor-hub-dev",
                  f"kollabor-hub-{os.getuid()}", f"kollabor-hub-dev-{os.getuid()}"):
         real, own = Path("/tmp") / name, hub_dir(d) / name
@@ -94,8 +157,13 @@ def node_folder():
     return str(Path(found.stdout.strip()).parent)
 
 
-KEEP_ENV = {"PATH", "LANG", "TERM", "TZ", "TMPDIR", "USER", "LOGNAME", "SHELL", "LD_LIBRARY_PATH", "SSL_CERT_FILE",
-            "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"}
+CERTIFICATES = {"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"}
+KEEP_ENV = {"PATH", "LANG", "TERM", "TZ", "TMPDIR", "USER", "LOGNAME", "SHELL", "LD_LIBRARY_PATH", *CERTIFICATES}
+
+
+def caller_env():
+    """Only what programs need to start. Everything else stays out: provider keys, tokens, Kollab settings, folders."""
+    return {k: v for k, v in os.environ.items() if k in KEEP_ENV or k.startswith("LC_")}
 
 
 def stack_env(home, wt):
@@ -104,8 +172,7 @@ def stack_env(home, wt):
     # Screenshots go into public PR comments: the UI shows socket.gethostname(), so report a neutral name.
     (shim / "sitecustomize.py").write_text("import socket\nsocket.gethostname = lambda: 'devbox'\n")
     srcs = [str(shim)] + [str(p) for p in sorted(Path(wt).glob("packages/*/src"))] + [str(wt)]
-    # Only what programs need to start. Everything else stays out: provider keys, tokens, Kollab settings, real folders.
-    env = {k: v for k, v in os.environ.items() if k in KEEP_ENV or k.startswith("LC_")}
+    env = caller_env()
     proj = Path(home).parent / "project"
     proj.mkdir(exist_ok=True)
     # An engine run from source keeps its state, login token included, in .kollab-dev/.kollab (#2733). Name the
@@ -225,10 +292,24 @@ def wait_ready(procs, ep, url):
 
 
 def up(a):
+    """Choose the limits, then do the rest inside of them. The worktree's code can put a link wherever it may write, so
+    nothing out here opens a file of the worktree or of <outdir> after that."""
     wt, d = Path(a.wt).resolve(), Path(a.dir).resolve()
     d.mkdir(parents=True, exist_ok=True)
-    # Choose the isolation before anything starts: a missing bwrap must stop the run with no process left behind.
-    wrap = sandbox_cmd() if os.path.exists("/usr/bin/sandbox-exec") else private_hub_cmd(d)
+    node = node_folder()
+    limits = {"homes": real_homes(), "places": places(wt, d, a.python, node)}
+    wrap = sandbox_cmd(**limits) if os.path.exists("/usr/bin/sandbox-exec") else private_hub_cmd(d, **limits)
+    env = {**caller_env(), "HOME": str(d / "home"), "PATH": node + os.pathsep + os.environ["PATH"]}
+    code = subprocess.run([*wrap, a.python, str(Path(__file__).resolve()), "start", "--wt", str(wt), "--dir", str(d),
+                           "--python", a.python], cwd=wt, env=env, stdin=subprocess.DEVNULL).returncode
+    if code:
+        down(a)
+    return code
+
+
+def start(a):
+    """The part of `up` that runs inside the limits."""
+    wt, d = Path(a.wt), Path(a.dir)
     home = d / "home"
     # Both state folders: heads from before the dev channel read .kollab, current ones .kollab-dev/.kollab (private).
     (home / ".kollab-dev").mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -236,8 +317,7 @@ def up(a):
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
         (state / "config.json").write_text(json.dumps({"application": {"setup_completed": True}}))
     env = stack_env(home, wt)
-    env["PATH"] = node_folder() + os.pathsep + env["PATH"]
-    fe = wt / "packages" / "kollabor-webui" / "frontend"
+    fe = wt / FRONTEND
     dist = d / "dist"
     manifest = wt / STAMPED
     before_build = manifest.read_bytes()  # put back exactly this after the build: it can hold edits nobody saved in git
@@ -263,7 +343,7 @@ def up(a):
         ("web", [a.python, "-c", "from kollabor_webui import main; main()"], web_env),
     ):
         log = open(d / f"{name}.log", "w")
-        p = subprocess.Popen(wrap + cmd, cwd=wt, env={**env, **extra}, stdout=log, stderr=log,
+        p = subprocess.Popen(cmd, cwd=wt, env={**env, **extra}, stdout=log, stderr=log,
                              stdin=subprocess.DEVNULL, start_new_session=True)
         procs[name] = p
         pids = [process.pid for process in procs.values()]
@@ -280,13 +360,11 @@ def up(a):
             reason = error.read().decode(errors="replace")[:300] if hasattr(error, "read") else ""
             (d / "demo.log").write_text(f"no demo session: {error!r} {reason}\n")
             print(f"STACK DID NOT COME UP: no demo session; see {d}/demo.log")
-            down(a)
             return 3
         (d / "demo.log").write_text(note + "\n")
         print(url)
         return 0
     print(f"STACK DID NOT COME UP: {problem}; see {d}/engine.log and {d}/web.log")
-    down(a)
     return 3
 
 
@@ -339,14 +417,15 @@ def down(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    u = sub.add_parser("up")
-    u.add_argument("--wt", required=True)
-    u.add_argument("--dir", required=True)
-    u.add_argument("--python", default=sys.executable)
+    for name in ("up", "start"):  # `up` calls `start`
+        u = sub.add_parser(name)
+        u.add_argument("--wt", required=True)
+        u.add_argument("--dir", required=True)
+        u.add_argument("--python", default=sys.executable)
     d = sub.add_parser("down")
     d.add_argument("--dir", required=True)
     a = ap.parse_args()
-    sys.exit({"up": up, "down": down}[a.cmd](a))
+    sys.exit({"up": up, "start": start, "down": down}[a.cmd](a))
 
 
 if __name__ == "__main__":
