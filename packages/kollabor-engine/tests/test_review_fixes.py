@@ -13,6 +13,8 @@ from kollabor_ai import LLMProfile
 
 
 class _FakeProfileManager:
+    folder_kept_old = None
+
     DEFAULT_PROFILES = {}
     active_profile_name = "secret"
 
