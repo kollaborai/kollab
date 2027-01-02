@@ -3249,6 +3249,14 @@ class TerminalLLMChat:
             return ConfirmationResponse.CANCEL
         return await self.renderer.layout_manager.show_permission_prompt(details)
 
+    async def _ask_about_project_hooks(self, details: Dict[str, Any]):
+        """Show the question where the person is: an attached window, the web UI or
+        this terminal. None when this agent runs in the background unwatched."""
+        response = await self._try_attach_permission_prompt(details)
+        if response is None and not getattr(self.args, "detached", False):
+            response = await self._show_terminal_permission_prompt(details)
+        return response
+
     async def _try_attach_permission_prompt(self, details: Dict[str, Any]):
         """Share ACP prompts with attached clients and the local terminal."""
         if not self.event_bus:
@@ -3737,9 +3745,22 @@ class TerminalLLMChat:
         try:
             from kollabor.config_hooks import ConfigHookLoader
 
-            loader = ConfigHookLoader(self.event_bus, self.config)
+            # An attached window asks nothing itself: the agent it is attached to
+            # asks, and the window shows that question. Pipe mode has nobody.
+            someone_to_ask = not self.pipe_mode and not self._attach_to
+            loader = ConfigHookLoader(
+                self.event_bus,
+                self.config,
+                ask_person=self._ask_about_project_hooks if someone_to_ask else None,
+            )
             count = await loader.load_and_register()
             self._config_hook_loader = loader
+            if self.pipe_mode and loader.held_commands():
+                print(
+                    "This folder's hooks did not run, because nobody has allowed them "
+                    "yet. Start Kollab in this folder once and allow them.",
+                    file=sys.stderr,
+                )
             if count > 0:
                 logger.info(f"Loaded {count} config hooks")
         except Exception as e:
