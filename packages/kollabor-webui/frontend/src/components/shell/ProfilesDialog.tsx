@@ -3,6 +3,7 @@ import { CopyFilled, Edit2Filled, AddFilled, TrashFilled, FlashFilled } from "@a
 
 import { EFFORT_LEVELS } from "@/api";
 import type { Profile, ProfileUpdate, ProfileWrite } from "@/api";
+import { keptOldNotice } from "@/components/panels/provider-profile-label";
 import {
   profileLoadWarningLines,
   profileTargetLabel,
@@ -44,8 +45,8 @@ type Api = {
     providers?: string[];
     invalid_profiles?: Record<string, string>;
   }>;
-  createProfile: (body: ProfileWrite) => Promise<unknown>;
-  updateProfile: (name: string, body: ProfileUpdate) => Promise<unknown>;
+  createProfile: (body: ProfileWrite) => Promise<{ folder_kept_old?: string } | void>;
+  updateProfile: (name: string, body: ProfileUpdate) => Promise<{ folder_kept_old?: string } | void>;
   deleteProfile: (name: string) => Promise<unknown>;
   testProfile: (
     name: string,
@@ -208,8 +209,9 @@ export function ProfilesDialog({
     setBusy(true);
     setError(null);
     try {
+      let answer: { folder_kept_old?: string } | void;
       if (copyingFrom) {
-        await api.createProfile({
+        answer = await api.createProfile({
           name: draft.name,
           provider: draft.provider,
           model: draft.model,
@@ -238,12 +240,13 @@ export function ProfilesDialog({
         }
         if (draft.api_key) body.api_key = draft.api_key;
         if (draft.name && draft.name !== editing) body.new_name = draft.name;
-        await api.updateProfile(editing, body);
+        answer = await api.updateProfile(editing, body);
       } else {
-        await api.createProfile(draft);
+        answer = await api.createProfile(draft);
       }
       await onSaved();
       startCreate();
+      setTestResult(keptOldNotice(draft.name, answer) || null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -574,7 +577,7 @@ export function ProfilesDialog({
 
         {error && <p className="text-destructive text-sm">{error}</p>}
         {testResult && (
-          <p className="text-muted-foreground text-sm">{testResult}</p>
+          <p className="text-muted-foreground text-sm break-words">{testResult}</p>
         )}
 
         <DialogFooter>

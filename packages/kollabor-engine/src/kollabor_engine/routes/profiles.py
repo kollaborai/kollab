@@ -1267,6 +1267,8 @@ async def create_profile(body: CreateProfileRequest):
 
     result = await asyncio.to_thread(_redacted_profile_dict, profile)
     result["created"] = True
+    if pm.folder_kept_old:
+        result["folder_kept_old"] = str(pm.folder_kept_old)
     return result
 
 
@@ -1401,6 +1403,8 @@ async def update_profile(name: str, body: UpdateProfileRequest):
 
     result = await asyncio.to_thread(_redacted_profile_dict, updated_profile)
     result["updated"] = True
+    if pm.folder_kept_old:
+        result["folder_kept_old"] = str(pm.folder_kept_old)
 
     return result
 
