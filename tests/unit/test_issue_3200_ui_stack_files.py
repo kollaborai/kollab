@@ -219,3 +219,14 @@ def test_a_scratch_home_does_not_uncover_the_real_one(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     account = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
     assert set(ui_stack.real_homes()) == {tmp_path.resolve()} | ({account} if account.is_dir() else set())
+
+
+@needs_limits
+def test_a_python_entry_link_inside_home_starts(computer):
+    entry = computer.home / "bin" / "python"
+    entry.parent.mkdir()
+    entry.symlink_to(sys.executable)
+
+    answer = computer.up(read=[computer.secret], python=entry)
+
+    assert answer["read"] == {str(computer.secret): False}
