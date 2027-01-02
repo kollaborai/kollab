@@ -80,8 +80,6 @@ export function SessionSettings({
   const loadSettings = useCallback(async () => {
     const current = ++request.current;
     setSettingsBusy(true);
-    setSettings(null);
-    setDaemonStart(null);
     try {
       const state = await api.getSessionState(session.session_id);
       if (current !== request.current) return;
@@ -94,6 +92,8 @@ export function SessionSettings({
       setSettings(state);
     } catch (error) {
       if (current !== request.current) return;
+      setSettings(null);
+      setDaemonStart(null);
       setMessage({
         ok: false,
         text: error instanceof Error ? error.message : String(error),
@@ -105,7 +105,11 @@ export function SessionSettings({
 
   useEffect(() => {
     void loadSettings();
-    return () => { request.current += 1; };
+    return () => {
+      request.current += 1; // an answer that is still on its way belongs to the session before
+      setSettings(null);
+      setDaemonStart(null);
+    };
   }, [loadSettings]);
 
   useEffect(() => {
