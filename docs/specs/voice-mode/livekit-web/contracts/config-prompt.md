@@ -35,6 +35,7 @@ VoicePageState = {
   here: boolean,                        # it is the computer of this Engine
   picked: boolean,                      # by the person, and not by Kollab
   away: string | null,                  # why it does not answer; then preferences, voices and models are missing
+  server?: VoiceServer,                 # voice runs on this server; then they are missing too
   preferences: {
     stt_engine: "parakeet" | "whisper", tts_engine: "vibevoice" | "kokoro",
     vibevoice_voice: string, vibevoice_steps: 1..20, vibevoice_cfg: 1..3,
@@ -52,6 +53,9 @@ VoicePageState = {
 }
 VoiceSettingsChanges = any of preferences except stt_engine and tts_engine, and instructions, personality, reasoning
 ModelState = {state, problem, downloaded, total, use: boolean}   # as the setup: issue-2976-voice-setup-page.md
+VoiceServer = {way: "api" | "websocket" | "livekit", address: string, speak_address: string, hearing_model: string,
+               speaking_model: string, voice: string, host: string, company: boolean,
+               has_key: boolean, has_secret: boolean}   # never the key itself: issue-3685-voice-on-a-server.md
 Personality = "casual" | "neutral" | "professional"
 VoicePrompt = {text: string, personality: Personality}
 Reading = {state: "preparing" | "reading" | "done" | "stopped" | "error", detail: string,

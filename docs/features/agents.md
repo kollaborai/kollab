@@ -423,8 +423,8 @@ keeps project directories safe:
   project with that path has reappeared since the plan was built.
 - **Manual sweep**: `kollab --cleanup-projects` prints the plan and changes
   nothing. Add `--execute` to apply it; `--retention-days N` overrides
-  retention for that run and must be non-negative. Zero allows immediate
-  purging of eligible archives.
+  retention for that run and must be a non-negative integer within the
+  floating-point range. Zero allows immediate purging of eligible archives.
 
 ## Built-in Agents
 

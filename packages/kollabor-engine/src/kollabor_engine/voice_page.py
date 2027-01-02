@@ -3,18 +3,21 @@
 No agent is asked. So the page is there with no chat open, and for a chat whose agent runs on another computer it is
 still about the computer that hears and speaks: this one, or another one of the person's (#904). How the agent talks is
 kept here either way. docs/specs/issue-3638-voice-settings-page.md
+A server in its place has none of the settings of a voice (#3685).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Coroutine
 from typing import Any
 
 from .voice_computers import VoiceComputers
 from .voice_control import VoiceControl
 from .voice_here import PREFERENCES
 from .voice_runtime_host import RuntimeHostError
+from .voice_servers import ONLY_HERE, ServerVoice
 from .voice_settings import invalid
 
 TALK = ("instructions", "personality", "reasoning")
@@ -76,6 +79,8 @@ class VoicePage:
     async def own_voice(self, name: str, content: bytes) -> dict[str, Any]:
         """Speak with the voice in this file, in place of the seven."""
         voice = await self.computers.now()
+        if isinstance(voice, ServerVoice):
+            raise invalid(ONLY_HERE)
         if not voice.here:  # megabytes: the network between two computers is made for less
             raise invalid(f"Voice runs on {voice.name}. Open Kollab there to add a voice of your own.")
         await voice.own_voice(name, content)
@@ -106,6 +111,16 @@ class VoicePage:
 
     async def runs_on(self, id: str) -> dict[str, Any]:
         """Another computer hears and speaks from now on. A talk that is on belongs to the one before."""
-        await self.computers.choose(id)
+        return await self._over(self.computers.choose(id))
+
+    async def _over(self, change: Coroutine[Any, Any, None]) -> dict[str, Any]:
+        await change
         await self.control.stop_all()
         return await self.computers.list()
+
+    async def add_server(self, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """A server hears and speaks from now on, if it can (#3685)."""
+        return await self._over(self.computers.add_server(kind, payload))
+
+    async def forget_server(self, kind: str) -> dict[str, Any]:
+        return await self._over(self.computers.forget_server(kind))
