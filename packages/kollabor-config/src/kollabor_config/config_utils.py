@@ -241,6 +241,37 @@ def _write_project_owner(directory: Path, owner: dict) -> None:
         os.unlink(temporary)
 
 
+def _wait_for_project_owner(directory: Path) -> dict | None:
+    """Read the ownership claim of a directory that another process may have created just now."""
+    # A second process may observe the new directory between mkdir and
+    # the atomic marker publication. Never claim it on its behalf.
+    recorded = _read_project_owner(directory)
+    deadline = time.monotonic() + _PROJECT_OWNER_WAIT_SECONDS
+    while recorded is None and time.monotonic() < deadline:
+        time.sleep(min(_PROJECT_OWNER_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
+        recorded = _read_project_owner(directory)
+    return recorded
+
+
+def _own_project_state_name(project_path: Path) -> str:
+    """Bounded name that only this project can have, unlike its readable one: that is the same for `a_b` and `a/b`."""
+    return "project-" + hashlib.sha256(os.fsencode(os.path.normcase(str(project_path.resolve())))).hexdigest()
+
+
+def _is_windows_state_dir(candidate: Path) -> bool:
+    """Whether this state directory exists. Anything else in its place is an error."""
+    try:
+        info = candidate.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        raise ProjectStateLocationError(f"Cannot inspect project state location: {candidate}") from exc
+    reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if not stat.S_ISDIR(info.st_mode) or reparse:
+        raise ProjectStateLocationError(f"Project state location is not a regular directory: {candidate}")
+    return True
+
+
 def _windows_project_state_dir(
     project_path: Path,
     root: Path,
@@ -249,7 +280,10 @@ def _windows_project_state_dir(
     identity: str | None = None,
     create_new: bool = True,
 ) -> Path:
-    """Reuse an existing Windows project directory without moving or merging it."""
+    """Reuse an existing Windows project directory without moving or merging it.
+
+    A project whose readable name already belongs to another one gets a directory of its own (#3984).
+    """
     project = project_path.resolve()
     current = root / "projects" / encode_project_path(project)
     legacy_raw = root / "projects" / _legacy_encode_project_path(project)
@@ -273,6 +307,17 @@ def _windows_project_state_dir(
             raise ProjectStateLocationError(f"Selected project state belongs to another project: {selected}")
         return selected.resolve()
 
+    own = root / "projects" / _own_project_state_name(project)
+    if identity is None and _is_windows_state_dir(own):
+        recorded = _wait_for_project_owner(own)
+        if recorded == _project_owner(project, None):
+            return own.resolve()
+        if recorded is None:
+            raise ProjectStateLocationError(
+                f"Cannot establish ownership of existing project state: {own}. Inspect it, then select it "
+                f"with {selection_prefix}_PROJECT and {selection_prefix}_DIR"
+            )
+        raise ProjectStateLocationError(f"Project state belongs to another project: {own}")
     legacy_paths = [legacy_raw]
     cross_drive = not legacy_raw.is_absolute()
     if cross_drive:
@@ -283,15 +328,8 @@ def _windows_project_state_dir(
         legacy_paths = [legacy_raw.resolve(), project / tail, Path(project.anchor) / tail]
     existing = []
     for candidate in [current, *legacy_paths]:
-        try:
-            info = candidate.lstat()
-        except (FileNotFoundError, NotADirectoryError):
+        if not _is_windows_state_dir(candidate):
             continue
-        except OSError as exc:
-            raise ProjectStateLocationError(f"Cannot inspect project state location: {candidate}") from exc
-        reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-        if not stat.S_ISDIR(info.st_mode) or reparse:
-            raise ProjectStateLocationError(f"Project state location is not a regular directory: {candidate}")
         resolved = candidate.resolve()
         if all(os.path.normcase(str(resolved)) != os.path.normcase(str(p)) for p in existing):
             existing.append(resolved)
@@ -307,12 +345,7 @@ def _windows_project_state_dir(
             recorded is None and identity is None
             and os.path.normcase(str(existing[0])) == os.path.normcase(str(current.resolve()))
         ):
-            # A second process may observe the new directory between mkdir and
-            # the atomic marker publication. Never claim it on its behalf.
-            deadline = time.monotonic() + _PROJECT_OWNER_WAIT_SECONDS
-            while recorded is None and time.monotonic() < deadline:
-                time.sleep(min(_PROJECT_OWNER_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
-                recorded = _read_project_owner(existing[0])
+            recorded = _wait_for_project_owner(existing[0])
         if recorded == _project_owner(project, identity):
             # A legacy candidate might have appeared while we waited for the
             # claim. Do not start using the new location if that happened.
@@ -327,6 +360,8 @@ def _windows_project_state_dir(
                     raise ProjectStateLocationError(f"Cannot inspect project state location: {candidate}") from exc
                 raise ProjectStateLocationError(f"Multiple project state locations exist: {existing[0]}, {candidate}")
             return existing[0]
+        if recorded is not None and identity is None:
+            return _create_own_state_dir(own, _project_owner(project, None)) if create_new else own
         if recorded is not None:
             raise ProjectStateLocationError(f"Project state belongs to another project: {existing[0]}")
         identity_help = f", {selection_prefix}_IDENTITY" if identity else ""
@@ -368,11 +403,6 @@ def _windows_project_state_dir(
     return current.resolve()
 
 
-def _posix_project_state_name(project_path: Path) -> str:
-    """Bounded name based on the resolved POSIX path, not its lossy slug."""
-    return "project-" + hashlib.sha256(os.fsencode(str(project_path.resolve()))).hexdigest()
-
-
 def _mark_project_state(directory: Path, owner: dict) -> dict | None:
     """Mark an unmarked directory with its owner, and return the owner it has now: another process may be faster."""
     recorded = _read_project_owner(directory)
@@ -388,6 +418,16 @@ def _mark_project_state(directory: Path, owner: dict) -> dict | None:
     return owner
 
 
+def _create_own_state_dir(own: Path, owner: dict) -> Path:
+    try:
+        own.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        own.mkdir(exist_ok=True, mode=0o700)
+    except OSError as exc:
+        raise ProjectStateLocationError(f"Could not create project state: {own}") from exc
+    _mark_project_state(own, owner)  # the name does not tell which project it is
+    return own.resolve()
+
+
 def _posix_project_state_dir(project_path: Path, root: Path, *, create_new: bool = True) -> Path:
     """The project's own directory, or the old one whose name other projects can share (#1201).
 
@@ -395,7 +435,7 @@ def _posix_project_state_dir(project_path: Path, root: Path, *, create_new: bool
     """
     project = project_path.resolve()
     owner = _project_owner(project, None)
-    own = root / "projects" / _posix_project_state_name(project)
+    own = root / "projects" / _own_project_state_name(project)
     old = root / "projects" / _legacy_encode_project_path(project)
     for directory in (own, old):
         try:
@@ -410,15 +450,7 @@ def _posix_project_state_dir(project_path: Path, root: Path, *, create_new: bool
             return own.resolve()
         if (_mark_project_state(old, owner) if create_new else _read_project_owner(old) or owner) == owner:
             return old.resolve()
-    if not create_new:
-        return own
-    try:
-        own.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        own.mkdir(exist_ok=True, mode=0o700)
-    except OSError as exc:
-        raise ProjectStateLocationError(f"Could not create project state: {own}") from exc
-    _mark_project_state(own, owner)  # the name does not tell which project it is
-    return own.resolve()
+    return _create_own_state_dir(own, owner) if create_new else own
 
 
 def get_project_data_dir_candidates(

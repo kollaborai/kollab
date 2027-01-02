@@ -84,8 +84,7 @@ def test_real_underscore_collision_cannot_share_claimed_state(tmp_path, monkeypa
     root = tmp_path / "config"
     assert paths.encode_project_path(first) == paths.encode_project_path(second)
     selected = paths._windows_project_state_dir(first, root)
-    with pytest.raises(paths.ProjectStateLocationError, match="belongs to another project"):
-        paths._windows_project_state_dir(second, root)
+    assert paths._windows_project_state_dir(second, root) != selected
     assert paths._read_project_owner(selected) == paths._project_owner(first, None)
     monkeypatch.setenv("KOLLAB_PROJECT_DATA_PROJECT", str(second))
     monkeypatch.setenv("KOLLAB_PROJECT_DATA_DIR", str(selected))
@@ -148,9 +147,8 @@ def test_competing_claims_never_share_the_same_state(locations):
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(claim, (project, other)))
     assert results.count(new.resolve()) == 1
-    owner = paths._read_project_owner(new)
-    winner = project if results[0] else other
-    assert owner == paths._project_owner(winner, None)
+    for path, chosen in zip((project, other), results):
+        assert chosen is None or paths._read_project_owner(chosen) == paths._project_owner(path, None)
 
 
 def test_concurrent_config_startups_wait_for_the_same_claim(locations, monkeypatch):
@@ -300,8 +298,7 @@ def test_competing_project_cannot_take_a_claim_in_progress(locations, monkeypatc
         second = pool.submit(paths._windows_project_state_dir, other, root)
         release.set()
         assert first.result(timeout=10) == new.resolve()
-        with pytest.raises(paths.ProjectStateLocationError, match="belongs to another project"):
-            second.result(timeout=10)
+        assert second.result(timeout=10) != new.resolve()
 
 
 def test_legacy_state_appearing_during_publication_stops_both_starts(locations, monkeypatch):
