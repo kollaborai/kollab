@@ -10,7 +10,7 @@ The current model is presented as a labeled form field in the session controls, 
 ## Goal and non-goals
 Show the running provider profile, model and effort as one clickable row. Open a provider rail with the current selection active, searchable model choices, and favorite controls. Apply picks through the existing session model change path.
 
-This change does not add model discovery or alter the engine API, provider setup, approval controls, new-session behavior, or the main session creation flow.
+The original picker design does not alter the engine API, provider setup, approval controls, new-session behavior, or the main session creation flow. The discovery contract is described below.
 
 ## What people see
 The right session panel shows one “Model” row with its model, effort and profile, plus the existing provider or harness icon. Clicking it opens the picker on the current profile. The picker contains Favorites and configured profile tabs, search across all profiles, model rows with effort and profile, and an optional favorite star. A gear at the bottom of the session picker rail opens Settings → Providers, closing the picker without changing the session. The profile list scrolls independently of the gear. Existing “Model” field usage in Session Options remains a field.
@@ -57,3 +57,31 @@ None.
 
 After saving the first harness provider, request discovery refresh once. Later
 polls observe its progress without repeatedly bypassing discovery backoff.
+
+## Harness catalog discovery
+
+A recognized Codex adapter with an equivalent explicit CLI context can read a
+bounded, authenticated app-server catalog directly. The catalog retains each
+model's own effort values. Unrecognized adapters, custom providers, managed
+requirements, identity-affecting settings and unsupported native methods use
+the ACP discovery path. A refusal is shown as unavailable. Other ACP harnesses
+publish their advertised models before optional effort inspection completes. A
+session still confirms changes through ACP.
+
+The picker checks Codex home configuration and authentication-file metadata
+before showing a warm result; it does not read authentication-file contents.
+Keychain-only account changes and externally managed policy changes need an
+additional invalidation signal and are not covered by this file check.
+
+- Claude Code: advertised ACP options and an isolated probe; no equivalent SDK
+  inventory shortcut has been qualified.
+- OpenCode: advertised ACP options from a scratch-directory probe. Project paths
+  use separate cache keys, but the probe does not read the actual project context;
+  project-specific provider and model parity remains unverified.
+- Antigravity CLI: advertised ACP options, including groups; model IDs are
+  deduplicated and effort choices require a confirmed model switch. Live vendor
+  qualification remains open.
+- Local ACP Command: its configured command and arguments run in an isolated
+  probe, using advertised options and confirmed model changes. The probe does
+  not forward configured MCP servers; that does not prove a harness cannot
+  independently start servers from its own configuration.

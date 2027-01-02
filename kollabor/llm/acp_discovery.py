@@ -17,21 +17,26 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import os
+import secrets
 import tempfile
+import threading
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
-from kollabor.llm import executable_resolution
+from kollabor.llm import codex_catalog, executable_resolution
 from kollabor.llm.acp_bridge import ACPProfile, ACPRunner
 from kollabor_ai.acp_options import find_option, option_values
 
 logger = logging.getLogger(__name__)
 
 _now = time.monotonic  # one clock for every timer here, so a test can move it
+_CONTEXT_KEY = secrets.token_bytes(32)
 _CACHE_TTL_SECONDS = 30.0
 _RESOLVE_TIMEOUT_SECONDS = 4.0
 _PROBE_TIMEOUT_SECONDS = 20.0
@@ -42,6 +47,8 @@ _MODELS_PER_REQUEST = 6
 _MAX_AUTOMATIC_ROUNDS = 11  # ceil(MAX_MODELS / MODELS_PER_REQUEST)
 _MAX_MODEL_NAME_LENGTH = 256
 _MAX_CONCURRENT_PROFILES = 2
+_CONTEXT_CHECK_TIMEOUT_SECONDS = 0.5
+_CONTEXT_CHECK_SLOTS = threading.BoundedSemaphore(4)
 _STALE_AFTER_SECONDS = 600.0  # a complete list is probed again, behind itself, once this old
 _RETRY_BACKOFF_SECONDS = (15.0, 60.0, 300.0)  # wait after 1, 2, 3+ failed attempts in a row
 _MAX_FAILING_VISIBLE_SECONDS = 1800.0  # a good list stays up this long while its refreshes fail
@@ -61,6 +68,7 @@ class ACPDiscoveryOutcome:
     attempted_models: tuple[str, ...] = ()
     batch_rounds: int = 0
     more: bool = False
+    clear_cached: bool = False
 
 
 def picker_answer(manager: Any, discovered: dict[str, ACPDiscoveryOutcome]) -> dict[str, Any]:
@@ -96,6 +104,10 @@ class _InFlight:
 _cache: dict[str, _CachedOutcome] = {}
 _inflight: dict[str, _InFlight] = {}
 _profile_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_PROFILES)
+_progress_publisher: ContextVar[Callable[[ACPDiscoveryOutcome], None] | None] = ContextVar(
+    "acp_discovery_progress", default=None
+)
+_native_scope: ContextVar[str | None] = ContextVar("acp_native_scope", default=None)
 
 
 def _configured_profile(profile: Any) -> ACPProfile:
@@ -128,9 +140,11 @@ def _context_key(
         "command": list(command),
         "environment": effective_env,
         "workspace": os.path.realpath(configured_cwd),
+        "scope": _native_scope.get(),
+        "codex_context": codex_catalog.context_marker(command, effective_env),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(encoded).hexdigest()
+    return hmac.new(_CONTEXT_KEY, encoded, hashlib.sha256).hexdigest()
 
 
 def _outcome(
@@ -144,6 +158,7 @@ def _outcome(
     attempted_models: Iterable[str] = (),
     batch_rounds: int = 0,
     more: bool = False,
+    clear_cached: bool = False,
 ) -> ACPDiscoveryOutcome:
     return ACPDiscoveryOutcome(
         options={
@@ -157,6 +172,7 @@ def _outcome(
         attempted_models=tuple(attempted_models),
         batch_rounds=batch_rounds,
         more=more,
+        clear_cached=clear_cached,
     )
 
 
@@ -176,7 +192,9 @@ def _models(options: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, list[
     models: list[str] = []
     truncated = len(candidates) > _MAX_MODELS
     for value in candidates[:_MAX_MODELS]:
-        if value and len(value) <= _MAX_MODEL_NAME_LENGTH and value not in models:
+        if value in models:
+            continue
+        if value and len(value) <= _MAX_MODEL_NAME_LENGTH:
             models.append(value)
         else:
             truncated = True
@@ -263,6 +281,14 @@ async def _discover_resolved(
                         else:
                             model_id = str(model_option.get("id") or "model")
                             current_model = str(model_option.get("currentValue") or "")
+                            publisher = _progress_publisher.get()
+                            if publisher is not None and models:
+                                initial = {current_model: _efforts(current_options)} if current_model in models else {}
+                                publisher(_outcome(
+                                    "partial", models=models, efforts_by_model=initial,
+                                    unknown_effort_models=[model for model in models if model not in initial],
+                                    message="Loading more model options.", more=True,
+                                ))
                             if cached is not None and cached.options.get("models") == models:
                                 efforts_by_model.update({
                                     model: list(efforts)
@@ -442,6 +468,101 @@ def _cache_result(key: str, flight: _InFlight) -> None:
         _cache[key] = _CachedOutcome(now + _CACHE_TTL_SECONDS, result)
 
 
+@dataclass
+class _NativeFlight:
+    task: asyncio.Task[tuple[list[str], dict[str, list[str]], list[str]]]
+    waiters: int = 0
+
+
+_native_inflight: dict[str, _NativeFlight] = {}
+
+
+def _native_context_key(
+    profile: ACPProfile, command: tuple[str, ...], env: dict[str, str], configured_cwd: str | None = None
+) -> str:
+    """Share only a read with the same executable, environment and workspace."""
+    payload = {
+        "command": command,
+        "environment": env,
+        # The resolver canonicalized this off the event loop. Without it, use
+        # the literal inputs and conservatively keep differently spelled paths separate.
+        "workspace": configured_cwd if configured_cwd is not None else profile.cwd or profile.workspace or "",
+        # An on-demand caller without a known authorization scope cannot share
+        # work across profile identities, even when its launch context matches.
+        "scope": _native_scope.get() if _native_scope.get() is not None else None,
+        "profile_if_unscoped": profile.name if _native_scope.get() is None else None,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hmac.new(_CONTEXT_KEY, encoded, hashlib.sha256).hexdigest()
+
+
+async def _native_catalog(
+    key: str, cli: str, env: dict[str, str]
+) -> tuple[list[str], dict[str, list[str]], list[str]]:
+    flight = _native_inflight.get(key)
+    if flight is None or flight.task.done() or flight.task.get_loop() is not asyncio.get_running_loop():
+        async def run() -> tuple[list[str], dict[str, list[str]], list[str]]:
+            async with _profile_semaphore:
+                return await codex_catalog.read(cli, env)
+        flight = _NativeFlight(asyncio.create_task(run(), name="codex-model-catalog"))
+        _native_inflight[key] = flight
+        def forget(_task: asyncio.Task[Any]) -> None:
+            if _native_inflight.get(key) is flight:
+                _native_inflight.pop(key, None)
+        flight.task.add_done_callback(forget)
+    flight.waiters += 1
+    released = False
+    try:
+        return await asyncio.shield(flight.task)
+    except asyncio.CancelledError:
+        flight.waiters -= 1
+        released = True
+        if flight.waiters == 0 and not flight.task.done():
+            flight.task.cancel()
+            try:
+                await asyncio.shield(flight.task)
+            except BaseException:
+                pass
+        raise
+    finally:
+        if not released:
+            flight.waiters -= 1
+
+
+async def _discover_catalog_or_acp(
+    profile: ACPProfile,
+    command: tuple[str, ...],
+    env: dict[str, str],
+    cached: ACPDiscoveryOutcome | None,
+    configured_cwd: str | None = None,
+) -> ACPDiscoveryOutcome:
+    cli, before = (None, None)
+    if _may_be_codex(profile):
+        cli, before = await asyncio.to_thread(codex_catalog.eligible_context, command, env)
+    if cli:
+        try:
+            key = _native_context_key(profile, command, env, configured_cwd) + str(before)
+            models, efforts, unknown = await _native_catalog(key, cli, env)
+            after = await asyncio.to_thread(codex_catalog.context_marker, command, env)
+            if before != after:
+                return _outcome("unavailable", message="The harness context changed during model discovery.",
+                                clear_cached=True)
+            if models:
+                return _outcome(
+                    "partial" if unknown else "ready", models=models,
+                    efforts_by_model=efforts, unknown_effort_models=unknown,
+                    message=_INCOMPLETE_MESSAGE if unknown else None,
+                )
+        except codex_catalog.AuthenticationRequired:
+            return _outcome("unavailable", message=_AUTH_FAILED_MESSAGE)
+        except codex_catalog.CatalogRefused:
+            return _outcome("unavailable", message="The harness could not confirm its model catalog.",
+                            clear_cached=True)
+        except (codex_catalog.UnsupportedCatalog, OSError, TimeoutError, ValueError):
+            pass  # One fallback to the configured ACP command.
+    return await _discover_resolved(profile, command, cached)
+
+
 async def discover_profile(
     profile_value: Any,
     *,
@@ -461,7 +582,7 @@ async def discover_profile(
             timeout=_RESOLVE_TIMEOUT_SECONDS,
         )
         command, effective_env, configured_cwd = resolved
-        key = _context_key(profile, command, effective_env, configured_cwd)
+        key = await asyncio.to_thread(_context_key, profile, command, effective_env, configured_cwd)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 -- do not expose launch inputs/errors
@@ -481,7 +602,7 @@ async def discover_profile(
     flight = _inflight.get(key)
     if flight is None:
         task = asyncio.create_task(
-            _discover_resolved(profile, command, start_from),
+            _discover_catalog_or_acp(profile, command, effective_env, start_from, configured_cwd),
             name="acp-model-discovery",
         )
         flight = _InFlight(task)
@@ -559,17 +680,29 @@ class _WarmTask:
 
 _warm: dict[object, _Warm] = {}
 _warm_tasks: dict[object, _WarmTask] = {}
+_warm_context: dict[object, str | None] = {}
+_context_generation: dict[object, object] = {}
+_context_blocked: set[object] = set()
+_context_flights: dict[object, tuple[str, asyncio.Task[tuple[bool, str | None]]]] = {}
 _PENDING = _outcome("partial", message="Loading more model options.", more=True)
 
 
 def _warm_key(scope: str, name: str) -> str | tuple[str, str]:
     """Keep the engine folder's existing keys while isolating named workspaces."""
-    return name if not scope else (scope, name)
+    return name if not scope else (_context_cache_key(scope, "")[0], name)
+
+
+def _context_cache_key(scope: str, name: str) -> tuple[str, str]:
+    """Keep workspace paths and profile names out of the context-check maps."""
+    def digest(value: str) -> str:
+        return hmac.new(_CONTEXT_KEY, value.encode(), hashlib.sha256).hexdigest()
+    return digest(scope), digest(name)
 
 
 def _in_warm_scope(key: object, scope: str) -> bool:
     """Only reconcile profiles belonging to the workspace being refreshed."""
-    return isinstance(key, str) if not scope else isinstance(key, tuple) and key[0] == scope
+    return (isinstance(key, str) if not scope else
+            isinstance(key, tuple) and key[0] == _context_cache_key(scope, "")[0])
 
 
 def warming_enabled() -> bool:
@@ -688,6 +821,142 @@ def _cancel(entry: _WarmTask) -> None:
         pass
 
 
+def _may_be_codex(profile: Any) -> bool:
+    """Filter generic commands without filesystem work or worker scheduling."""
+    command = getattr(profile, "command", None) or ()
+    if isinstance(command, str):
+        command = (command,)
+    if not command:
+        return False
+    executable = str(command[0])
+    name = os.path.basename(executable).lower().removesuffix(".cmd").removesuffix(".exe")
+    if name == "codex-acp":
+        return True
+    parts = os.path.normcase(os.path.normpath(executable)).split(os.sep)
+    official = ["node_modules", "@agentclientprotocol", "codex-acp"]
+    return os.path.isabs(executable) and any(
+        parts[index:index + len(official)] == official for index in range(len(parts))
+    )
+
+
+def _profile_home_marker(profile: Any) -> tuple[bool, str | None]:
+    """Read only file metadata/config for a potentially Codex-backed profile."""
+    command = getattr(profile, "command", None) or ()
+    if isinstance(command, str):
+        command = (command,)
+    if not command:
+        return False, None
+    executable = str(command[0])
+    if os.path.basename(executable).lower().removesuffix(".cmd").removesuffix(".exe") != "codex-acp":
+        if not os.path.isabs(executable) or codex_catalog._adapter_package_identity(executable) != (
+            "@agentclientprotocol/codex-acp", "2.5.0"
+        ):
+            return False, None
+    overrides = getattr(profile, "env", None) or {}
+    keys = ("HOME", "CODEX_HOME", "CODEX_PATH", "CODEX_CONFIG", "MODEL_PROVIDER", "DEFAULT_AUTH_REQUEST")
+    env = {key: str(overrides.get(key, os.environ.get(key, ""))) for key in keys}
+    return True, codex_catalog.profile_marker(env)
+
+
+def _context_inputs(profile: Any) -> str:
+    """Key a pending metadata read without retaining raw profile inputs."""
+    command = getattr(profile, "command", None) or ()
+    if isinstance(command, str):
+        command = (command,)
+    overrides = getattr(profile, "env", None) or {}
+    keys = ("HOME", "CODEX_HOME", "CODEX_PATH", "CODEX_CONFIG", "MODEL_PROVIDER", "DEFAULT_AUTH_REQUEST")
+    data = {"command": list(command), "environment": {
+        key: str(overrides.get(key, os.environ.get(key, ""))) for key in keys
+    }}
+    encoded = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+    return hmac.new(_CONTEXT_KEY, encoded, hashlib.sha256).hexdigest()
+
+
+def _bounded_profile_home_marker(profile: Any) -> tuple[bool, str | None]:
+    if not _CONTEXT_CHECK_SLOTS.acquire(blocking=False):
+        raise RuntimeError("context checks are busy")
+    try:
+        return _profile_home_marker(profile)
+    finally:
+        _CONTEXT_CHECK_SLOTS.release()
+
+
+async def validate_warm_context(profiles: Iterable[Any], *, scope: str = "") -> bool:
+    """Bound metadata checks and hide uncertain rows without launching tools."""
+    changed = False
+    rows = [profile for profile in profiles if _is_acp(profile) and _name(profile) and _may_be_codex(profile)]
+    if not rows:
+        return False
+    requests = []
+    for profile in rows:
+        warm_key = _warm_key(scope, _name(profile))
+        key = _context_cache_key(scope, _name(profile))
+        generation = object()
+        _context_generation[key] = generation
+        try:
+            inputs = _context_inputs(profile)
+        except Exception:  # noqa: BLE001 -- an unusable context must not expose cached rows
+            requests.append((warm_key, key, generation, None))
+            continue
+        flight = _context_flights.get(key)
+        if flight is not None and (flight[1].done() or flight[1].get_loop() is not asyncio.get_running_loop()):
+            _context_flights.pop(key, None)
+            flight = None
+        if flight is not None and flight[0] != inputs:
+            # Do not start another potentially blocked filesystem operation for
+            # the same profile until the old one has finished.
+            requests.append((warm_key, key, generation, None))
+            continue
+        if flight is None:
+            task = asyncio.create_task(asyncio.to_thread(_bounded_profile_home_marker, profile))
+            flight = (inputs, task)
+            _context_flights[key] = flight
+            def forget(finished: asyncio.Task[Any], flight_key: object = key, current: object = flight) -> None:
+                if _context_flights.get(flight_key) is current:
+                    _context_flights.pop(flight_key, None)
+                if not finished.cancelled():
+                    finished.exception()  # consume errors even when all callers timed out
+            task.add_done_callback(forget)
+        requests.append((warm_key, key, generation, flight[1]))
+    tasks = {row[3] for row in requests if row[3] is not None}
+    done, _pending = await asyncio.wait(tasks, timeout=_CONTEXT_CHECK_TIMEOUT_SECONDS) if tasks else (set(), set())
+    for warm_key, key, generation, task in requests:
+        result: tuple[bool, str | None] | None = None
+        if task is not None and task in done:
+            try:
+                result = task.result()
+            except Exception:  # noqa: BLE001 -- do not expose the context or retain stale rows
+                pass
+        if _context_generation.get(key) is not generation or result is None:
+            _context_blocked.add(key)
+            _warm.pop(warm_key, None)
+            running = _warm_tasks.pop(warm_key, None)
+            if running is not None:
+                _cancel(running)
+            changed = True
+            continue
+        is_codex, marker = result
+        if not is_codex:
+            _context_blocked.discard(key)
+            _warm_context.pop(key, None)
+            continue
+        if marker is None:
+            _context_blocked.add(key)
+        else:
+            _context_blocked.discard(key)
+        if marker is None or key not in _warm_context or _warm_context[key] != marker:
+            if marker is None:
+                _warm_context.pop(key, None)
+            else:
+                _warm_context[key] = marker
+            _warm.pop(warm_key, None)
+            running = _warm_tasks.pop(warm_key, None)
+            if running is not None:
+                _cancel(running)
+            changed = True
+    return changed
+
+
 def warm_in_background(
     profiles: Iterable[Any], *, force: bool = False, scope: str = ""
 ) -> None:
@@ -714,8 +983,17 @@ def warm_in_background(
         del _warm[key]
     for key in [key for key in _warm_tasks if _in_warm_scope(key, scope) and key not in wanted]:
         _cancel(_warm_tasks.pop(key))
+    wanted_context = {_context_cache_key(scope, name) for name, _profile in wanted.values()}
+    scope_key = _context_cache_key(scope, "")[0]
+    for key in [key for key in _warm_context if key[0] == scope_key and key not in wanted_context]:
+        _warm_context.pop(key, None)
+    for key in [key for key in _context_generation if key[0] == scope_key and key not in wanted_context]:
+        _context_generation.pop(key, None)
+        _context_blocked.discard(key)
     now = _now()
     for key, (name, profile) in wanted.items():
+        if _context_cache_key(scope, name) in _context_blocked:
+            continue
         fingerprint = launch_fingerprint(profile)
         running = _warm_tasks.get(key)
         if running is not None and not running.task.done() and running.task.get_loop() is loop:
@@ -748,6 +1026,15 @@ async def _warm_profile(profile: Any, name: str, fingerprint: str, key: object) 
     seed = _retry_seed(key, fingerprint)
     outcome = _PENDING
     logger.info("model picker warm: probing %s", name)
+    owner = asyncio.current_task()
+
+    def publish(outcome: ACPDiscoveryOutcome) -> None:
+        current = _warm_tasks.get(key)
+        if current is not None and current.task is owner and launch_fingerprint(profile) == fingerprint:
+            _store(key, fingerprint, outcome)
+
+    token = _progress_publisher.set(publish)
+    scope_token = _native_scope.set(key[0] if isinstance(key, tuple) else "")
     try:
         for _round in range(_WARM_MAX_ROUNDS):
             outcome = await discover_profile(profile, fresh=True, seed=seed)
@@ -769,6 +1056,8 @@ async def _warm_profile(profile: Any, name: str, fingerprint: str, key: object) 
             name, outcome.status, len(outcome.options.get("models", [])), _now() - started,
         )
     finally:
+        _native_scope.reset(scope_token)
+        _progress_publisher.reset(token)
         entry = _warm_tasks.get(key)
         if entry is not None and entry.task is asyncio.current_task():
             del _warm_tasks[key]
@@ -794,6 +1083,11 @@ def _store(key: object, fingerprint: str, outcome: ACPDiscoveryOutcome) -> None:
         )
         return
     record.tried = now
+    if outcome.message == _AUTH_FAILED_MESSAGE or outcome.clear_cached:
+        record.outcome, record.ok, record.progress = outcome, False, False
+        record.failures += 1
+        record.failing_since = record.failing_since or now
+        return
     if outcome.more:
         record.progress = True
         # An unfinished round shows where nothing better is up: the first warm builds
@@ -827,13 +1121,20 @@ async def stop_warming() -> None:
     """Stop every background probe (engine shutdown) and wait until their
     harnesses are closed."""
     entries = list(_warm_tasks.values())
+    context_tasks = [flight[1] for flight in _context_flights.values()]
+    native_tasks = [flight.task for flight in _native_inflight.values()]
     _warm_tasks.clear()
+    _context_flights.clear()
+    _native_inflight.clear()
+    _context_generation.clear()
+    _context_blocked.clear()
+    _warm_context.clear()
     loop = asyncio.get_running_loop()
     stopping = []
-    for entry in entries:
-        if entry.task.get_loop() is loop and not entry.task.done():
-            entry.task.cancel()
-            stopping.append(entry.task)
+    for task in [*(entry.task for entry in entries), *context_tasks, *native_tasks]:
+        if task.get_loop() is loop and not task.done():
+            task.cancel()
+            stopping.append(task)
     if stopping:
         await asyncio.gather(*stopping, return_exceptions=True)
 

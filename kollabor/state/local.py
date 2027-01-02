@@ -1098,6 +1098,7 @@ class LocalStateService(StateService):
             await asyncio.wait_for(manager.refresh_catalogs(), 5.0)
         except Exception as exc:  # noqa: BLE001 - cached and bundled models still list
             logger.warning("model picker: catalog refresh failed: %s", type(exc).__name__)
+        await acp_discovery.validate_warm_context(profiles)
         acp_discovery.warm_in_background(profiles, force=refresh)
         return acp_discovery.picker_answer(manager, acp_discovery.known_outcomes(profiles))
 
