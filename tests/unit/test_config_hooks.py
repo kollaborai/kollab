@@ -21,6 +21,13 @@ from kollabor_events import EventBus
 from kollabor_events.models import Event, EventType, HookPriority
 
 
+@pytest.fixture(autouse=True)
+def _allowed_project_hooks():
+    """These tests are about hooks that may run; test_issue_3093 is about the rest."""
+    with patch("kollabor.config_hooks.is_trusted", return_value=True):
+        yield
+
+
 def _pid_is_alive(pid, *, platform=None, kernel32=None):
     """Check process liveness without sending signals on Windows."""
     platform = platform or os.name
