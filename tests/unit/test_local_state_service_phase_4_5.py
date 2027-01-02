@@ -341,7 +341,15 @@ class TestSetActiveProfileOAuthRefresh(unittest.IsolatedAsyncioTestCase):
             extra_headers={},
             auth_type="oauth",
         )
-        manager = MagicMock()
+        manager = MagicMock(
+            spec=[
+                "set_active_profile",
+                "get_active_profile",
+                "get_profile_names",
+                "get_profile",
+                "reload",
+            ]
+        )
         manager.set_active_profile.side_effect = [False, True]
         manager.get_active_profile.return_value = profile
         manager.get_profile_names.return_value = ["default", "openai-oauth"]
@@ -397,8 +405,10 @@ class TestSetActiveProfileProviderReady(unittest.IsolatedAsyncioTestCase):
         manager = MagicMock()
         manager.get_profile.side_effect = profiles.get
         manager.get_active_profile.side_effect = lambda: active["profile"]
+        selected: list[tuple[str, bool]] = []
 
-        def select_profile(name: str) -> bool:
+        def select_profile(name: str, *, persist: bool) -> bool:
+            selected.append((name, persist))
             active["profile"] = profiles[name]
             return True
 
@@ -435,6 +445,7 @@ class TestSetActiveProfileProviderReady(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(caught.exception.previous_profile_restored)
         self.assertIs(active["profile"], profiles["later"])
         self.assertEqual(reinitialized, ["failed", "later"])
+        self.assertEqual(selected, [("failed", False), ("later", False)])
 
 
 class TestRemoteStateProfileActivationErrors(unittest.TestCase):

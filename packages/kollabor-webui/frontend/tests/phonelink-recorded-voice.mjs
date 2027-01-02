@@ -367,7 +367,7 @@ export async function runRecordedVoiceCheck(page, control, { outputPrefix, expec
   let captured = null;
   let result = null;
   let failure = null;
-  const start = page.getByRole("button", { name: "Start voice mode", exact: true });
+  const start = page.getByRole("button", { name: "Talk", exact: true });
   const expected = expectedPhrase.toLocaleLowerCase();
   const visiblePair = () => page.evaluate(({ phrase, userText, assistantText }) => {
     const viewport = document.querySelector('[data-slot="aui_thread-viewport"]');
@@ -572,14 +572,14 @@ export async function runRecordedVoiceCheck(page, control, { outputPrefix, expec
         catch { /* failure path: best-effort stop of the synthetic input and recorder */ }
       }
       try {
-        const stop = page.getByRole("button", { name: "Stop voice room", exact: true });
+        const stop = page.getByRole("button", { name: "Turn voice off", exact: true });
         if (await withTimeout(stop.count(), cleanupRemaining())) {
           await stop.click({ timeout: cleanupRemaining() });
           await page.waitForFunction(() =>
             window.__K440_RECORDED_VOICE__?.metrics.callCloses > 0,
             undefined, { timeout: cleanupRemaining() });
         } else if (await withTimeout(page.evaluate(() => window.__K440_RECORDED_VOICE__?.metrics.callOpen?.ok), cleanupRemaining())) {
-          throw new Error("The active phone voice room has no real Stop voice room button.");
+          throw new Error("The active phone voice room has no button that turns voice off.");
         }
         if (opened) {
           let view;

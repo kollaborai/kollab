@@ -235,6 +235,7 @@ names the unavailable source, and offers a retry. A missing global definition is
 not evidence that an agent supplied the server; edit and delete controls stay
 disabled until global configuration is known. Connection controls stay available
 when session state is known.
+On a phone, scroll the MCP Servers dialog to reach the edit or add form and its buttons.
 
 Disconnecting a server from the session panel closes it for that session and
 removes its tools from the live agent. The saved MCP settings are unchanged, so
@@ -350,3 +351,7 @@ Discovered tools are stored in `tool_registry`:
 ### Permission Errors
 
 MCP tools respect the permission system. Use `/permissions` to configure.
+
+The terminal MCP status reports current server connections and their tools. A
+failed tool call does not mark its connected server as failed; connection errors
+remain in the server count until the server reconnects or disconnects.

@@ -280,7 +280,10 @@ def validate_config_changes(fields: Mapping[str, dict], changes: Mapping[str, An
             if reason:
                 errors[path] = reason
         elif field["type"] == "dropdown":
-            if value not in (field.get("options") or []):
+            if not any(
+                value == option and isinstance(value, bool) == isinstance(option, bool)
+                for option in (field.get("options") or [])
+            ):
                 errors[path] = "not one of the options"
         elif field["type"] == "text_input":
             if not isinstance(value, str):

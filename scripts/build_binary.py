@@ -37,13 +37,14 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import zipfile
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 # pex 2.98.3 and later carry scie-jump 1.13.0, which cannot read back a Windows
@@ -197,6 +198,59 @@ def verify_frontend(wheels: list[Path], frontend: Path) -> None:
     mismatched = sorted(name for name in expected.keys() | bundled.keys() if expected.get(name) != bundled.get(name))
     if mismatched:
         raise SystemExit(f"{webui[0].name} differs from --frontend-dist: {', '.join(mismatched)}")
+
+
+def verify_bundled_plugin_assets(wheels: list[Path]) -> None:
+    """Ensure wheel-bundled plugin web assets exist before building the binary."""
+    core_wheels = [wheel for wheel in wheels if wheel.name.startswith("kollab-")]
+    if len(core_wheels) != 1:
+        raise SystemExit(f"expected one kollab wheel, found {len(core_wheels)}")
+    core = core_wheels[0]
+    prefix = "bundles/plugins/"
+    with zipfile.ZipFile(core) as archive:
+        infos = {item.filename: item for item in archive.infolist()}
+        manifests = sorted(name for name in infos if name.startswith(prefix) and name.endswith("/kollab-plugin.json"))
+        for name in manifests:
+            info = infos[name]
+            if stat.S_ISLNK(info.external_attr >> 16):
+                raise SystemExit(f"{core.name} contains a symlinked plugin manifest: {name}")
+            try:
+                manifest = json.loads(archive.read(name))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise SystemExit(f"{core.name} contains an invalid plugin manifest: {name}") from exc
+            if not isinstance(manifest, dict):
+                raise SystemExit(f"{core.name} contains an invalid plugin manifest: {name}")
+            if "builtin" in manifest and type(manifest["builtin"]) is not bool:
+                raise SystemExit(f"{core.name} contains an invalid builtin flag: {name}")
+            package = PurePosixPath(name).parent.as_posix()
+            plugin_id = manifest.get("id")
+            if not isinstance(plugin_id, str) or package != f"{prefix}{plugin_id}":
+                raise SystemExit(f"{core.name} contains an invalid bundled plugin id: {name}")
+            if manifest.get("builtin") is not True:
+                continue
+            web = manifest.get("web")
+            if web is None:
+                continue
+            if not isinstance(web, dict) or set(web) - {"entry", "style"}:
+                raise SystemExit(f"{core.name} contains invalid web assets for {plugin_id}")
+            assets = [web[field] for field in ("entry", "style") if field in web]
+            for asset in assets:
+                if not isinstance(asset, str) or "\\" in asset:
+                    raise SystemExit(f"{core.name} contains an invalid web asset for {plugin_id}")
+                asset_path = PurePosixPath(asset)
+                if (
+                    asset_path.is_absolute()
+                    or asset_path.as_posix() != asset
+                    or not asset.startswith("web/dist/")
+                    or any(part in {"", ".", ".."} for part in asset_path.parts)
+                ):
+                    raise SystemExit(f"{core.name} contains an invalid web asset for {plugin_id}")
+                asset_name = f"{package}/{asset_path.as_posix()}"
+                asset_info = infos.get(asset_name)
+                if asset_info is None or asset_info.is_dir():
+                    raise SystemExit(f"{core.name} is missing bundled plugin asset {asset}")
+                if stat.S_ISLNK(asset_info.external_attr >> 16):
+                    raise SystemExit(f"{core.name} contains a symlinked plugin asset {asset}")
 
 
 def platform_name() -> str:
@@ -705,6 +759,7 @@ def main() -> int:
         if args.expect_version and args.expect_version.removeprefix("v") != version:
             raise SystemExit(f"the wheels are kollab {version}, not {args.expect_version}")
         expected_build_line = kollab_build_line(wheels)
+        verify_bundled_plugin_assets(wheels)
         binary = build(wheels, args.out.resolve(), Path(scratch))
         smoke(binary, version, expected_build_line)
 

@@ -4,9 +4,10 @@
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { build } from "vite";
+import { buildBundledPluginAssets } from "./build-bundled-plugins.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const flag = process.argv.indexOf("--outDir");
@@ -14,6 +15,12 @@ const out = path.resolve(root, flag > 0 ? process.argv[flag + 1] : "dist");
 process.chdir(root);
 
 await build({ root, configLoader: "native", build: { outDir: out, emptyOutDir: true } });
+await buildBundledPluginAssets({
+  pluginRoot: path.resolve(root, "../../../bundles/plugins"),
+  outDir: out,
+  toolchainNodeModules: path.join(root, "node_modules"),
+  build,
+});
 
 const phone = path.join(out, "phonelink");
 const scratch = path.join(phone, ".build");
@@ -34,7 +41,12 @@ const loader = path.join(phone, "loader");
 mkdirSync(loader, { recursive: true });
 const shell = await bundle("phone-loader");
 writeFileSync(path.join(loader, "loader.js"), shell.js);
-// The loader is cached for an hour. Change its URL whenever its contents change
+writeFileSync(path.join(loader, "loader.js.br"), brotliCompressSync(shell.js));
+writeFileSync(
+  path.join(loader, "loader.js.br.sha256"),
+  createHash("sha256").update(shell.js).digest("hex"),
+);
+// The loader is cached immutably. Change its URL whenever its contents change
 // so a freshly served invitation cannot accidentally run an older loader.
 const loaderRevision = createHash("sha256").update(shell.js).digest("hex").slice(0, 16);
 const index = readFileSync(path.join(root, "src/phonelink/loader/index.html"), "utf8");

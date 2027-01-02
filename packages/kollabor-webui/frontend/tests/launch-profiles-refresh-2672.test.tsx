@@ -83,12 +83,17 @@ afterEach(async () => {
 describe("Launch sheets read fresh Profiles (#2672)", () => {
   it("Providers tells the app after a Profile is saved", async () => {
     const onProfilesChanged = vi.fn();
+    const save = Promise.withResolvers<(typeof loadouts)[number]>();
+    api.updateLoadout.mockReturnValue(save.promise);
     await render(<Providers api={api as unknown as EngineApi} onProfilesChanged={onProfilesChanged} />);
 
     await editSonnetHigh();
     await clickButton("Save Profile");
+    await vi.waitFor(() => expect(api.updateLoadout).toHaveBeenCalledTimes(1));
+    expect(onProfilesChanged).not.toHaveBeenCalled(); // the save has not answered yet
 
-    expect(onProfilesChanged).toHaveBeenCalledTimes(1);
+    await act(async () => save.resolve(loadouts[0]));
+    await vi.waitFor(() => expect(onProfilesChanged).toHaveBeenCalledTimes(1));
   });
 
   it("opening a team's launch sheet calls onLaunchOpen", async () => {

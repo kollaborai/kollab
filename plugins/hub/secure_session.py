@@ -10,7 +10,7 @@ layer.
 
 Python's ``ssl.SSLContext.load_cert_chain`` accepts paths rather than in-memory
 keys. To load the existing Ed25519 identity without durable key storage, this
-module writes a mode-0600 PEM into a mode-0700 temporary directory, loads it
+module writes an encrypted mode-0600 PEM into a mode-0700 temporary directory, loads it
 synchronously into OpenSSL, and unlinks it immediately. This is transient
 private-key materialization. Platforms where the private permissions cannot
 be confirmed fail closed.
@@ -25,6 +25,8 @@ import secrets
 import ssl
 import stat
 import tempfile
+import threading
+import weakref
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,6 +70,11 @@ __all__ = [
     "identity_certificate",
     "identity_public_key",
 ]
+
+_CONTEXTS: weakref.WeakValueDictionary[tuple[str, bytes, bytes], ssl.SSLContext] = (
+    weakref.WeakValueDictionary()
+)
+_CONTEXTS_LOCK = threading.Lock()
 
 _IDENTITY_CERT_NOT_BEFORE = datetime(2020, 1, 1, tzinfo=timezone.utc)
 _IDENTITY_CERT_NOT_AFTER = datetime(2100, 1, 1, tzinfo=timezone.utc)
@@ -223,7 +230,7 @@ def _parse_pinned_certificate(
     return certificate, certificate.public_bytes(serialization.Encoding.DER)
 
 
-def _write_private_file(path: Path, contents: bytes) -> None:
+def _write_private_file(path: Path, contents: bytes | memoryview) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if os.name == "nt":  # no O_NOFOLLOW/fchmod/uid: private_fs checks reparse points and the ACL
         from kollabor_config import private_fs
@@ -257,11 +264,12 @@ def _load_identity_chain(
 ) -> None:
     """Load a local certificate and key without leaving a durable key file."""
     private_key = Ed25519PrivateKey.from_private_bytes(identity_seed)
+    password = secrets.token_bytes(32)
     private_key_pem = bytearray(
         private_key.private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
+            serialization.BestAvailableEncryption(password),
         )
     )
     private_key = None
@@ -290,9 +298,9 @@ def _load_identity_chain(
             certificate_path = directory / "identity.pem"
             key_path = directory / "identity-key.pem"
             _write_private_file(certificate_path, certificate_pem)
-            _write_private_file(key_path, bytes(private_key_pem))
+            _write_private_file(key_path, memoryview(private_key_pem))
             try:
-                context.load_cert_chain(str(certificate_path), str(key_path))
+                context.load_cert_chain(str(certificate_path), str(key_path), password=password)
             except (OSError, ssl.SSLError, ValueError):
                 raise SecureSessionError(
                     "OpenSSL could not load the local TLS identity"
@@ -313,6 +321,62 @@ def _load_identity_chain(
     finally:
         for index in range(len(private_key_pem)):
             private_key_pem[index] = 0
+
+
+def _server_hello_group(records: bytearray) -> str:
+    """Extract the final ServerHello key share from authenticated TLS records."""
+    payload = bytearray()
+    offset = 0
+    while offset + 5 <= len(records):
+        length = int.from_bytes(records[offset + 3 : offset + 5], "big")
+        end = offset + 5 + length
+        if end > len(records):
+            break
+        if records[offset] == 22:
+            payload.extend(records[offset + 5 : end])
+        offset = end
+    offset = 0
+    retry_random = bytes.fromhex(
+        "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
+    )
+    while offset + 4 <= len(payload):
+        size = int.from_bytes(payload[offset + 1 : offset + 4], "big")
+        end = offset + 4 + size
+        if end > len(payload):
+            break
+        hello = payload[offset + 4 : end]
+        offset = end
+        if payload[offset - size - 4] != 2 or len(hello) < 40:
+            continue
+        if hello[2:34] == retry_random:
+            continue
+        pos = 35 + hello[34] + 3
+        if pos + 2 > len(hello):
+            break
+        ext_end = pos + 2 + int.from_bytes(hello[pos : pos + 2], "big")
+        pos += 2
+        if ext_end != len(hello):
+            break
+        while pos + 4 <= ext_end:
+            kind = int.from_bytes(hello[pos : pos + 2], "big")
+            size = int.from_bytes(hello[pos + 2 : pos + 4], "big")
+            pos += 4
+            if pos + size > ext_end:
+                break
+            if kind == 51 and size >= 4:
+                share_len = int.from_bytes(hello[pos + 2 : pos + 4], "big")
+                if share_len != size - 4 or not share_len:
+                    break
+                group = int.from_bytes(hello[pos : pos + 2], "big")
+                return {
+                    0x11EC: "X25519MLKEM768",
+                    29: "X25519",
+                    23: "secp256r1",
+                    24: "secp384r1",
+                    25: "secp521r1",
+                }.get(group, f"0x{group:04x}")
+            pos += size
+    raise SecureSessionError("TLS ServerHello key share is unavailable")
 
 
 class SecureSession:
@@ -339,21 +403,23 @@ class SecureSession:
         expected_peer_certificate_pem: bytes,
         *,
         role: Literal["client", "server"],
+        require_post_quantum: bool = False,
     ) -> None:
         if not isinstance(identity_seed, bytes) or len(identity_seed) != 32:
             raise SecureSessionError("identity seed must be exactly 32 bytes")
         if role not in ("client", "server"):
             raise SecureSessionError("TLS role must be client or server")
-        _parse_pinned_certificate(
+        _, peer_der = _parse_pinned_certificate(
             expected_peer_certificate_pem, expected_peer_public_key
         )
 
         self._role = role
         self.local_public_key = identity_public_key(identity_seed)
         self.expected_peer_public_key = expected_peer_public_key
-        self._expected_peer_certificate_der = x509.load_pem_x509_certificate(
-            expected_peer_certificate_pem
-        ).public_bytes(serialization.Encoding.DER)
+        self._expected_peer_certificate_der = peer_der
+        self._require_post_quantum = require_post_quantum
+        self.negotiated_group: str | None = None
+        self.post_quantum = False
         self._authenticated_peer_public_key: bytes | None = None
         self._session_id = (
             secrets.token_bytes(SESSION_ID_BYTES) if role == "client" else None
@@ -373,30 +439,36 @@ class SecureSession:
         self._started = False
         self._state: Literal["new", "handshaking", "open", "closed"] = "new"
 
-        context = ssl.SSLContext(
-            ssl.PROTOCOL_TLS_CLIENT if role == "client" else ssl.PROTOCOL_TLS_SERVER
-        )
-        context.minimum_version = ssl.TLSVersion.TLSv1_3
-        context.maximum_version = ssl.TLSVersion.TLSv1_3
-        context.options |= ssl.OP_NO_COMPRESSION
-        if hasattr(ssl, "OP_NO_TICKET"):
-            context.options |= ssl.OP_NO_TICKET
-        if role == "server":
-            context.num_tickets = 0
-        context.set_alpn_protocols([ALPN])
-        context.verify_mode = ssl.CERT_REQUIRED
-        context.check_hostname = False
-        try:
-            context.load_verify_locations(
-                cadata=expected_peer_certificate_pem.decode("ascii")
-            )
-        except (UnicodeDecodeError, ssl.SSLError, ValueError):
-            raise SecureSessionError(
-                "pinned peer certificate could not be loaded"
-            ) from None
+        cache_key = (role, self.local_public_key, peer_der)
+        with _CONTEXTS_LOCK:
+            context = _CONTEXTS.get(cache_key)
+            if context is None:
+                context = ssl.SSLContext(
+                    ssl.PROTOCOL_TLS_CLIENT if role == "client" else ssl.PROTOCOL_TLS_SERVER
+                )
+                context.minimum_version = ssl.TLSVersion.TLSv1_3
+                context.maximum_version = ssl.TLSVersion.TLSv1_3
+                context.options |= ssl.OP_NO_COMPRESSION
+                if hasattr(ssl, "OP_NO_TICKET"):
+                    context.options |= ssl.OP_NO_TICKET
+                if role == "server":
+                    context.num_tickets = 0
+                context.set_alpn_protocols([ALPN])
+                context.verify_mode = ssl.CERT_REQUIRED
+                context.check_hostname = False
+                try:
+                    context.load_verify_locations(
+                        cadata=expected_peer_certificate_pem.decode("ascii")
+                    )
+                except (UnicodeDecodeError, ssl.SSLError, ValueError):
+                    raise SecureSessionError(
+                        "pinned peer certificate could not be loaded"
+                    ) from None
 
-        local_certificate_pem = identity_certificate(identity_seed)
-        _load_identity_chain(context, local_certificate_pem, identity_seed)
+                local_certificate_pem = identity_certificate(identity_seed)
+                _load_identity_chain(context, local_certificate_pem, identity_seed)
+
+                _CONTEXTS[cache_key] = context
 
         self._context: ssl.SSLContext | None = context
         self._incoming: ssl.MemoryBIO | None = ssl.MemoryBIO()
@@ -611,6 +683,11 @@ class SecureSession:
         try:
             if tls.version() != "TLSv1.3":
                 raise SecureSessionError("TLS 1.3 is required")
+            cipher = tls.cipher()
+            if not cipher or cipher[0] not in {
+                "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256"
+            }:
+                raise SecureSessionError("TLS 256-bit AEAD cipher is required")
             if tls.selected_alpn_protocol() != ALPN:
                 raise SecureSessionError("TLS application protocol negotiation failed")
             if tls.session_reused:
@@ -631,6 +708,14 @@ class SecureSession:
                 raise SecureSessionError("TLS peer key does not match its approval")
             if self._session_id is None:
                 raise SecureSessionError("TLS session id was not established")
+            server_flight = (
+                self._handshake_incoming if self._role == "client"
+                else self._handshake_outgoing
+            )
+            self.negotiated_group = _server_hello_group(server_flight)
+            self.post_quantum = self.negotiated_group == "X25519MLKEM768"
+            if self._require_post_quantum and not self.post_quantum:
+                raise SecureSessionError("TLS post-quantum key exchange is required")
             self._authenticated_peer_public_key = peer_public_key
             self._state = "open"
         except SecureSessionError:

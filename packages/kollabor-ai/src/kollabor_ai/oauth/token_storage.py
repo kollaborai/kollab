@@ -96,6 +96,45 @@ def stored_login_mark(provider: str, profile_name: str | None = None) -> str | N
         return None
 
 
+def _refusal_path(
+    provider: str, profile_name: str | None, oauth_dir: Path | None = None
+) -> Path:
+    scope = "global" if profile_name is None else hashlib.sha256(profile_name.encode()).hexdigest()
+    directory = oauth_dir if oauth_dir is not None else get_config_directory() / "oauth"
+    return directory / f"{provider}.{scope}.refused"
+
+
+def _refusal_mark(tokens: dict) -> str:
+    return _rejected_mark(json.dumps([tokens.get("access_token"), tokens.get("refresh_token")]))
+
+
+def stored_login_status(provider: str, profile_name: str | None = None) -> bool | None:
+    """Read sign-in status without refreshing or exposing token values."""
+    mark = stored_login_mark(provider, profile_name)
+    if mark is None:
+        return None
+    if not mark:
+        return False
+    try:
+        try:
+            refused = _refusal_path(provider, profile_name).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return True
+        if profile_name is None:
+            paths = [d / "oauth" / f"{provider}.json" for d in get_config_directory_candidates()]
+            path = next((p for p in paths if p.exists()), None)
+            data = json.loads(path.read_text(encoding="utf-8")) if path else None
+        else:
+            from kollabor_config.provisioned_state import ProvisionedStateFile
+
+            data = ProvisionedStateFile().get_profile_oauth_tokens(profile_name)
+        if not isinstance(data, dict):
+            return False
+        return refused != _refusal_mark(data)
+    except Exception:
+        return None
+
+
 class RefreshResult(NamedTuple):
     status: str  # "ok", "refused", "no_answer", "gone" (no login) or "newer" (it moved)
     tokens: OAuthTokens | None
@@ -285,6 +324,10 @@ class OAuthTokenStorage:
                     current.refresh_token, previous_account_id=current.account_id
                 )
             except OAuthRefusedError:
+                self._atomic_write(
+                    _refusal_path(provider, None, self._oauth_dir),
+                    _refusal_mark(current.to_dict()),
+                )
                 return RefreshResult("refused", None)
             except Exception:
                 return RefreshResult("no_answer", None)
@@ -292,6 +335,7 @@ class OAuthTokenStorage:
             fresh.made_by = made_by
             fresh.network_from = current.network_from
             self._atomic_write(self._token_path(provider), json.dumps(fresh.to_dict(), indent=2))
+            _refusal_path(provider, None, self._oauth_dir).unlink(missing_ok=True)
             return RefreshResult("ok", fresh)
 
     def _ignored(self, provider: str) -> list[str]:
@@ -355,10 +399,14 @@ class OAuthTokenStorage:
                 raise OAuthError("profile-scoped OAuth is only supported for OpenAI")
             from kollabor_config.provisioned_state import ProvisionedStateFile
 
-            if not ProvisionedStateFile().update_profile_oauth_tokens(
-                profile_name, tokens.to_dict()
-            ):
-                raise OAuthError("provisioned OAuth profile is unavailable")
+            async with self._exclusive_lock(provider):
+                if not ProvisionedStateFile().update_profile_oauth_tokens(
+                    profile_name, tokens.to_dict()
+                ):
+                    raise OAuthError("provisioned OAuth profile is unavailable")
+                _refusal_path(provider, profile_name, self._oauth_dir).unlink(
+                    missing_ok=True
+                )
             logger.info("Stored OAuth tokens for profile-scoped OpenAI profile")
             return
 
@@ -371,6 +419,7 @@ class OAuthTokenStorage:
             tokens.network_from = None
             tokens.served = False
             self._atomic_write(path, json.dumps(tokens.to_dict(), indent=2))
+            _refusal_path(provider, None, self._oauth_dir).unlink(missing_ok=True)
             for stale in ("off", "prev.json"):
                 (self._oauth_dir / f"{provider}.{stale}").unlink(missing_ok=True)
         logger.info(f"Stored OAuth tokens for {provider}")
@@ -532,10 +581,22 @@ class OAuthTokenStorage:
         try:
             if profile_name is not None:
                 client = OpenAIOAuthClient()
-                new_tokens = await client.refresh_access_token(
-                    tokens.refresh_token,
-                    previous_account_id=tokens.account_id,
-                )
+                try:
+                    new_tokens = await client.refresh_access_token(
+                        tokens.refresh_token,
+                        previous_account_id=tokens.account_id,
+                    )
+                except OAuthRefusedError:
+                    from kollabor_config.provisioned_state import ProvisionedStateFile
+
+                    async with self._exclusive_lock(provider):
+                        current = ProvisionedStateFile().get_profile_oauth_tokens(profile_name)
+                        if current and _refusal_mark(current) == _refusal_mark(tokens.to_dict()):
+                            self._atomic_write(
+                                _refusal_path(provider, profile_name, self._oauth_dir),
+                                _refusal_mark(current),
+                            )
+                    raise
                 await self.store_tokens(
                     provider, new_tokens, profile_name=profile_name
                 )
@@ -569,13 +630,21 @@ class OAuthTokenStorage:
                 # Refresh with the file's token: another process may have
                 # rotated the one this process read.
                 client = OpenAIOAuthClient()
-                new_tokens = await client.refresh_access_token(
-                    current.refresh_token,
-                    previous_account_id=current.account_id,
-                )
+                try:
+                    new_tokens = await client.refresh_access_token(
+                        current.refresh_token,
+                        previous_account_id=current.account_id,
+                    )
+                except OAuthRefusedError:
+                    self._atomic_write(
+                        _refusal_path(provider, None, self._oauth_dir),
+                        _refusal_mark(current.to_dict()),
+                    )
+                    raise
                 new_tokens.shared_by = new_tokens.shared_by or current.shared_by
                 new_tokens.network_from = current.network_from
                 self._atomic_write(path, json.dumps(new_tokens.to_dict(), indent=2))
+                _refusal_path(provider, None, self._oauth_dir).unlink(missing_ok=True)
                 logger.info(f"Auto-refreshed OAuth token for {provider}")
                 return new_tokens
         except OAuthError as exc:

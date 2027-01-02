@@ -147,7 +147,7 @@ describe("two-agent room", () => {
     expect(toRepository(rows, turns).messages.map((item) => item.message.id))
       .toEqual([input, "private", "real", "period"]);
     const pending = Object.fromEntries([input, peer].map((id) => [id, { id, state: "queued" as const, turn_id: null }]));
-    expect(queuedInputs(rows, pending)).toEqual([{ id: input, text: "Help me" }]);
+    expect(queuedInputs(rows, pending)).toEqual([{ id: input, text: "Help me", hasImage: false, editable: true }]);
   });
 
   it("invites only on a new post, with no turn budget, then stops when the recipient stays quiet", async () => {

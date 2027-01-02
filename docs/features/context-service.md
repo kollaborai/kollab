@@ -444,7 +444,8 @@ openai tool_calls instead of xml:
 
 **Native openai tool_calls (real actions):**
 
-- `file_read` — reads a file from disk (with ContextService dedup hook)
+- `file_read` — reads a file from disk (with ContextService dedup hook). An
+  offset/limit page with no selected lines reports zero lines without a range.
 - `terminal` — runs a shell command
 - `file_edit` / `file_write` — modifies a file
 - any MCP-provided tool

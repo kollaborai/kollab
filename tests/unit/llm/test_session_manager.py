@@ -152,105 +152,6 @@ class TestSessionManager(unittest.TestCase):
 
         self.assertIsNone(result)
 
-    def test_restart_session(self):
-        """Test restarting session."""
-        conversation_history = [
-            ConversationMessage(role="system", content="old prompt")
-        ]
-        add_message_fn = MagicMock()
-
-        with patch("kollabor_ai.generate_session_name", return_value="new-session-id"):
-            result = self.loop.run_until_complete(
-                self.manager.restart_session(conversation_history, add_message_fn)
-            )
-
-        self.assertEqual(result["old_session_id"], "test-session")
-        self.assertEqual(result["new_session_id"], "new-session-id")
-        self.assertEqual(result["messages_cleared"], 0)  # system msg excluded
-
-        self.conversation_logger.log_conversation_end.assert_called_once()
-        self.conversation_manager.save_conversation.assert_called_once()
-        self.api_service.set_session_id.assert_called_once_with("new-session-id")
-        self.conversation_logger.log_conversation_start.assert_called_once()
-        initial_message = add_message_fn.call_args.args[0]
-        self.assertEqual(initial_message.role, "system")
-        self.assertEqual(initial_message.content, "system prompt content")
-        self.assertIs(initial_message.metadata.get("system_initialization"), True)
-
-    def test_restart_session_resets_conversation_manager(self):
-        """Test restart calls reset_session on conversation manager."""
-        conversation_history = [ConversationMessage(role="system", content="old")]
-        add_message_fn = MagicMock()
-
-        with patch("kollabor_ai.generate_session_name", return_value="new"):
-            self.loop.run_until_complete(
-                self.manager.restart_session(conversation_history, add_message_fn)
-            )
-
-        self.conversation_manager.reset_session.assert_called_once_with("new")
-
-
-    def test_restart_session_resets_shared_session_stats_to_zero(self):
-        """A genuinely fresh session must not inherit persisted counters."""
-        conversation_history = [ConversationMessage(role="system", content="old")]
-        add_message_fn = MagicMock()
-
-        with patch("kollabor_ai.generate_session_name", return_value="fresh"):
-            self.loop.run_until_complete(
-                self.manager.restart_session(conversation_history, add_message_fn)
-            )
-
-        expected = {key: 0 for key in self.session_stats}
-        self.assertEqual(self.session_stats, expected)
-        if "input_tokens_estimated" in self.session_stats:
-            self.assertIs(self.session_stats["input_tokens_estimated"], False)
-
-    def test_restart_session_resets_logger(self):
-        """Test restart calls reset_session on conversation logger."""
-        conversation_history = [ConversationMessage(role="system", content="old")]
-        add_message_fn = MagicMock()
-
-        new_session_id = "new-session-123"
-        with patch("kollabor_ai.generate_session_name", return_value=new_session_id):
-            self.loop.run_until_complete(
-                self.manager.restart_session(conversation_history, add_message_fn)
-            )
-
-        self.conversation_logger.reset_session.assert_called_once_with(new_session_id)
-
-    def test_restart_session_error(self):
-        """Test restart session raises error on failure."""
-        self.conversation_logger.log_conversation_end = AsyncMock(
-            side_effect=Exception("log error")
-        )
-
-        conversation_history = []
-        add_message_fn = MagicMock()
-
-        with self.assertRaises(Exception):
-            self.loop.run_until_complete(
-                self.manager.restart_session(conversation_history, add_message_fn)
-            )
-
-    def test_restart_session_survives_a_failed_start_record(self):
-        """#580: the restart is done once state is reset; a missing start row only logs."""
-        self.conversation_logger.log_conversation_start = AsyncMock(
-            side_effect=OSError("disk full")
-        )
-        conversation_history = []
-        add_message_fn = MagicMock()
-
-        with patch("kollabor_ai.generate_session_name", return_value="new-session-id"):
-            with self.assertLogs("kollabor.llm.session_manager", level="WARNING") as logs:
-                result = self.loop.run_until_complete(
-                    self.manager.restart_session(conversation_history, add_message_fn)
-                )
-
-        self.assertEqual(result["new_session_id"], "new-session-id")
-        self.conversation_logger.reset_session.assert_called_once_with("new-session-id")
-        add_message_fn.assert_called_once()
-        self.assertTrue(any("not written to history" in line for line in logs.output))
-
     def test_set_conversation_context(self):
         """Test setting conversation context calls set_context."""
         self.conversation_logger.set_context = MagicMock()
@@ -285,22 +186,6 @@ class TestSessionManager(unittest.TestCase):
         self.assertEqual(call_args[0][0], "2.0.0")
         self.assertIn("PluginOne", call_args[0][1])
         self.assertIn("PluginTwo", call_args[0][1])
-
-    def test_restart_session_without_saving(self):
-        """Test restart when saving is disabled."""
-        self.conversation_manager.save_conversations = False
-
-        conversation_history = [ConversationMessage(role="system", content="old")]
-        add_message_fn = MagicMock()
-
-        with patch("kollabor_ai.generate_session_name", return_value="new"):
-            result = self.loop.run_until_complete(
-                self.manager.restart_session(conversation_history, add_message_fn)
-            )
-
-        self.conversation_manager.save_conversation.assert_not_called()
-        self.assertEqual(result["new_session_id"], "new")
-
 
 if __name__ == "__main__":
     unittest.main()

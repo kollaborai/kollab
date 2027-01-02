@@ -9,12 +9,26 @@ export type PhoneLinkState = {
 };
 export type PhoneLinkOffer = { id: string; name: string; expires_at: number; fingerprint: string; link: string; qr_svg: string };
 
+/** What the paired phone that asks is told, and the kinds of phone its relay can reach. */
+export type PhoneNotifications = {
+  platforms: string[];
+  on: boolean;
+  finished: boolean;
+  approval: boolean;
+  show_text: boolean;
+};
+
 const phoneLinkHeaders = (confirmationShown = false) => ({
   "X-Kollab-Client": "webui",
   ...(confirmationShown ? { "X-Kollab-Confirmation-Shown": "true" } : {}),
 });
 
+/** An agent's spend limit (#2168): whole dollars or null for none, and what its chat used of it. */
+export type SpendLimit = { limit_usd: number | null; used_usd: number; price_known: boolean; paused: boolean };
+
 export type Session = {
+  /** Missing or null: an older agent, or one that brings its own harness. */
+  spend_limit?: SpendLimit | null;
   /** A start that asked for the agent's last pick (#2312): the pick, and `error` when it did not apply. */
   /** Set by a pick that applied but could not be saved, so a restart would lose it (#2312). */
   pick_save_warning?: string;
@@ -25,10 +39,13 @@ export type Session = {
   halted?: string;
   harness?: string;
   provider?: string;
+  /** The negotiated ACP protocol for this live session, or unknown before initialization. */
+  protocol?: string | null;
   acp_waiting?: boolean;
   acp_usage?: { used?: number; size?: number; cost?: { amount?: string | number; currency?: string } };
   acp_plan?: { entries?: Array<{ content: string; priority?: string; status?: string }> };
   session_id: string;
+  last_activity?: number | null;
   conversation_id?: string;
   name?: string;
   profile?: string;
@@ -304,6 +321,8 @@ export type Profile = {
   is_builtin?: boolean;
   /** True when the engine has credentials configured; never contains the key. */
   api_key_set?: boolean;
+  /** False when this provider cannot start: no key, a sign-in that is gone, a missing address. Not about its model. */
+  ready?: boolean;
   api_key_env?: string;
   provider?: string;
   /** Opaque hash of the ACP launch inputs that decide model discovery. */
@@ -665,7 +684,15 @@ export type NetworkGroup = {
 };
 
 /** What an agent here says about knocks on this device; names and this device's own lines, never a stranger's text. */
-export type KnockSummary = { ringing: string[]; missed: number; notices: { at: number; text: string }[] };
+export type KnockSummary = {
+  ringing: string[];
+  missed: number;
+  notices: { at: number; text: string }[];
+  /** Devices with a message waiting, newest first; absent when none waits (#3071). */
+  asks?: string[];
+  /** How many messages wait; absent when none does (#3071). */
+  waiting?: number;
+};
 
 /** This computer's relay name and the agents on other computers; `remote` is empty off a network.
  * `live: false`: no local agent answered the network probe, so `remote` is the last roster seen.
@@ -691,6 +718,7 @@ export type OfflineAgent = Pick<AgentPoolEntry, "display_name" | "avatar" | "col
   identity: string;
   workspace: string;
   last_ran: number;
+  last_activity?: number | null;
   conversation_id?: string;
 };
 
@@ -1051,6 +1079,8 @@ export type AppRow = PanelRow & {
   tags?: string[] | null;
   note?: string | null;
   preview?: string | null;
+  /** The button for a missing program that has an installer of its own ("Get Docker"). */
+  get?: { label: string; url: string } | null;
 };
 
 export type AppsSection = { id: string; title: string; ids: string[] };
@@ -1191,6 +1221,12 @@ export function isAgentTooOld(error: unknown): boolean {
 
 /** A failure as a sentence for the page: no HTTP status, capitalized. */
 export function errorText(reason: unknown): string {
+  if (
+    reason instanceof TypeError &&
+    ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."].includes(reason.message)
+  ) {
+    return "Kollab is not answering. Try again in a moment.";
+  }
   const text = (reason instanceof Error ? reason.message : String(reason)).replace(/^\d{3}: /, "");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -1307,6 +1343,12 @@ export class EngineApi {
     const response = await fetch(`${this.baseUrl}${path}`, {
       ...init,
       headers: this.headers(init.headers),
+    }).catch((error: unknown) => {
+      if (error instanceof TypeError) {
+        const message = errorText(error);
+        if (message === "Kollab is not answering. Try again in a moment.") throw new TypeError(message);
+      }
+      throw error;
     });
     if (response.status === 401 && retry) {
       if (this.token !== usedToken || (await this.refreshToken())) {
@@ -1484,6 +1526,25 @@ export class EngineApi {
         cache: "no-store",
       },
     );
+  }
+
+  phoneNotifications() {
+    return this.json<PhoneNotifications>("/phonelink/notifications", {
+      headers: phoneLinkHeaders(),
+      cache: "no-store",
+    });
+  }
+
+  /** Tell this phone from now on; null stops it. */
+  savePhoneNotifications(
+    entry: (Omit<PhoneNotifications, "platforms" | "on"> & { platform: string; token: string; key: string }) | null,
+  ) {
+    return this.json<{ on: boolean }>("/phonelink/notifications", {
+      method: entry ? "PUT" : "DELETE",
+      headers: phoneLinkHeaders(),
+      body: entry && JSON.stringify(entry),
+      cache: "no-store",
+    });
   }
 
   /** Hide a sidebar row for every client of this engine; resolves to the rows hidden now. */
@@ -2023,6 +2084,13 @@ export class EngineApi {
     );
   }
 
+  setSpendLimit(sessionId: string, limitUsd: number | null) {
+    return this.json<SpendLimit>(`/sessions/${encodeURIComponent(sessionId)}/spend-limit`, {
+      method: "PUT",
+      body: JSON.stringify({ limit_usd: limitUsd }),
+    });
+  }
+
   setApprovalMode(sessionId: string, mode: string) {
     return this.json<{ ok: boolean; mode?: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/permissions/mode`,
@@ -2157,6 +2225,13 @@ export class EngineApi {
     });
   }
 
+  /** Availability is device-local. Unknown must never be treated as missing (#3885). */
+  listAcpAvailability(signal?: AbortSignal) {
+    return this.json<{ harnesses?: Record<string, "available" | "missing" | "unknown"> }>(
+      "/profiles/acp/availability", signal ? { signal } : undefined,
+    );
+  }
+
   /** Install one of Kollab's own ACP adapters; the engine picks the package, never this call. */
   installAcpAdapter(adapter: string) {
     return this.json<{ success: boolean; message: string; path?: string; error?: string }>("/profiles/acp/install", {
@@ -2172,10 +2247,16 @@ export class EngineApi {
 
   /** What New Session may start in one folder (empty: the engine's own).
    * `available` / `active` are that folder's only: a gem running in another folder is free here. */
-  listLaunchPool(workspace = "", signal?: AbortSignal) {
-    const query = new URLSearchParams({ refresh: "true" });
+  listLaunchPool(workspace = "", signal?: AbortSignal, refresh = true) {
+    const query = new URLSearchParams(refresh ? { refresh: "true" } : {});
     if (workspace) query.set("workspace", workspace);
     return this.json<AgentPoolResponse>(`/agents?${query}`, signal ? { signal } : undefined);
+  }
+
+  /** Both lists for the background poll, as the engine has them: it reads the computer's agents again every few seconds.
+   * What a person does asks for new lists instead: with `refresh`, or with the two calls above. */
+  pollAgents(workspace = "", signal?: AbortSignal, refresh = false) {
+    return Promise.all([this.listAgentPool(refresh, signal), this.listLaunchPool(workspace, signal, refresh)]);
   }
 
   /** Every roster the folder can draw from (its own project rosters included), and files that failed to load. */
@@ -2386,7 +2467,7 @@ export class EngineApi {
   }
 
   connectMcp(sessionId: string, serverName: string) {
-    return this.json<{ ok: boolean; status?: string }>(
+    return this.json<{ ok: boolean; status?: string; error?: string }>(
       `/sessions/${encodeURIComponent(sessionId)}/mcp/${encodeURIComponent(serverName)}/connect`,
       { method: "POST" },
     );

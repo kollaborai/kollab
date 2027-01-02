@@ -120,6 +120,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   document.head.innerHTML = "";
@@ -175,6 +176,7 @@ describe("PhoneLink loader cache-first boot, gzipped CSS, IDB close, and wake (#
   });
 
   it("treats HTTP 503 manifest JSON as a transient error rather than AppRefused", async () => {
+    vi.useFakeTimers();
     const stored = {
       host: "computer.test",
       manifest: { protocol: "kollab-phonelink-app/1", bundle: "b1", serial: 10, files: [] },
@@ -185,11 +187,12 @@ describe("PhoneLink loader cache-first boot, gzipped CSS, IDB close, and wake (#
     };
     installMockIdb(stored);
     fake.connect = async () => undefined;
-    fake.fetch = async () =>
-      new Response(JSON.stringify({ detail: "engine restarting" }), {
-        status: 503,
-        headers: { "Content-Type": "application/json" },
-      });
+    const answer = new Response(JSON.stringify({ detail: "engine restarting" }), {
+      status: 503,
+      headers: { "Content-Type": "application/json" },
+    });
+    const dropped = vi.spyOn(answer.body!, "cancel");
+    fake.fetch = async () => answer;
 
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
@@ -208,7 +211,9 @@ describe("PhoneLink loader cache-first boot, gzipped CSS, IDB close, and wake (#
     await vi.waitFor(() => {
       expect(document.getElementById("root")?.textContent).toBe("still-running");
     });
-    await new Promise((r) => setTimeout(r, 30));
+    // The loader drops the answer's body and throws. A made-up minute later, whatever it still had to do is done.
+    await vi.waitFor(() => expect(dropped).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(60_000);
     // Must stay on the non-blocking reconnect banner, never an AppRefused alert screen.
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });

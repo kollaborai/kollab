@@ -11,7 +11,7 @@ import contextlib
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 from . import kva
@@ -60,6 +60,7 @@ class SttEvent:
     language: str | None = None
     final: bool = True
     stt_ms: int | None = None
+    keep: int = 0  # how many left-out lines the person wants remembered
 
 
 @dataclass
@@ -115,9 +116,6 @@ def map_readiness(status: dict) -> SpeechReadiness:
     if setup == "error" or status.get("error"):
         return _failed(str(status.get("error") or status.get("detail", "")))
     if stt.get("engine") != "parakeet":
-        # Never claim Parakeet when Whisper would run.
-        if stt.get("state") == "loading":
-            return SpeechReadiness("starting", str(stt.get("detail", "")))
         from .speech_settings import apple_silicon
 
         if not apple_silicon():
@@ -125,12 +123,6 @@ def map_readiness(status: dict) -> SpeechReadiness:
                 "error",
                 "Voice needs an Apple silicon Mac to hear you.",
             )
-        # The web UI keys its Install speech model button on this sentence (voice-room.tsx).
-        return SpeechReadiness(
-            "error",
-            "Voice needs a speech model on this computer.",
-            retryable=True,
-        )
     if stt.get("state") == "error" or tts.get("state") == "error":
         return _failed(str(stt.get("detail") or tts.get("detail", "")))
     if stt.get("state") == "ready" and tts.get("state") == "ready":
@@ -154,8 +146,10 @@ def _raise(frame_body: dict):
 class SpeechAdapter:
     client: VoiceClient = field(default_factory=VoiceClient)
     lease: dict | None = None
+    claim: dict = field(default_factory=dict)  # what `acquire` asked for
     streams: dict = field(default_factory=dict)
     beat: asyncio.Task | None = None
+    on_lost: Callable[[], None] | None = None  # another chat took voice (#3627)
     stats: SpeechStats = field(default_factory=SpeechStats)
 
     # -- readiness ---------------------------------------------------------
@@ -178,23 +172,46 @@ class SpeechAdapter:
 
     # -- lease: a room holds the service lease but never opens the local mic ---
 
-    async def acquire(self, voice_session_id: str) -> None:
-        claim = uuid.uuid4().hex
-        result = await self.client.call(
-            "claim",
-            client_id=f"livekit:{voice_session_id}",
-            claim_id=claim,
-            activated_at=time.time(),
-            capture=False,
-        )
-        self.lease = {"token": result["token"], "epoch": result["epoch"]}
+    async def acquire(self, voice_session_id: str, since: float | None = None) -> None:
+        """`since`: when this talk began, if it goes on after a break (speech_link.py)."""
+        self.claim = {
+            "client_id": f"livekit:{voice_session_id}",
+            "claim_id": uuid.uuid4().hex,
+            "activated_at": since or time.time(),
+            "capture": False,
+        }
+        await self._claim()
         self.beat = asyncio.create_task(self._heartbeat(), name="voice-room-lease")
+
+    async def _claim(self) -> None:
+        result = await self.client.call("claim", **self.claim)
+        self.lease = {"token": result["token"], "epoch": result["epoch"]}
+
+    async def _call_as_owner(self, op: str, **params) -> dict:
+        """A room that was frozen for too long lost its lease: claim it again (#3504).
+
+        It is the same claim with its first time stamp, so the service refuses it
+        when another chat took voice since.
+        """
+        try:
+            return await self.client.call(op, **params, **self.lease)
+        except VoiceError as exc:
+            if exc.code != "lease_expired":
+                raise
+        await self._claim()
+        return await self.client.call(op, **params, **self.lease)
 
     async def _heartbeat(self):
         while True:
             await asyncio.sleep(LEASE_BEAT_S)
-            with contextlib.suppress(VoiceError, OSError, TimeoutError):
-                await self.client.call("heartbeat", **self.lease)
+            try:
+                await self._call_as_owner("heartbeat")
+            except VoiceError as exc:
+                if exc.code in {"not_owner", "superseded"} and self.on_lost:
+                    self.on_lost()
+                    return
+            except (OSError, TimeoutError):
+                pass  # the next beat asks again
 
     async def release(self) -> None:
         if self.beat:
@@ -223,13 +240,12 @@ class SpeechAdapter:
         if not self.lease:
             raise AdapterError("models_not_ready", "Voice lease is not held", True)
         try:
-            grant = await self.client.call(
+            grant = await self._call_as_owner(
                 "audio_capability",
                 owner_id=binding.owner_id,
                 voice_session_id=binding.voice_session_id,
                 generation=binding.generation,
                 direction=direction,
-                **self.lease,
             )
         except VoiceError as exc:
             raise AdapterError(exc.code, str(exc)) from exc
@@ -308,7 +324,7 @@ class SpeechAdapter:
                 if event == "speech_start":
                     yield SttEvent("speech_start")
                 elif event == "speaker_rejected":
-                    yield SttEvent("speaker_rejected")
+                    yield SttEvent("speaker_rejected", body["text"], keep=body["keep"])
                 elif event == "transcript":
                     yield SttEvent(
                         "transcript",

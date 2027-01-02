@@ -118,7 +118,7 @@ Expired or unavailable capabilities return `{"status":"missing","message":"goal 
 
 **Runtimes.** The native loop and the ACP adapter admit inputs through one function and emit the same events. The ACP adapter maps session updates to rows: `agent_message_chunk` to `row.append`, and `tool_call` and `tool_call_update` to `row.upsert`. A harness that cannot steer leaves the input `queued` until its turn starts.
 
-**Web UI.** A store applies the stream and gives assistant-ui `useExternalStoreRuntime({ messageRepository })`, which mirrors the rows exactly, deletes included. `isRunning` follows `turn.state`. `useAssistantTransportRuntime`, the `importExternalState` reconciliation, `historyToMessages`, `live-turn.ts` and the six `onStale` remounts are removed.
+**Web UI.** Unchanged rows and parts retain their identities across stream updates, allowing their assistant-ui conversions to be reused; a change in turn state still updates a running message. Store actions retain their identities until the store changes. A store applies the stream and gives assistant-ui `useExternalStoreRuntime({ messageRepository })`, which mirrors the rows exactly, deletes included. `isRunning` follows `turn.state`. `useAssistantTransportRuntime`, the `importExternalState` reconciliation, `historyToMessages`, `live-turn.ts` and the six `onStale` remounts are removed.
 
 AG-UI (MIT) defines the same ideas (`MESSAGES_SNAPSHOT`, `STATE_SNAPSHOT` and run lifecycle events). The names above map one to one, so an AG-UI adapter can be added later without changing the daemon.
 

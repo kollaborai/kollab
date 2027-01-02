@@ -35,6 +35,9 @@ def test_each_contact_carries_its_route_for_knock_back_and_block():
         "key": PEER,
         "device": "friend-desk",
         "route": contact_route_hex(PEER),
+        "trust": "agents",
+        "held": [],
+        "waiting": 0,
         "agents": [{"name": "lapis", "allowed": True, "online": True}],
     }
 

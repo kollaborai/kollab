@@ -22,6 +22,7 @@ from typing import Any
 
 from .context import ContextListSnapshot, ConversationContext
 from .interface import (
+    AdapterNotFoundError,
     ProfileActivationError,
     StateService,
     enrollment_result,
@@ -59,6 +60,10 @@ def _raise_for_error(result: dict[str, Any]) -> None:
     """Raise the RPC error result, preserving typed activation/reload failures."""
     error = str(result.get("error") or "")
 
+    if result.get("error_code") == AdapterNotFoundError.ERROR_CODE:
+        raise AdapterNotFoundError(
+            adapter=result["adapter"], profile=result["profile"], restored=result.get("restored") is not False
+        )
     if result.get("error_code") == ProfileActivationError.ERROR_CODE:
         raise ProfileActivationError(
             previous_profile_restored=(
@@ -542,6 +547,20 @@ class RemoteStateService(StateService):
             _raise_for_error(result)
         return PermissionSnapshot.from_dict(result)
 
+    async def get_spend_limit(self) -> dict[str, Any]:
+        return await self._spend_limit_call("state.get_spend_limit", {})
+
+    async def set_spend_limit(self, limit_usd: int | None) -> dict[str, Any]:
+        return await self._spend_limit_call("state.set_spend_limit", {"limit_usd": limit_usd})
+
+    async def _spend_limit_call(self, name: str, params: dict[str, Any]) -> dict[str, Any]:
+        result = await self._rpc.call(name, params, timeout=self._timeout)
+        if not isinstance(result, dict):
+            raise TypeError(f"{name} expected dict, got {type(result).__name__}")
+        if result.get("error"):
+            _raise_for_error(result)
+        return result
+
     # === Agents (phase 4.5) ===
 
     async def get_active_agent(self) -> AgentSnapshot:
@@ -914,11 +933,14 @@ class RemoteStateService(StateService):
                 ]
         return normalized
 
+    # The agent starts one server after the other and waits up to 15 s for each answer, so this ends only a hang.
+    MCP_RELOAD_TIMEOUT: float = 1200.0
+
     async def reload_mcp_servers(self) -> dict[str, Any]:
         """Ask the daemon to hot-reload MCP config and reconnect servers."""
         logger.debug("state rpc: reload_mcp_servers")
         result = await self._rpc.call(
-            "state.reload_mcp_servers", {}, timeout=self._timeout
+            "state.reload_mcp_servers", {}, timeout=max(self._timeout, self.MCP_RELOAD_TIMEOUT)
         )
         if not isinstance(result, dict):
             raise TypeError(
@@ -1117,6 +1139,10 @@ class RemoteStateService(StateService):
             return {"text": _screen_text(result["text"])}
         if isinstance(result, dict) and isinstance(result.get("snapshot"), dict):
             return {"snapshot": result["snapshot"]}
+        if isinstance(result, dict) and isinstance(result.get("summary"), dict):
+            return {"summary": result["summary"]}
+        if isinstance(result, dict) and isinstance(result.get("message", ""), (dict, type(None))):
+            return {"message": result["message"]}  # one Recent row's full text, or gone
         raise ValueError("daemon knock action failed")
 
     # panel_action can wait on a provider (the setup connection test is
@@ -1336,13 +1362,12 @@ class RemoteStateService(StateService):
                     on_admission(index, item)
         return result
 
-    async def cancel_current_request(self, voice_turn_id: str | None = None) -> dict[str, Any]:
-        """Ask the daemon to cancel the currently processing LLM request (with
-        `voice_turn_id`, only while that voice turn is the one running)."""
+    async def cancel_current_request(self) -> dict[str, Any]:
+        """Ask the daemon to cancel the currently processing LLM request."""
         logger.debug("state rpc: cancel_current_request")
         result = await self._rpc.call(
             "state.cancel_current_request",
-            {"voice_turn_id": voice_turn_id} if voice_turn_id else {},
+            {},
             timeout=self._timeout,
         )
         if not isinstance(result, dict):

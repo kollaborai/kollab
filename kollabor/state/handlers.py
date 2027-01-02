@@ -22,7 +22,7 @@ import time
 from typing import Any
 
 from .chat_stream import register_chat_stream_handlers
-from .interface import ProfileActivationError, enrollment_result, offer_failure
+from .interface import AdapterNotFoundError, ProfileActivationError, enrollment_result, offer_failure
 from .local import LocalStateService
 
 logger = logging.getLogger(__name__)
@@ -43,6 +43,8 @@ def _error_result(exc: Exception) -> dict[str, Any]:
     """
     result: dict[str, Any] = {"error": str(exc)}
 
+    if isinstance(exc, AdapterNotFoundError):
+        result.update(error_code=exc.ERROR_CODE, adapter=exc.adapter, profile=exc.profile, restored=exc.restored)
     if isinstance(exc, ProfileActivationError):
         result["error_code"] = ProfileActivationError.ERROR_CODE
         result["previous_profile_restored"] = exc.previous_profile_restored
@@ -85,6 +87,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         state.open_generated_artifact
         state.set_active_profile      (phase 4 write)
         state.set_approval_mode       (phase 4 write)
+        state.get_spend_limit
+        state.set_spend_limit         (#2168)
         state.get_active_agent        (phase 4.5 read)
         state.list_agents             (phase 4.5 read)
         state.set_agent               (phase 4.5 write)
@@ -305,7 +309,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
                 model=str(model) if model else None,
                 effort=None if effort is None else str(effort),
             )
-        except ProfileActivationError as e:
+        except (AdapterNotFoundError, ProfileActivationError) as e:
             return _error_result(e)
         except ValueError as e:
             return {"error": str(e)}
@@ -323,6 +327,20 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         except ValueError as e:
             return {"error": str(e)}
         return snapshot.to_dict()
+
+    async def _get_spend_limit(_params: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return await state_service.get_spend_limit()
+        except ValueError as e:
+            return {"error": str(e)}
+
+    async def _set_spend_limit(params: dict[str, Any]) -> dict[str, Any]:
+        if "limit_usd" not in params:
+            return {"error": "limit_usd is required"}
+        try:
+            return await state_service.set_spend_limit(params["limit_usd"])
+        except ValueError as e:
+            return {"error": str(e)}
 
     # === Phase 4.5: agents / skills / system prompt ===
 
@@ -707,7 +725,9 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
             result = await state_service.hub_knocks(action, args)
         except Exception:
             return {"error": "knocks are unavailable"}
-        if not isinstance(result, dict) or set(result) not in ({"text"}, {"snapshot"}, {"summary"}):
+        if not isinstance(result, dict) or set(result) not in (
+            {"text"}, {"snapshot"}, {"summary"}, {"message"}
+        ):
             return {"error": "knocks are unavailable"}
         return result
 
@@ -792,8 +812,7 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
 
     async def _cancel_current_request(params: dict[str, Any]) -> dict[str, Any]:
         try:
-            turn = params.get("voice_turn_id")
-            return await state_service.cancel_current_request(voice_turn_id=str(turn) if turn else None)
+            return await state_service.cancel_current_request()
         except Exception as e:
             return _error_result(e)
 
@@ -983,6 +1002,8 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
         "state.open_generated_artifact": _open_generated_artifact,
         "state.set_active_profile": _set_active_profile,
         "state.set_approval_mode": _set_approval_mode,
+        "state.get_spend_limit": _get_spend_limit,
+        "state.set_spend_limit": _set_spend_limit,
         # Phase 4.5: agents / skills / system prompt
         "state.get_active_agent": _get_active_agent,
         "state.list_agents": _list_agents,
@@ -1082,15 +1103,13 @@ def register_state_handlers(rpc_server: Any, state_service: LocalStateService) -
 
     handlers["state.voice_admission"] = _voice_admission
 
-    async def _voice_interrupted_reply(params):
+    async def _voice_mode(params):
         try:
-            return await state_service.record_interrupted_voice_reply(
-                str(params.get("turn_id") or ""), str(params.get("text") or "")
-            )
+            return await state_service.set_voice_mode(params.get("on"), str(params.get("style") or ""))
         except Exception as e:
             return {"error": str(e)}
 
-    handlers["state.voice_interrupted_reply"] = _voice_interrupted_reply
+    handlers["state.voice_mode"] = _voice_mode
     async def _acp_configure_mcp(params):
         return await state_service.configure_client_mcp(params.get("servers") or [])
     handlers["state.acp_configure_mcp"] = _acp_configure_mcp

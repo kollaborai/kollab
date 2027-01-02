@@ -339,6 +339,10 @@ class RelayCommands:
             device_name=self._device_name,
             bind_incoming=lambda key, device: agent_bridge._bind_knock_peer(key, device),
             bind_outgoing=lambda key, agent: agent_bridge._bind_knocked_peer(key, agent),
+            bind_guest=lambda key, device, agent: agent_bridge._bind_guest_peer(
+                key, device, agent
+            ),
+            end_guest=lambda route: agent_bridge._end_guest_route(route),
             links_changed=self._links_changed,
             setting=self._setting,
         )
@@ -1039,6 +1043,29 @@ class RelayCommands:
             applied = setter(name)
             return f"this device is now {applied or name}"
         if head == "trust":
+            fields = rest.split()
+            if len(fields) == 2:  # /connect trust <device> open|agents|ask (#3071)
+                setter = getattr(self.agent_bridge, "set_peer_trust", None)
+                if setter is None:
+                    return "connect: contact trust is not available on this build"
+                try:
+                    key = await self._resolve_peer_key(fields[0])
+                    applied = setter(key, fields[1])
+                except (RelayError, ValueError) as exc:
+                    return f"connect: {exc}"
+                device = fields[0]
+                if applied == "open" and self._trust_level() == "manual":
+                    return (
+                        f"{device} is set to open, but this network is on manual: "
+                        "it can message only the agents you allow."
+                    )
+                if applied == "open":
+                    return (
+                        f"{device} can now message any of your agents without asking."
+                    )
+                if applied == "ask":
+                    return f"New messages from {device} wait for you first."
+                return f"{device} may message only the agents you allow."
             try:
                 level = validate_trust(rest.strip())
             except ValueError as exc:
@@ -1075,9 +1102,12 @@ class RelayCommands:
                 return f"connect: {exc}"
             effective_trust = getattr(self.agent_bridge, "effective_trust", None)
             if callable(effective_trust) and effective_trust(key) == "open":
+                # A contact's own level (#3071) changes without touching the network's.
+                contact = key in getattr(self.agent_bridge._state().state, "links", ())
+                fix = f"trust {fields[0]} agents" if contact else "trust agents"
                 return (
                     f"connect: trust is open, so {head} has no effect; "
-                    "use /connect trust agents, or /connect revoke <device>"
+                    f"use /connect {fix}, or /connect revoke <device>"
                 )
             return await self.agent_bridge.application_command(
                 head, " ".join([key, *fields[1:]]), source_agent=source_agent

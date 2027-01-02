@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { HoverHelp } from "@/components/ui/hover-help";
 import { Slider } from "@/components/ui/slider";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { moveFocusAtOnce, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentName } from "@/utils/session-display";
@@ -337,7 +337,7 @@ function StudioBody({
         <DialogDescription>
           {focus
             ? "Pick this agent's avatar and dress it; every browser shows the same look."
-            : "Agents are born with a random look that sticks. Dress them over it; every browser shows the same gems. An agent in another folder or on another computer has its own look: dress it from Agent Settings."}
+            : "Agents are born with a random look that sticks. Dress them over it; every browser shows the same gems. An agent in another folder or on another computer has its own look: open its menu in the sidebar, then Agent Settings > Appearance."}
         </DialogDescription>
       </DialogHeader>}
 
@@ -411,6 +411,7 @@ function StudioBody({
                 aria-label="Preview activity"
                 value={selectedActivity?.key ?? "idle"}
                 onValueChange={setActivity}
+                onKeyDownCapture={moveFocusAtOnce}
                 onFocus={revealFocused}
                 orientation="horizontal"
                 tabIndex={-1}

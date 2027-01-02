@@ -151,6 +151,19 @@ export function AppsDialog({
     setRegistryBusy(false);
   }, [open, load]);
 
+  // Back from a program's own installer ("Get Docker"): its rows can be added now.
+  const missing = Boolean(picker?.rows.some((row) => row.get));
+  const registryMissing = Boolean(registry?.rows.some((row) => row.get));
+  useEffect(() => {
+    if (!open || !(missing || registryMissing)) return;
+    const lookAgain = () => {
+      load();
+      if (registryMissing) setRegistryTick((tick) => tick + 1);
+    };
+    window.addEventListener("focus", lookAgain);
+    return () => window.removeEventListener("focus", lookAgain);
+  }, [open, missing, registryMissing, load]);
+
   const rows = useMemo(() => picker?.rows ?? [], [picker]);
   const byId = useMemo(
     () => new Map(rows.map((row): [string, AppRow] => [row.id, row])),
@@ -291,7 +304,16 @@ export function AppsDialog({
       });
       if (mine !== epoch.current) return;
       if (result.ok) leaveForm();
-      else setFormErrors(result.errors ?? {});
+      else {
+        setFormErrors(result.errors ?? {});
+        if (result.panel?.kind === "form") {
+          // A refused Add sends its form as it is now. With another command to check (its context says so), nothing that
+          // was typed goes along: a token meant for the environment could end up in the command.
+          const next = result.panel as PanelForm;
+          setForm((shown) => shown && next);
+          if (JSON.stringify(next.context) !== JSON.stringify(form.context)) setDraft({});
+        }
+      }
       showResult(result);
     } catch (error) {
       if (mine === epoch.current) setNotice({ ok: false, text: errorText(error) });
@@ -315,7 +337,7 @@ export function AppsDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="isolate flex h-[min(46rem,90dvh)] w-full flex-col gap-0 overflow-hidden border-0 p-0 sm:max-w-[min(64rem,calc(100%-2rem))]"
+        className="isolate flex h-[min(46rem,90dvh)] w-full flex-col gap-0 overflow-hidden border-0 p-0 sm:max-w-[min(64rem,var(--dialog-room))]"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           searchRef.current?.focus();
@@ -418,6 +440,7 @@ export function AppsDialog({
               draft={draft}
               errors={formErrors}
               busy={formBusy}
+              busyLabel="Adding…"
               onDraftChange={setDraft}
               onAction={(action, target) => void submitForm(action, target)}
             />

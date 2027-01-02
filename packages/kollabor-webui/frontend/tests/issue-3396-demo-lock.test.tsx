@@ -9,18 +9,17 @@ const tenMinutesAgo = () => String(Date.now() - 10 * 60 * 1000);
 
 describe("the store app's demo has no app lock (#3396)", () => {
   let root: Root;
-  let host: HTMLElement;
+  const host = document.body; // the lock lies next to the app
 
   beforeEach(() => {
     vi.stubGlobal("__KOLLAB_STORE_BUILD__", true);
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     localStorage.clear();
-    host = document.body.appendChild(document.createElement("div"));
-    root = createRoot(host);
+    root = createRoot(host.appendChild(document.createElement("div")));
   });
   afterEach(async () => {
     await act(async () => root.unmount());
-    host.remove();
+    host.replaceChildren();
     history.replaceState(null, "", "/");
     vi.unstubAllGlobals();
   });

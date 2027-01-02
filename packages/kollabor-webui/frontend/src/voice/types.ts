@@ -49,8 +49,6 @@ export type VoiceStopReason = "user" | "session_switch" | "disconnect" | "shutdo
 export type VoiceEventName =
   | "voice.state"
   | "voice.transcript"
-  | "voice.tool"
-  | "voice.permission"
   | "voice.metrics"
   | "voice.error"
   | "voice.cursor_reset";
@@ -76,11 +74,4 @@ export type VoiceTranscriptChunk = {
   chunk_index: number;
   chunk_count: number;
   display_text_chunk: string;
-};
-
-export type VoiceLatency = {
-  stt_ms: number | null;
-  llm_first_token_ms: number | null;
-  first_audio_ms: number | null;
-  total_turn_ms: number | null;
 };

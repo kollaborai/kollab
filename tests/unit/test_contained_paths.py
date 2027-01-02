@@ -106,7 +106,9 @@ async def test_the_static_route_answers_the_app_page_never_the_file_outside(site
 
 
 def _phone_request(asset):
-    return SimpleNamespace(match_info={"asset": asset})
+    from aiohttp.test_utils import make_mocked_request
+
+    return make_mocked_request("GET", "/", match_info={"asset": asset})
 
 
 @pytest.mark.asyncio
@@ -117,8 +119,8 @@ async def test_the_phone_page_serves_a_file_below_its_root(site, monkeypatch):
     index = await phone_portal.phone_page(_phone_request(""))
     learn = await phone_portal.phone_page(_phone_request("learn"))
 
-    assert isinstance(response, web.FileResponse) and response._path == _real(site.dist / "assets" / "app.js")
-    assert index._path == learn._path == _real(site.dist / "index.html")
+    assert response.body == (site.dist / "assets" / "app.js").read_bytes()
+    assert index.body == learn.body == (site.dist / "index.html").read_bytes()
 
 
 @pytest.mark.asyncio

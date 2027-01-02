@@ -13,6 +13,9 @@ from typing import Any
 
 Gh = Callable[[Sequence[str]], str | dict[str, Any] | list[Any]]
 
+QUEUE_LABEL = "status/ready-for-agent"  # without it no builder takes the issue
+LABELS = ["testing", "priority/p3", QUEUE_LABEL]
+
 
 def _run_gh(args: Sequence[str]) -> str:
     result = subprocess.run(
@@ -45,7 +48,7 @@ def _api(
     path: str,
     *,
     method: str = "GET",
-    fields: dict[str, str] | None = None,
+    fields: dict[str, str | list[str]] | None = None,
     paginate: bool = False,
 ) -> Any:
     args = ["api", path]
@@ -54,7 +57,8 @@ def _api(
     if method != "GET":
         args.extend(["--method", method])
     for key, value in (fields or {}).items():
-        args.extend(["-f", f"{key}={value}"])
+        for item in value if isinstance(value, list) else [value]:
+            args.extend(["-f", f"{key}{'[]' if isinstance(value, list) else ''}={item}"])
     return _decode_payload(gh(args))
 
 
@@ -85,15 +89,25 @@ def _api_text(gh: Gh, path: str) -> str:
 
 
 def parse_failed_lines(logs: str) -> list[str]:
-    """Extract distinct pytest node IDs from FAILED or ERROR summary lines."""
+    """Extract distinct pytest, browser suite, and Vitest failure names."""
     nodeids: list[str] = []
     seen: set[str] = set()
     timestamp_prefix = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z[ \t]+")
     summary_header = re.compile(r"=+\s*short test summary info\s*=+")
     result_line = re.compile(r"^(FAILED|ERROR|SKIPPED|XFAIL|XPASS|PASSED)\s+(.+)$")
+    browser_failure = re.compile(r"^FAIL\s+(\S+)\s+\(\d+(?:\.\d+)?s\)\s+\S*/kollab-browser-results/\S+\s*$")
+    vitest_failure = re.compile(r"^\s*FAIL\s+(\S+\.[cm]?[jt]sx?\s+>\s+\S(?:.*\S)?)\s*$")
+    ansi_escape = re.compile(r"\x1b\[[0-9;]*m")
     in_summary = False
     for line in logs.removeprefix("\ufeff").splitlines():
-        line = timestamp_prefix.sub("", line, count=1)
+        line = ansi_escape.sub("", timestamp_prefix.sub("", line, count=1))
+        failure = browser_failure.match(line) or vitest_failure.match(line)
+        if failure:
+            name = failure.group(1).strip()
+            if name not in seen:
+                seen.add(name)
+                nodeids.append(name)
+            continue
         if summary_header.search(line):
             in_summary = True
             continue
@@ -178,6 +192,7 @@ def _record_observation(gh: Gh, repo: str, issue: dict[str, Any], body: str) -> 
             fields={"body": observation},
         )
     if issue.get("state") == "closed":
+        _api(gh, f"repos/{repo}/issues/{issue['number']}/labels", method="POST", fields={"labels": [QUEUE_LABEL]})
         reopened = _api(gh, f"repos/{repo}/issues/{issue['number']}", method="PATCH", fields={"state": "open"})
         if isinstance(reopened, dict):
             return reopened
@@ -275,7 +290,7 @@ def open_or_update_flaky_tests(
                     gh,
                     f"repos/{repo}/issues",
                     method="POST",
-                    fields={"title": title, "body": next_body},
+                    fields={"title": title, "body": next_body, "labels": LABELS},
                 )
                 if isinstance(issue, dict):
                     issue = _fold_duplicate(gh, repo, title, issue, body)

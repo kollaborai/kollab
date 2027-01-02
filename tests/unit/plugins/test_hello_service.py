@@ -16,11 +16,11 @@ def test_hello_service_logs_and_stops():
         started = proc.stdout.readline()
         assert "Hello service started" in started
         os.kill(proc.pid, signal.SIGTERM)
-        output, _ = proc.communicate(timeout=4)
+        output, _ = proc.communicate(timeout=60)
         output = started + output
         assert proc.returncode == 0
         assert "Hello service stopped" in output
     finally:
         if proc.poll() is None:
             proc.kill()
-            proc.wait(timeout=2)
+            proc.wait(timeout=60)

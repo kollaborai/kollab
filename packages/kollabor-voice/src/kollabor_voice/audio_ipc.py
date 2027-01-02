@@ -182,27 +182,34 @@ class AudioIPC:
                     kva.ERROR, code="internal_error", message="Audio stream failed"
                 )
         finally:
-            self.streams.discard(task)
-            writer.close()
-            with contextlib.suppress(Exception):
-                await writer.wait_closed()
+            # Keep the read side open briefly after the final response. Closing
+            # both sides while the room is still writing can discard that response.
+            try:
+                if not task.cancelling():
+                    with contextlib.suppress(ConnectionError, OSError, TimeoutError):
+                        async with asyncio.timeout(1):
+                            if writer.can_write_eof():
+                                writer.write_eof()
+                                await writer.drain()
+                                while await reader.read(65536):
+                                    pass
+            finally:
+                writer.close()
+                self.streams.discard(task)
+                with contextlib.suppress(Exception):
+                    await writer.wait_closed()
 
-    def parakeet_ready(self):
+    def can_hear(self):
         stt = self.service.stt
         status = stt.status() if stt else {}
-        # No Whisper stand-in in a voice room: it must be Parakeet, ready.
-        if status.get("engine") != "parakeet" or status.get("state") != "ready":
-            raise kva.FrameError(
-                "models_not_ready",
-                status.get("detail") or "Parakeet is not ready",
-            )
+        # The engine that is picked, or none: no other one stands in for it in a voice room.
+        if status.get("state") != "ready":
+            raise kva.FrameError("models_not_ready", status.get("detail") or "Voice cannot hear yet")
 
     async def listen(self, reader, send, grant, stream_id):
-        from .audio import SpeechSegmenter
-
         service = self.service
-        self.parakeet_ready()
-        segmenter = (service.segmenter_factory or SpeechSegmenter)()
+        self.can_hear()
+        segmenter = service.new_segmenter()
         queue = asyncio.Queue(maxsize=MAX_QUEUED_SEGMENTS)
         failure = []
 
@@ -210,12 +217,12 @@ class AudioIPC:
             while (item := await queue.get()) is not None:
                 segment, enqueued = item
                 try:
-                    self.parakeet_ready()
+                    self.can_hear()
                     started = time.monotonic()
                     text, language = await asyncio.to_thread(
                         service.stt.transcribe, segment.audio, ()
                     )
-                    self.parakeet_ready()
+                    self.can_hear()
                 except kva.FrameError as exc:
                     failure.append(exc)
                     return
@@ -235,7 +242,9 @@ class AudioIPC:
                         segment.audio, bool(overlap), segment.started_at
                     )
                     if fields.get("speaker") == "other_speaker":
-                        await send(kva.RESULT, event="speaker_rejected")
+                        await send(
+                            kva.RESULT, event="speaker_rejected", text=text.strip(), keep=service.left_out_lines
+                        )
                         continue
                     await send(
                         kva.RESULT,

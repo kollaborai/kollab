@@ -118,6 +118,11 @@ addressed as `agent@device`, under the same trust and hub rules.
   human answer. No device opens its agents. This is the Codex model, kept for
   people who want it.
 
+A **contact** (a device whose knock was accepted) also has a level of its own
+(#3071): `agents` (the start), `open` (it may message every agent) or `ask`
+(each message waits for the owner). It is about messages only: a contact never
+opens an agent, at any level. A network on `manual` overrides a contact's `open`.
+
 **Members.** Every device on a network approves every other. A join by code
 approves only the pair, so devices tell each other: each sends the members it
 approved a signed list of the devices a person on it accepted (by code, or by
@@ -521,7 +526,8 @@ never from one side's word: Marco's device declares Ana's key when he accepts,
 and Ana's declares Marco's when the accept reaches her. The declaration is
 refreshed while each device is online and withdrawn by `/connect revoke` or
 `/connect leave`. The relay still sees sealed frames only, and now also which
-two keys agreed to be linked.
+two keys agreed to be linked. The directory batches linked-device presence
+lookups during room updates and checks each recipient's live lease before routing.
 
 What each side sees. Ana's roster lists exactly the agents Marco allowed, as
 `ops@laptop-kollab`; a message to any other agent on his device does not resolve.
@@ -1446,3 +1452,26 @@ The app checks the directory's PhoneLink capability before offering a QR. Source
 implementation, isolated encrypted-channel tests, public directory activation,
 and a real phone scan are separate proof gates. Self-hosting a directory keeps
 using the existing `kollab relay serve`/`run` lifecycle and the same app bundle.
+
+### Sealed push forwarding (#3535)
+
+Registered room members may send a `push` frame with a 32-character hex `id`,
+`platform` (`ios` or `android`), a platform push `token`, base64 `sealed`, and
+hexadecimal `replace` collapse identifier. The relay answers with `push_result`
+and the same ID: `sent`, `gone`, `limited`, `unavailable`, or `failed`. Invalid
+frames receive `invalid_frame`. The status endpoint lists configured platforms
+under `push`, in iOS then Android order. A computer sends these frames for each
+of its phones that has notifications switched on (#3534).
+
+Each worker permits at most 100 pending deliveries. Shared backend limits are
+20 per room and 300 per address block per ten-minute bucket. Deliveries time out
+after ten seconds; provider response waits do not block subsequent frames. The
+relay does not retain push addresses or sealed payloads; it counts outcomes.
+
+Relay operators can provide `KOLLAB_RELAY_APNS_KEY_FILE`,
+`KOLLAB_RELAY_APNS_KEY_ID`, and `KOLLAB_RELAY_APNS_TEAM_ID` for Apple, and
+`KOLLAB_RELAY_FCM_FILE` for Google. These name private signing key files and
+identifiers, not values to send to clients. With no keys the status list is empty.
+The Apple key must be P-256 and the Firebase service account must contain its RSA
+private key, project ID, client email and HTTPS token URI. An invalid configured
+file or missing Apple identifier prevents startup.

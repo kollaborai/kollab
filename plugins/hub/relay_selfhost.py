@@ -423,10 +423,13 @@ async def key_file(request: web.Request) -> web.Response:
 
 def build_app(settings: Settings, max_connections: int = MAX_CONNECTIONS_PER_NODE) -> web.Application:
     """The relay app plus the key file route on the same port."""
+    from .push_sender import load_config as load_push_config
+
     config = RelayConfig(
         origin=settings.origin,
         node_id=secrets.token_hex(16),
         dev_in_memory=True,
+        push=load_push_config(os.environ),
         bind=settings.bind,
         port=settings.port,
         trusted_proxies=frozenset(ipaddress.ip_address(proxy) for proxy in settings.trusted_proxies),

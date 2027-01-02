@@ -157,8 +157,9 @@ def test_workflow_runs_only_for_failed_main_ci_and_checks_out_the_default_branch
     assert job["permissions"] == {
         "contents": "read",
         "issues": "write",
-        "pull-requests": "read",
-        "actions": "read",
+        "pull-requests": "write",
+        "actions": "write",
+        "checks": "read",
     }
     checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}"

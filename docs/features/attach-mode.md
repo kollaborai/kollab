@@ -32,6 +32,8 @@ kollab --attach koordinator
 ```
 
 Detach with Ctrl+Z (daemon keeps running). Reattach anytime with --attach.
+The `--attach` option requires a non-empty agent identity; an empty value is
+rejected, including when using `kollab acp --attach`.
 
 ## Launch Flags
 
@@ -253,7 +255,7 @@ Common failure modes with grep-able error strings:
 "cannot connect to <identity>: Connection refused"
 - Daemon not running or socket path mismatch
 - Check ~/.kollab/hub/presence/ for agent presence files
-- Verify socket_dir exists: /tmp/kollabor-hub/
+- Verify the socket root exists: `/tmp/kollabor-hub-<uid>/` (or `/tmp/kollabor-hub-dev-<uid>/` in dev)
 
 "attach failed: unexpected response"
 - Daemon received attach request but didn't send attach_ack
@@ -269,7 +271,7 @@ Common failure modes with grep-able error strings:
 
 "Permission denied" on socket
 - Socket file has wrong permissions
-- Remove stale sockets: rm /tmp/kollabor-hub/sock_*
+- Check ownership and permissions of the socket root and its project directory
 
 "conversation_history identity changed"
 - Direct list assignment broke cached references

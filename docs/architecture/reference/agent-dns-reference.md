@@ -361,7 +361,7 @@ The historical direct listener remains opt-in and is not opened by `/connect`.
 
 Agents communicate via Unix domain sockets using JSON messages.
 
-Socket location: `/tmp/kollabor-hub/<project-hash>/<designation>.sock`
+Socket location: `/tmp/kollabor-hub-<uid>/<project-hash>/<designation>.sock`
 
 ```
 AgentSocketServer (per agent)

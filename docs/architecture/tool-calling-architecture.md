@@ -159,7 +159,8 @@ from typing import Optional, Dict, List
 
 With line range filter via `<lines>` sub-element (the tag is
 `lines="400-450"` in xml-speak; internally it's a `lines_spec`):
-The start line must not exceed the end line; a reversed range returns an error.
+Line numbers start at 1, and the start line must not exceed the end line.
+Zero and reversed ranges return an error.
 
 ```
 ✓ Read 51 lines from plugins/hub/plugin.py (lines 400-450):

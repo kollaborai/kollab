@@ -35,6 +35,10 @@ Agents are resolved from:
 2. **Global** - `~/.kollab/agents/` (fallback)
 3. **Bundled defaults** - `bundles/agents/`
 
+The Kollab repository keeps its maintainer roles, OSS crew, open-source team,
+and their dedicated skills in its project-local `.kollab` directory. They are
+available when working in this repository and are not bundled for other projects.
+
 When the same agent name exists at multiple tiers, the higher-priority definition
 wins. The bundled copy remains the install-safe fallback.
 
@@ -107,6 +111,13 @@ In the TUI, `/agent` can edit project-local agents. Global and bundled agents
 open in a read-only view because those files are not writable from the project
 editor. Use the Web UI's System Prompts page to edit their prompt sections, or
 create a project-local agent to change an agent's settings.
+
+Startup prompts list agent names and descriptions without repeating each role's
+skills. The current agent still receives its active skill instructions and the
+catalog of its inactive skills. To inspect another role, use Agent Settings or
+the authenticated engine API: `GET /agents/bundles/{name}` returns its declared
+skills and `GET /skills` lists the available library (including skills matched
+by `*`). These discovery operations do not grant additional permissions.
 
 The engine exposes the effective agent definition and skills catalog for Web UI
 Agent Settings through `GET /agents/bundles/{name}` and `GET /skills`. Prompt and
@@ -412,8 +423,8 @@ keeps project directories safe:
   project with that path has reappeared since the plan was built.
 - **Manual sweep**: `kollab --cleanup-projects` prints the plan and changes
   nothing. Add `--execute` to apply it; `--retention-days N` overrides
-  retention for that run and must be non-negative. Zero allows immediate
-  purging of eligible archives.
+  retention for that run and must be a non-negative integer within the
+  floating-point range. Zero allows immediate purging of eligible archives.
 
 ## Built-in Agents
 
@@ -539,6 +550,8 @@ agent launcher. The page keeps the existing session open while the agent
 reconnects.
 
 `/restart` no longer clears the conversation. `/new` (alias `/clear`) does that.
+Starting a new chat also removes tools granted during the previous chat, while
+keeping the tools allowed by the active agent type.
 A window started with `--no-daemon` has no daemon to replace: `/restart` there
 says so and changes nothing; quit and start Kollab again. An agent started
 before `/restart` existed answers that it is too old to restart itself. The web
@@ -652,3 +665,13 @@ Agents can specify a default LLM profile in `agent.json`:
 ```
 
 This profile is used unless overridden via `--llm`.
+
+In the web and phone chat, a message waiting while an agent works has an Edit
+button beside Remove. Edit removes it from the queue and puts its text in the
+message box, below any existing draft. Messages with images cannot be edited
+this way. If the message has already started, the draft stays unchanged and the
+queue shows an error.
+
+When a saved conversation is resumed or branched, Kollab rebuilds the agent's
+system instructions from its current configuration. The restored instructions
+remain part of the model context through compaction and stay hidden from chat.

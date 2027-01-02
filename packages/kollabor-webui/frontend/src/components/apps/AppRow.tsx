@@ -116,14 +116,26 @@ export function AppRowItem({
         </Button>
       );
     }
-    // Unavailable: the note says what is missing, on hover and focus.
+    if (row.get) {
+      return (
+        <Button asChild size="sm" variant="secondary">
+          <a href={row.get.url} target="_blank" rel="noopener noreferrer">
+            {row.get.label}
+          </a>
+        </Button>
+      );
+    }
+    // Unavailable: the note says what is missing, on hover and focus. A press opens the row, where a touch screen
+    // shows it too, so the button is not `disabled`: that takes no press and no focus.
     const add = (
       <Button
         type="button"
         size="sm"
         variant="secondary"
-        disabled
+        aria-disabled="true"
         aria-label={`Add ${row.label}`}
+        className="hover:bg-secondary opacity-50"
+        onClick={() => setOpen(true)}
       >
         Add
       </Button>
@@ -131,12 +143,7 @@ export function AppRowItem({
     if (!row.note) return add;
     return (
       <Tooltip>
-        <TooltipTrigger asChild>
-          {/* A disabled button takes no pointer or focus, so the tooltip sits on this wrapper. */}
-          <span tabIndex={0} className="inline-flex rounded-md">
-            {add}
-          </span>
-        </TooltipTrigger>
+        <TooltipTrigger asChild>{add}</TooltipTrigger>
         <TooltipContent>{row.note}</TooltipContent>
       </Tooltip>
     );

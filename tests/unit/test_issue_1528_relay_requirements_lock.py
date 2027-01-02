@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 
@@ -21,6 +22,8 @@ def test_relay_lock_pins_python_312_conditional_dependencies():
 
     assert len(matches) == 1
     index = matches[0]
-    assert "; python_full_version < '3.13'" in lines[index]
+    # The bound moves with the packages that need it. Python 3.12, which the relay runs on, has to stay below it.
+    bound = re.search(r"; python_full_version < '3\.(\d+)'", lines[index])
+    assert bound and int(bound[1]) > 12
     assert lines[index + 1].startswith("    --hash=sha256:")
     assert lines[index + 2].startswith("    --hash=sha256:")

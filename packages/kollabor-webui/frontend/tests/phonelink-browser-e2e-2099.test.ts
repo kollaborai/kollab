@@ -46,7 +46,7 @@ test("PhoneLink browser proof starts its harness with the PYTHON override", () =
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
-}, 30_000);
+});
 
 test("PhoneLink browser proof loads Playwright after harness readiness", () => {
   const proof = readFileSync(path.join(testDirectory, "phonelink-browser-e2e.mjs"), "utf8");

@@ -36,13 +36,17 @@ def _isolate_home(monkeypatch):
     home = Path("/tmp") / f"kollab-engsurv-home-{secrets.token_hex(6)}"
     home.mkdir(mode=0o700)
     monkeypatch.setenv("HOME", str(home))
+    # A source checkout always runs on the dev channel (#1447), so its sockets are in the dev folder.
+    monkeypatch.setenv("KOLLAB_RUNTIME_CHANNEL", "dev")
     return home
 
 
 async def _wait_for_socket(home: Path, timeout: float = 60.0) -> Path:
     """Wait for the spawned daemon's hub socket to appear."""
     deadline = time.monotonic() + timeout
-    socket_root = Path("/tmp/kollabor-hub")
+    from kollabor_config.hub_paths import hub_socket_root
+
+    socket_root = hub_socket_root()
     while time.monotonic() < deadline:
         for sock in socket_root.rglob("*.sock"):
             # Fresh socket file for this isolated HOME run
@@ -66,7 +70,7 @@ async def _wait_until_gone(pid: int, timeout: float) -> bool:
 def _agents_under(home: Path) -> list[int]:
     """Kollab processes running with this test's HOME (the detached agent and its fork)."""
     out = subprocess.run(
-        ["/bin/ps", "-E", "-axww", "-o", "pid=,command="], capture_output=True, text=True
+        ["/bin/ps", "axeww", "-o", "pid=,command="], capture_output=True, text=True
     ).stdout
     return [
         int(line.split(None, 1)[0])

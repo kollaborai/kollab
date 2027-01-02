@@ -14,7 +14,7 @@ test("voice mute behavior has an explicit workflow inventory disposition", async
   const workflow = inventory.workflows.find((item) => item.name === "Voice and PhoneLink");
 
   assert.ok(workflow, "voice mode needs its own workflow entry");
-  for (const control of ["Mute microphone", "Unmute microphone"]) {
+  for (const control of ["Mute", "Unmute"]) {
     assert.ok(workflow.controls.includes(control), `${control} needs a coverage status`);
   }
   for (const state of [

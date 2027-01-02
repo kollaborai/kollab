@@ -20,8 +20,8 @@ test.each([
   ["a right sheet", "src/components/ui/sheet.tsx", /side === "right" &&\s*"safe-top /],
   ["a left sheet", "src/components/ui/sheet.tsx", /side === "left" &&\s*"safe-top /],
   ["a centered dialog", "src/components/ui/dialog.tsx", /"fixed top-\[50%\][^"]* max-h-\[calc\(100dvh-2\*var\(--safe-top\)\)\] /],
-  ["the full-screen product preview", "src/components/learn/LearnPage.tsx", /className="safe-top inset-0 top-0 /],
-  ["the image viewer", "src/components/media/media-view.tsx", /className="safe-top fixed inset-0 /],
+  ["the full-screen product preview", "src/components/learn/LearnPage.tsx", /className="safe-top [^"]*inset-0 top-0 /],
+  ["the image viewer", "src/components/media/media-view.tsx", /className="safe-top safe-left safe-right fixed inset-0 /],
 ])("%s starts below the iPhone status bar", (_surface, file, pattern) => {
   expect(read(file)).toMatch(pattern);
 });

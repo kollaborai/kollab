@@ -25,8 +25,16 @@ slash command.
 A CLI tool that needs a login (`gh auth login`, `vercel login`) tells you the
 command to run in your own terminal after it installs.
 
-A skill that drives a CLI tool installs the tool first: Add on the OfficeCLI
-Word, Excel or PowerPoint skill installs OfficeCLI, then the skill.
+An app that needs a program you do not have installs that program first, when
+Kollab can. Add on the OfficeCLI Word, Excel or PowerPoint skill installs
+OfficeCLI, then the skill. Add on an MCP server that runs with `npx` or `uvx`
+installs Node.js or uv first, on a computer with Homebrew (uv also with pipx).
+
+When Kollab cannot install it, the app says which program is not installed on
+this computer. Docker and Node.js have installers of their own, so the button
+reads **Get Docker** or **Get Node.js** and opens the download page; the row
+changes to **Add** when you come back to Kollab. For any other program **Add**
+is greyed out: press it to open the row and read the reason.
 
 A mascot shows up in Agent Settings → Appearance as soon as Add finishes (no
 restart). Add checks every file with the engine's mascot validator first; a
@@ -102,3 +110,8 @@ Put extra entries in `~/.kollab/apps.json` with the same shape as the bundled
 catalog (`bundles/data/apps.json`, schema in `docs/specs/apps-marketplace.md`).
 An entry with the same kind and id replaces the bundled one. Check it with
 `python scripts/validate_apps.py`.
+
+The runtime also provides a private, checksum-verified Node.js installer for
+future integration. It stores the pinned release in Kollab's local data directory
+without changing PATH or shell configuration. Existing Node.js installations
+remain preferred. The installer is not yet connected to the Apps screen.

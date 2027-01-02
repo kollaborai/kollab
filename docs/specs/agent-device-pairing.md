@@ -124,7 +124,9 @@ upgrade window to protect. Hashing a six-digit PIN and using it directly as an
 encryption key is not acceptable.
 The service stores bounded, expiring encrypted enrollment records, with atomic
 redemption across workers/hosts, connection/source limits and admission
-quotas. Codes are never reusable membership credentials.
+quotas. The single-worker in-memory relay expires admission buckets as their
+windows end, without scanning all live buckets on each request; its existing
+per-scope limits still apply. Codes are never reusable membership credentials.
 
 ### Provisioned configuration and tokens
 
@@ -268,3 +270,8 @@ directory.revalidate(principal)
 ```
 
 `verify_pairing_proof(...)` is a pure validator for the public proof-submission route; it has no approval side effect. The module does not implement authenticated transport, encrypted peer sessions, forwarding, offline queues, NAT traversal, DHT or other decentralized discovery, private roster HTTP endpoints, or automatic membership/revocation propagation. Those remain separate contracts and must not be inferred from successful local pairing tests.
+
+A coordinator issuing a code uses the local private directory's existing owner
+key, even when another agent originally created that directory. If that key is
+no longer available, the old directory is set aside before a new one is created.
+If the directory cannot be opened, Connect shows a reason instead of a code.
