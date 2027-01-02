@@ -43,6 +43,8 @@ connections. A custom endpoint can have no matching logo.
 
 ## Agent Settings
 
+The Session connection card shows when the selected agent's background process started in local time and its elapsed lifetime. The duration updates while the card is open; refresh loads the latest daemon state, including for agents on other devices. When the start cannot be determined, the card says so.
+
 The scope switch is at the top of the Settings menu. **Agent Settings** has Appearance and Session for one agent. Agent Settings opens on Session from an agent row or a live agent's gem. Session is the first area. Edits go to the agent it was opened for, even while another chat is active.
 
 The black Top Hat has a light rim around its crown and band so its shape stays visible against dark backgrounds.

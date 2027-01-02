@@ -306,6 +306,8 @@ class LocalStateService(StateService):
         self._agent_manager = agent_manager
         self._event_bus = event_bus
         self._started_at = started_at if started_at is not None else _time.monotonic()
+        # Monotonic time stands still while the computer sleeps, so the uptime also counts by the wall clock (#2790).
+        self._started_wall_at = _time.time() - (_time.monotonic() - self._started_at)
         # Cached git branch: (value, monotonic_timestamp). The widget path
         # is sync and will call this many times per second, so we fork
         # git at most once per cache_ttl seconds.
@@ -1543,7 +1545,11 @@ class LocalStateService(StateService):
         except Exception:
             daemon_pid = 0
         try:
-            uptime = float(_time.monotonic() - self._started_at)
+            uptime = float(max(
+                _time.monotonic() - self._started_at,
+                _time.time() - self._started_wall_at,
+                0.0,
+            ))
         except Exception:
             uptime = 0.0
 
