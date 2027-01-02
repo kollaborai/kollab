@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_CORE_PATH ?? "playwright-core");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(here, "../..");
-const screenshotDir = "/tmp/kollab-3902-provider-proof";
+const screenshotDir = process.argv[2] ?? "/tmp/kollab-3902-provider-proof";
 const executablePath = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const vite = await createServer({
   root: frontendRoot,
