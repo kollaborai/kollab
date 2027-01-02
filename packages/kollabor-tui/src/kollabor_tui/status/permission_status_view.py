@@ -158,6 +158,12 @@ class PermissionStatusView:
         # Tool description line
         tool_line = self._get_tool_description()
         content_lines.append(tool_line)
+        if self._details.get("tool_type") == "project_hooks":
+            # Every command, each on its own line: a long one never hides the next.
+            content_lines.extend(
+                f"  {command}" if len(command) <= width - 6 else f"  {command[: width - 9]}..."
+                for command in str(self._details.get("command") or "").splitlines()
+            )
         acp_options = self._details.get("acp_options") or ()
         vendor_offered = any(
             isinstance(option, dict)
@@ -262,6 +268,9 @@ class PermissionStatusView:
             if not server or not tool:
                 return f"MCP({tool or server or 'unknown'})"
             return f"MCP({server}/{tool})"
+
+        elif tool_type == "project_hooks":
+            return str(self._details.get("tool_name"))
 
         # Fallback for unknown tool types - use tool_type as last resort
         tool_name = self._details.get("tool_name") or self._details.get("name")

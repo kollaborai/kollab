@@ -141,7 +141,7 @@ POSTPROCESSING > DISPLAY). plugins layer on without touching core.
 ~/.kollab/agents/              global agent bundles
 .kollab/agents/                local agent bundles (override global)
 ~/.kollab/hooks.json           global JSON hooks
-.kollab/hooks.json             project JSON hooks (appended after global)
+.kollab/hooks.json             project JSON hooks (appended after global; run once the person allowed them)
 ~/.kollab/mcp/mcp_settings.json   MCP server config
 ~/.kollab/pricing.json         user pricing overrides (merged after bundled defaults)
 ~/.kollab/projects/<encoded-path>/    per-project conversations + logs
