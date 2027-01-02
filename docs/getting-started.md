@@ -186,6 +186,10 @@ Use a custom system prompt file:
 kollab --system-prompt my-prompt.md
 ```
 
+Bare filenames also search the local and global default-agent directories, with
+an optional `.md` extension. Paths containing a directory are resolved as given;
+if the file is missing, Kollab reports a prompt load failure.
+
 System prompt files support dynamic content via `<trender>` tags:
 
 ```markdown

@@ -20,7 +20,7 @@ Peer-to-peer agent mesh with persistent identity.
 - `messaging_bridge.py` - Telegram bridge: long-poll inbox + send. It runs on `plugins.hub.bridge_target_agent` (empty = coordinator), like the email watcher (`_runs_inbox`), so a chat message wakes that agent and its replies go back through its own bridge; a bridge turned on in another agent (`/hub bridge enable`) sends what it receives on with `_route_message`. A reply to a bridge message goes out whole (`_answers_bridge_message`), anything else is mirrored cut to 500 chars (`_bridge_forward`). `tests/tmux/lib/fake_telegram.py` is a local Bot API for specs
 - `voice_transcription.py` - Telegram CLI transcription owner on Linux: a standalone child subreaper, launched with `python3`, owns one private artifact directory and waits for kernel-confirmed child exhaustion before reading output or deleting files. Cancellation and timeout kill and reap adopted descendants, including detached writers. It requires `/proc`. Other platforms do not use it: `messaging_bridge.py` `_transcribe_unsupervised` runs `whisper` directly, kills and reaps only that process, and removes its private directory after it exits. A missing `whisper` makes the owner exit 127, which the bridge names in the log. Do not replace the Linux ownership with pipe EOF or sampled process trees.
 - `email_bridge.py` - Email wake: IMAP IDLE (stdlib) on one inbox, read-only with `BODY.PEEK`; mail that arrives after start becomes a direct hub message that wakes `plugins.hub.email_target_agent` (empty = coordinator). That agent runs the watcher itself (`_email_inbox_loop`, `_runs_email_watch`); it shares `_run_bridge_inbox` and `BridgePollLock` with the Telegram bridge. Guide `docs/guides/email-wake-setup.md`
-- `network_attach.py` - Open an agent on another device of the network as a full chat: its own socket over the sealed device channel. The device running it decides by its trust, as for messages (`RelayAgentBridge.attach_target`: `open` every member device, `agents` only the agents that device may message, `manual` none); the engine opens `agent@device` session ids through it (`kollabor_engine/remote_attach.py`)
+- `network_attach.py` - Open an agent on another device of the network as a full chat: its own socket over the sealed device channel. The device running it decides by its trust, as for messages (`RelayAgentBridge.attach_target`: `open` every member device, `agents` only the agents that device may message, `manual` none); the engine opens `agent@device` session ids through it (`kollabor_engine/remote_attach.py`). With `attach_voice` the channel leads to the other computer's voice service instead of an agent (`RelayAgentBridge.voice_target`, trust `open` only): that computer hears and speaks for a talk here (`kollabor_engine/voice_computers.py`, spec `docs/specs/issue-904-voice-runs-on.md`)
 - `login_sync.py`, `login_sync_service.py` - The shared ChatGPT login: `login_sync.py` holds the rules without I/O (which record wins, the list a login travels to, the refresh window), `login_sync_service.py` runs them over the sealed device channel. Only a person puts a device on the list (`/connect share`, or `s` on a join request); exactly one device refreshes. Only the first network a computer joined has it. Spec `docs/specs/agent-network-simple-flow.md` section 9; live proof `tests/live/m5`
 - `vault.py` - Three-tier persistent memory (stream, working, crystallized)
 - `crystal_store.py` - Structured crystal entries with IDs, keywords, dedup, nudge retrieval
@@ -32,7 +32,7 @@ Peer-to-peer agent mesh with persistent identity.
 
 **Key concepts:**
 - Agents auto-discover via presence files in `~/.kollab/hub/presence/`
-- Presence carries the running tool (`current_tool`: bare name and type, never its arguments), kept from the display tap's `tool_start`/`tool_result`/`turn_complete` (`HubPlugin._follow_tool`, the tap's `on_event`) and dropped at idle. The engine's `GET /agents` `live` rows pass it on, so every web UI sidebar gem acts out its agent's tool with no chat open; the open chat's gem reads its session's event stream instead. Agents on other computers carry state and tool in their device's relay directory rows (`LocalAgentDirectory.publishable_agents` -> `remote_agents` -> `network_status` -> the engine's network rows). Each device reads its peers every 15 s, and every 3 s a peer whose agent is at work (`RelayAgentBridge._busy_peers`), so a remote gem picks up work up to 15 s late and then follows its tools within ~3 s
+- Presence carries the running tool (`current_tool`: bare name and type, never its arguments), kept from the display tap's `tool_start`/`tool_result`/`turn_complete` (`HubPlugin._follow_tool`, the tap's `on_event`) and dropped at idle. The engine's `GET /agents` `live` rows pass it on, so every web UI sidebar gem acts out its agent's tool with no chat open; the open chat's gem reads its session's event stream instead. Agents on other computers carry state and tool in their device's relay directory rows (`LocalAgentDirectory.publishable_agents` -> `remote_agents` -> `network_status` -> the engine's network rows). Each device reads its peers every 15 s, every 3 s a peer whose agent is at work, and at once a peer whose connection has just come back (`RelayAgentBridge._busy_peers`), so a remote gem picks up work up to 15 s late and then follows its tools within ~3 s
 - First agent becomes coordinator via `flock()` on `hub.lock`
 - Designations come from the folder's roster (`plugins.hub.roster`, default `gems`: lapis, peridot, ruby with color castes); a persona is a name, look, agent bundle, role and prompt, and `kollab --as [roster/]name` takes one from any roster. Teams are reporting chains of personas; the engine serves `GET /rosters`, `GET /teams`, `POST /teams/{name}/launch`
 - Web roster and team views name the bundle using its `display_name` from the selected folder's `/agents/bundles` response, with an ID-derived fallback. Persona names and launch IDs stay distinct from the bundle title.
@@ -125,6 +125,24 @@ agents its caller started. On POSIX, the hub folder defaults to
 runtime), keyed by `KOLLAB_PROJECT_ROOT` or the git root. Set
 `KOLLAB_HUB_SOCKET_ROOT` to a private root for an isolated test stack; use a
 scratch HOME too, since discovery also checks older presence records there.
+
+**Knocks: contacts, guests and held messages** (#3071, #3073, #3074):
+
+- A contact is a peer in the relay state's `links`. `peer_trust` holds its level: `open` (Always Allow),
+  `agents` (Allow Some Agents, the default) or `ask` (Ask Me). Read it through
+  `relay_agent.effective_trust`; a network set to `manual` wins over every contact's level.
+- Always Allow covers messages only. A contact never opens an agent, approves a tool or changes a setting.
+- `ask` stores the message as a `held` row in `tasks` until the owner accepts or declines it or its
+  deadline passes. An answer to a message this device's own agent sent is not held
+  (`_answers_request` checks `reply_to`, the thread and a count).
+- A guest (Let In Once) is bound like a contact and also has a row in `guests` naming its one agent and
+  its end, one hour later (`GUEST_SECONDS`). Code that widens access checks for a guest first.
+- Recent reads the last day of contact messages from `tasks` and `contact_refusals`, cut to
+  `RECENT_CHARS`; the `message` knock action returns one row's full text. `contact_messages` keeps each
+  message's device name, so a removed contact's rows stay until they are a day old.
+- Every surface goes through `hub_knocks` and its actions (`KNOCK_ACTIONS`). An answer key other than
+  `text`, `snapshot`, `summary` or `message` is dropped on the way (`kollabor/state/remote.py`).
+- An agent started with `KOLLAB_HUB_SOLO=1` has no knocks, so a test stack for them must not set it.
 
 **Starting/stopping agents:**
 ```bash

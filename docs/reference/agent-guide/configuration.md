@@ -20,6 +20,8 @@ loading configuration services or preparing provider sessions.
 
 ## Configuration System
 
+Invalid saved provider timeouts use the provider default, and invalid active profile selections are ignored. Invalid MCP server entries are omitted from the server list. Each case is logged; saving another MCP server preserves the invalid entry for correction.
+
 ACP profiles may set `session_mode` to an advertised adapter mode to override the Approval Mode mapping; full access requires an explicit choice.
 
 **Dot notation:** `config.get("kollabor.llm.enable_streaming", False)`

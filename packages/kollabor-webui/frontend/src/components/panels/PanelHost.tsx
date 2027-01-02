@@ -77,7 +77,9 @@ import { PhoneLinkPanel } from "./PhoneLinkPanel";
 import { BiometricSettingsPanel } from "./BiometricSettings";
 import { NotificationSettingsPanel } from "./NotificationSettings";
 import { CronJobsPanel } from "./CronJobsPanel";
+import type { VoiceFace } from "./VoiceSetupPage";
 import { WizardSteps, wizardValues } from "./WizardSteps";
+import { useVoiceSetup } from "@/voice/setup-ring";
 import {
   PANEL_NAME,
   SETTINGS_TABS,
@@ -95,6 +97,8 @@ const AgentAppearance = lazy(() =>
   import("@/components/gems/GemStudio").then((module) => ({ default: module.AgentAppearance })),
 );
 const Providers = lazy(() => import("./Providers").then((module) => ({ default: module.Providers })));
+const VoiceSetupPage = lazy(() => import("./VoiceSetupPage"));
+const VoiceSettingsPage = lazy(() => import("./VoiceSettingsPage"));
 
 const SETTINGS_ICONS: Record<SettingsIconKey, ElementType<{ className?: string }>> = {
   "agent-types": UserTagFilled,
@@ -265,6 +269,7 @@ export function PanelHost({
   appearance,
   onOpenStudio,
   hub,
+  face,
 }: {
   api: EngineApi;
   session: Session;
@@ -293,6 +298,8 @@ export function PanelHost({
   appearance?: { agents: readonly AgentPoolEntry[]; focus: StudioFocus; onOpenStudio?: () => void };
   onOpenStudio?: () => void;
   hub?: { on: boolean | null; set: (enabled: boolean) => Promise<void> };
+  /** Who shows how a voice sounds. */
+  face?: VoiceFace;
 }) {
   const isMobile = useIsMobile();
   const sessionId = session.session_id;
@@ -430,12 +437,20 @@ export function PanelHost({
     [api, sessionId, patchTab],
   );
 
+  // Voice is about the computer behind this page, whichever chat is open (#3638). It shows its first setup until that is
+  // done and closed (#2976), or why no computer hears and speaks for this one. Runs On lies behind it (#904).
+  const voice = useVoiceSetup();
+  const voiceSetup = voice.setup;
+  const hasVoice = !!voice.status;
+  const setsUpVoice = !voice.runsOn && (voice.page || voice.status?.state !== "ready");
+  useEffect(() => (tab === "voice" ? () => voiceSetup?.leaveComputers() : undefined), [tab, voiceSetup]);
+
   // Fetch a tab the first time it is shown.
   useEffect(() => {
-    if (open && isDaemonPanel(tab) && tabs[tab].status === "idle") {
+    if (open && isDaemonPanel(tab) && !(tab === "voice" && hasVoice) && tabs[tab].status === "idle") {
       void loadRoot(tab);
     }
-  }, [open, tab, tabs, loadRoot]);
+  }, [open, tab, tabs, loadRoot, hasVoice]);
 
   // Closing drops everything: drafts, join codes, polls, in-flight answers.
   useEffect(() => {
@@ -1082,6 +1097,7 @@ export function PanelHost({
       : item.id !== "session" && (
         sessionId ||
         sessionlessTabs(!!session.workspace).includes(item.id) ||
+        (item.id === "voice" && hasVoice) ||
         (storePhoneApp && !session.device && item.id === "phonelink")
       ),
   ).map((item) => ({
@@ -1106,6 +1122,11 @@ export function PanelHost({
     <BiometricSettingsPanel />
   ) : selectedAppArea === "agent-types" ? (
     <AgentTypes readOnly={remoteReadOnly} api={settingsApi} workspace={session.workspace ?? ""} />
+  ) : selectedAppArea === "voice" && hasVoice ? (
+    <Suspense fallback={null}>
+      {setsUpVoice ? <VoiceSetupPage face={face} onClose={() => handleOpenChange(false)} />
+        : <VoiceSettingsPage api={engineApi} runsOn={voice.runsOn} onNetwork={() => changeTab("network")} onProviders={session.device ? null : () => changeTab("providers")} />}
+    </Suspense>
   ) : selectedAppArea === "providers" ? (
     <Suspense fallback={null}><Providers api={api} remote={!!session.device} readOnly={remoteReadOnly} onProfilesChanged={onProfilesChanged} addProviderRequest={!session.device && intent?.action === "add_provider" ? intent.nonce : undefined} /></Suspense>
   ) : selectedAppArea === "prompts" ? (
@@ -1128,13 +1149,16 @@ export function PanelHost({
       {panelBody()}
     </div>
   );
+  // These two are about this computer, also while the settings are another computer's.
+  const aboutHere = selectedAppArea === "sidebar" || (selectedAppArea === "voice" && hasVoice);
   const body = mode === "agent" ? agentContent : (
     <SettingsShell areas={appAreas} selected={selectedAppArea} onSelect={(next) => changeTab(next)} jump={settingsJump}
+      page={selectedAppArea === "voice" && voice.runsOn ? { title: "Runs On", onBack: () => voiceSetup?.leaveComputers() } : null}
       title={<DialogTitle className="text-[15px] leading-none font-semibold">Settings</DialogTitle>}
       scope={scope}
-      caption={session.device && selectedAppArea !== "sidebar" ? <DialogDescription>On {session.device}</DialogDescription> : undefined}>
+      caption={session.device && !aboutHere ? <DialogDescription>On {session.device}</DialogDescription> : undefined}>
       <div role="tabpanel" aria-label={selectedAppAreaLabel} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {deviceAccessMessage && selectedAppArea !== "sidebar"
+        {deviceAccessMessage && !aboutHere
           ? <p role="status" className="text-muted-foreground px-4 pb-2 text-sm sm:px-6">{deviceAccessMessage}</p> : null}
         {appContent}
       </div>

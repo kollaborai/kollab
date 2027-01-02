@@ -49,8 +49,6 @@ export type VoiceStopReason = "user" | "session_switch" | "disconnect" | "shutdo
 export type VoiceEventName =
   | "voice.state"
   | "voice.transcript"
-  | "voice.tool"
-  | "voice.permission"
   | "voice.metrics"
   | "voice.error"
   | "voice.cursor_reset";

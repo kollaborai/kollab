@@ -1838,9 +1838,11 @@ class FileOperationsExecutor:
             content = "\n".join(selected_lines)
             line_count = len(selected_lines)
 
-            # Calculate 1-indexed display range
-            display_start = start_line + 1
-            display_end = start_line + line_count
+            # An empty page has no line range to display.
+            display_range = (
+                f" (lines {start_line + 1}-{start_line + line_count})"
+                if line_count else ""
+            )
 
             content, note = self._cap_read_output(
                 content,
@@ -1853,8 +1855,8 @@ class FileOperationsExecutor:
                 "success": True,
                 "file_read_complete": False,
                 "output": (
-                    f"✓ Read {line_count} lines from {filepath} "
-                    f"(lines {display_start}-{display_end}):\n\n{content}{note}"
+                    f"✓ Read {line_count} lines from {filepath}"
+                    f"{display_range}:\n\n{content}{note}"
                 ),
             }
             if self._last_tool_output_path:
@@ -1869,11 +1871,14 @@ class FileOperationsExecutor:
                     start_str, end_str = lines_spec.split("-")
                     start_line = int(start_str.strip()) - 1  # Convert to 0-indexed
                     end_line = int(end_str.strip())
-                    if start_line + 1 > end_line:
-                        raise ValueError("start line must not exceed end line")
                 else:
                     start_line = int(lines_spec.strip()) - 1
                     end_line = start_line + 1
+
+                if start_line < 0 or end_line < 1:
+                    raise ValueError("line numbers must be at least 1")
+                if start_line + 1 > end_line:
+                    raise ValueError("start line must not exceed end line")
 
                 selected_lines = all_lines[start_line:end_line]
                 content = "\n".join(selected_lines)

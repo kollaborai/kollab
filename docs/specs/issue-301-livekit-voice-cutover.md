@@ -71,17 +71,9 @@ them, and no voice screen shows classifier controls, status or decisions.
   One a chat is using is left alone: with the runtime prepared the new room
   speaks through it as it is, and without it the start says voice is on in
   another chat.
-- A reply stream that breaks mid-turn ends the turn on both sides: the worker
-  reports `turn_incomplete` (retryable), and a fault in the Engine's stream
-  still cancels the session turn (only that turn, as a talk-over does) and
-  revokes its admission.
-- A voice turn's reply stream takes only events stamped with its id
-  (`request_id`). A hub wake or a typed turn that runs while the voice turn
-  waits in the queue streams to every subscriber with no id, and was said as
-  the voice reply. A voice batch that fails closed (merged with typed input, or
-  cutting off an unfinished voice turn) keeps the id of the voice turn its
-  reply belongs to: no tool runs, but the reply is said and the stream ends. A
-  reply shown without the id (an ACP agent's) is said at `turn_complete`.
+- What the agent says comes out of one stream per room, not one per turn (#3506,
+  `docs/specs/issue-3506-talk-to-the-agent.md`): only lines it says with its speak
+  tool are spoken, whichever turn they come from.
 - Turn ids are canonical UUIDs. Thinking runs at the lowest level the model
   takes (`kollabor/llm/voice_turn.py`); the user's provider, key and model stay.
 - Voice turns run through the same guarded turn path as typed ones, so the
@@ -104,47 +96,23 @@ them, and no voice screen shows classifier controls, status or decisions.
 
 ## Talk-over
 
-- 0.5 s of voice pauses the reply. Words cancel it and become the next turn; a
+- 0.5 s of voice pauses the agent's line. Words cancel it and go to the agent; a
   cough (no words within 2 s) resumes it.
-- The talked-over reply keeps only the part that was played, marked
-  interrupted: the worker posts `turns/{id}/interrupted`, the Engine calls
-  `state.voice_interrupted_reply`. Turn mutations on an attached socket,
-  including `state.send_message`, `state.send_message_batch`,
-  `state.cancel_current_request`, `state.voice_interrupted_reply`, ACP submit
-  and cancel, and interactive input, stay FIFO. Independent RPCs such as state
-  reads run concurrently, so no unrelated handler waits on a turn: a cut whose
-  turn still has a round to run is
-  queued on it (`QueueProcessor.after_turn`), answered at once, and lands under
-  the turn lock as soon as no round of that turn is left, always before the next
-  model call. A cut that lands late publishes `voice_reply_cut` and open windows
-  reload.
-- The worker posts each cut on its own, apart from its states and metrics. The
-  next turn waits, bounded at 5 s, for the talked-over reply's handle to finish
-  and for its cut to be answered (the Engine answers once the daemon has it), and
-  never for an event. LiveKit starts the next reply only after it has interrupted
-  the current one, except in the few loop turns between a talked-over reply's
-  generation ending and its handle finishing; the wait covers those.
-- The cut rewrites the conversation log off the event loop, under the logger's
-  append lock (on the loop it held the daemon 15 ms at 1.6 MB, ~0.1 s at 11 MB,
-  ~0.7 s at 67 MB). An append whose parent the cut dropped threads under that
-  record's parent. Records written past the logger while it runs (compaction's
-  checkpoint and summary records) are copied into the new file at the swap.
-- A cut still queued when `/resume` or a new session swaps the conversation is
-  dropped: its turn is not in the new one.
-- A talk-over or a Stop while a tool waits for approval ends the turn at once,
-  so the cut lands before the next turn, and leaves the prompt open
-  (`PermissionManager.park_confirmations`, called from
+- A talk-over stops the talking, not the work (#3506). The worker reports the line up
+  to where the user heard it and what they missed (`heard`, `missed` on the turn), and
+  the agent reads it with the user's words. Nothing in the history is rewritten.
+- Turn mutations on an attached socket, including `state.send_message`,
+  `state.send_message_batch`, `state.cancel_current_request`, ACP submit and cancel,
+  and interactive input, stay FIFO. Independent RPCs such as state reads run
+  concurrently, so no unrelated handler waits on a turn.
+- A Stop while a tool waits for approval ends the turn at once and leaves the prompt
+  open (`PermissionManager.park_confirmations`, called from
   `LLMService.cancel_current_request`; see "Approvals by voice"). ACP's Stop
-  answers its prompts cancelled (`cancel_confirmations`).
-- A Stop or a talk-over ends the voice turn's grant with it
-  (`QueueProcessor._drain_queue`): the next turn, spoken or typed, runs on its own,
-  so its tools run and a talk-over can cut its reply. Input that cuts in while a
+  answers its prompts cancelled (`cancel_confirmations`). A spoken "stop" is such a
+  Stop.
+- A Stop ends the voice turn's grant with it (`QueueProcessor._drain_queue`): the next
+  turn, spoken or typed, runs on its own, so its tools run. Input that cuts in while a
   voice turn still has a round to run gets no grant (fail closed).
-- Known limits, accepted for 0.18: a daemon that dies with a cut still queued
-  loses it (the history and the log keep the uncut reply), and a typed message
-  that reaches the daemon in the moment between a talk-over and its cut (the
-  worker's post and the Engine's call, right after the audio stops) goes to the
-  model before the cut, which lands after that round.
 
 ## Approvals by voice
 
@@ -168,14 +136,15 @@ runs it.
   asks open when its chain ends (`QueueProcessor.is_processing` falling,
   `YesApprovals.on_reply_done`); a message sent before then answers none of
   them, a reply that asks nothing leaves nothing to answer, and any other
-  message is a normal turn that drops them (a parked card stays open). A voice
+  message is a normal turn that drops them (a parked card stays open). An ask the
+  agent says with its speak tool is open from that line on
+  (`YesApprovals.asked_aloud`), so a yes need not wait for the end of the turn. A voice
   ask stops counting after 5 minutes (`ASK_OPEN_SECONDS`), with nothing said. A
   later ask replaces them, and `/resume` or a new chat drops them.
 - Words said over the agent never count. The worker marks a turn whose speech
-  started while the agent was thinking or speaking (`talk_over` on the turn,
+  started while the agent was speaking (`talk_over` on the turn,
   `voice_talk_over` in its context), also in the AEC warm-up, when LiveKit lets
-  the reply play on; a talk-over's cut (`record_interrupted_voice_reply`,
-  `YesApprovals.reply_cut`) drops what the cut reply asked.
+  the line play on.
 - Only the user's own words count. `process_user_input` is the human entry
   (terminal, web UI, voice); hub and relay messages, steering and the model's
   own text never answer. A native hub message wakes the agent through

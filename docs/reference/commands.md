@@ -256,6 +256,7 @@ Shown in the palette and in `/connect help`:
 /connect status                    network, this device, contact route, online agents
 /connect name <name>               name this device
 /connect trust open|agents|manual  trust level for this network
+/connect trust <device> <level>    who sees a contact's messages first: open, agents or ask
 /connect knock <route> "text"      ring a stranger's contact route; redials for an hour
 /connect knocks [everyone|contacts|nobody]  the knock screen, or set who may knock [for 30m|2h|1d]
 /connect expect <route>            put a route on the contact list; its first knock is accepted
@@ -395,7 +396,7 @@ dropped. The sender retries unanswered knocks on its normal redial schedule.
  Knocks
  ringing        > 1. ana-laptop   device ID 1234…5678   4:51
                      "Ana from Acme. Can your ops agent review a config?"
-                     [a]ccept [r]eject [b]lock
+                     [a]ccept [r]eject [b]lock [o] let in once
  missed         0 of 20
  blocked        0
  contacts       0
@@ -406,11 +407,22 @@ Up/down select a row; the selected row prints its keys. `a` accepts: that
 device becomes a peer with `agents` trust and nothing allowed until `/connect
 allow ana-laptop <agent>`; it is never `open`. A device name already on the
 network fails the accept and the knock keeps ringing. `r` rejects (and mutes
-that route for an hour), `b` blocks it. Only an accept is ever answered: a
+that route for an hour), `b` blocks it. `o` lets the device message the agent
+you are in for one hour without saving it; it then shows under `let in once`,
+where `e` ends it now. Only an accept is ever answered: a
 refused knock rings out on the stranger's side like an unanswered one, and every
 outcome but accept reads `unavailable` there. The stranger's device redials
 after 1, 2, 4, 8 and 15 minutes, then every 15, for an hour
 (`plugins.hub.knock_redial_minutes`; `[s]` on its own knock screen stops it).
+
+`/connect trust <device> open|agents|ask` sets who sees a contact's messages
+first (a contact is a device whose knock you accepted): `open` lets it message
+any of your agents, `agents` only the ones you allowed, `ask` holds each message
+for you. None of them lets it open an agent, approve a tool or change a setting,
+and a network on `manual` overrides `open`. Held messages show under `waiting`:
+`a` sends one to its agent, `d` declines it. Each contact can have 20 waiting,
+one that nobody answers ends at the sender's deadline (10 minutes), and the
+sender is told neither. Answers to a request your own agent sent are not held.
 
 A knock that rings out lands under `missed` (20 at most,
 `plugins.hub.knock_missed_limit`; a full list turns new knocks away): `k` knocks
@@ -428,7 +440,7 @@ knocking device's when the accept reaches it (it knocks through its own
 directory only).
 Once linked, the stranger's agents see and can message only the agents you
 `/connect allow`, and the allowed agents can answer the agent that knocked. It
-appears in your roster as `agent@device`, with `trust agents` next to it in
+appears in your roster as `agent@device`, with its trust next to it in
 `/connect status`. `/connect deny <device> [agent]` refuses at once;
 `/connect revoke <device>` also removes the link at the directory. A directory
 that cannot carry knocks answers `connect: <domain> needs an update to carry

@@ -118,6 +118,11 @@ addressed as `agent@device`, under the same trust and hub rules.
   human answer. No device opens its agents. This is the Codex model, kept for
   people who want it.
 
+A **contact** (a device whose knock was accepted) also has a level of its own
+(#3071): `agents` (the start), `open` (it may message every agent) or `ask`
+(each message waits for the owner). It is about messages only: a contact never
+opens an agent, at any level. A network on `manual` overrides a contact's `open`.
+
 **Members.** Every device on a network approves every other. A join by code
 approves only the pair, so devices tell each other: each sends the members it
 approved a signed list of the devices a person on it accepted (by code, or by
@@ -604,6 +609,11 @@ back through the task envelope; a remote question waits for the human's
 apart from the numbers, and it is only reachable through this setting.
 Switching to manual trust revokes any message still queued from open or agents trust, so nothing leaves without a human grant.
 Each device's trust is its own: a request from a manual device still runs as a task (status, cancel and a result back) on a device set to open. The other way round, a message from an open device is an ordinary hub turn on a manual one: it gets in only from a device and agent the human allowed (`/connect allow <device> <agent>`), and the agent answers on that message's thread, as on open trust, until the message expires or `/connect deny`. Nothing else leaves the manual device without a human grant.
+
+Idle agent relay loops check for work at least once per second, while active or
+queued work keeps the shorter processing interval. Local message delivery and
+outbound sends wake the loop immediately; existing relay job schedules remain in
+place.
 
 ### Story 8: the sealed config follows Marco
 

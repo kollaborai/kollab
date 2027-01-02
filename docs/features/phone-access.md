@@ -223,7 +223,8 @@ built files) and runs it from a verified copy.
   Terminal and other split views load their signed ES modules from the paired
   computer when opened. The phone checks and caches each module before it runs;
   Monaco workers are bundled inline so they also work from the verified module
-  URLs.
+  URLs. During a browser download the loader shows progress and retries lost
+  replies while keeping bytes already received.
 - **Fingerprint.** Both screens show the host key's fingerprint
   (`XXXX-XXXX-XXXX-XXXX-XXXX`) beside a 12-character pairing code. Compare both
   before approving.

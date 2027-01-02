@@ -1,4 +1,9 @@
-# Handoff: replace the kollab web UI with assistant-ui
+# Historical handoff: replace the kollab web UI with assistant-ui
+
+> This handoff records the original migration plan. The migration is complete;
+> the checked-in assistant-ui source is under `packages/kollabor-webui/frontend/`,
+> and the obsolete static client was removed in #3884. The pending-work steps and
+> implementation status below describe the historical handoff, not current tasks.
 
 > The runtime choice below (`useAssistantTransportRuntime`, no `ExternalStoreRuntime`) has a draft
 > replacement in `docs/specs/webui-chat-single-stream.md` (#1451). Read it before changing the chat runtime.
