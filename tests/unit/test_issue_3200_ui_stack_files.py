@@ -225,7 +225,7 @@ def test_a_scratch_home_does_not_uncover_the_real_one(tmp_path, monkeypatch):
 def test_a_python_entry_link_inside_home_starts(computer):
     entry = computer.home / "bin" / "python"
     entry.parent.mkdir()
-    entry.symlink_to(sys.executable)
+    entry.symlink_to("/usr/bin/python3")
 
     answer = computer.up(read=[computer.secret], python=entry)
 
