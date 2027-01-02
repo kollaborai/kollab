@@ -4,7 +4,7 @@ Processes <trender> tags in system prompts:
 - <trender>command</trender> - executes shell commands
 - <trender type="include" path="sections/file.md" /> - includes file content
 - <trender type="shell_aliases" /> - injects detected shell aliases
-- <trender type="agents_list" /> - lists available agents and skills
+- <trender type="agents_list" /> - lists available agents
 - <trender type="hub_identity" /> - agent identity block for hub
 - <trender type="hub_roster" /> - current peer roster
 - <trender type="hub_vault" /> - vault context (crystallized + working memory)
@@ -470,7 +470,7 @@ class PromptRenderer:
     def _process_agents_list(self, content: str) -> str:
         """Process all agents_list tags in content.
 
-        Renders available agents and their skills in a formatted list.
+        Renders available agents in a formatted list.
 
         Args:
             content: Content with agents_list tags
@@ -498,10 +498,10 @@ class PromptRenderer:
         return result
 
     def _render_agents_list(self) -> str:
-        """Render the list of available agents and their skills.
+        """Render the list of available agents.
 
         Returns:
-            Formatted string with agents and skills
+            Formatted string with agents and descriptions
         """
         if not self.agent_manager:
             return "[No agent manager available]"
@@ -510,36 +510,18 @@ class PromptRenderer:
         if not agents:
             return "[No agents available]"
 
-        lines = ["## Available Agents", ""]
+        lines = [
+            "## Available Agents",
+            "",
+            "Inspect role definitions and skills in Agent Settings when needed.",
+            "",
+        ]
 
         for agent in sorted(agents, key=lambda a: a.name):
             # Agent name and description
             desc = agent.description or "No description"
             lines.append(f"**{agent.name}** - {desc}")
 
-            # Skills list (if any)
-            skills = agent.list_skills()
-            if skills:
-                skill_names = [s.name for s in skills]
-                # Format skills in comma-separated list, wrap at ~70 chars
-                skill_str = ", ".join(skill_names)
-                if len(skill_str) > 60:
-                    # Wrap long skill lists
-                    wrapped = []
-                    current_line: list[str] = []
-                    current_len = 0
-                    for skill in skill_names:
-                        if current_len + len(skill) + 2 > 60 and current_line:
-                            wrapped.append(", ".join(current_line))
-                            current_line = [skill]
-                            current_len = len(skill)
-                        else:
-                            current_line.append(skill)
-                            current_len += len(skill) + 2
-                    if current_line:
-                        wrapped.append(", ".join(current_line))
-                    skill_str = ",\n          ".join(wrapped)
-                lines.append(f"  skills: {skill_str}")
             lines.append("")
 
         return "\n".join(lines)

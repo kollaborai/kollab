@@ -3,6 +3,7 @@
 The web UI's session panel has three views beside Chat, Trajectory and Gallery. The first three show for a chat that has a folder; the Gallery shows for every chat. An attached remote session gets its workspace from the remote daemon. While that fact is being read, the panel explains that Code Editor, Git and Terminal are unavailable; they appear after the remote daemon reports its working directory.
 
 - **Code Editor**: file tree, Monaco editor with tabs and split panes, quick open, search. Markdown preview links to workspace `.md` and `.mdx` files open those files in the editor. A file an agent names in chat, as inline code or as a Markdown link, is a link that opens it here, at the line when the message gives one (`src/app.ts:42`). Only files that exist in the agent's folder are links.
+  The web UI security policy permits the editor’s background workers while retaining its script restrictions.
 - **Git**: status, stage, commit, branches, stash, log, diff. It sits beside the same editor panes.
 - **Terminal**: a real shell in the session's folder.
 - **Gallery**: the images sent to this agent and the tool outputs its work spilled to disk. See below.
@@ -65,10 +66,10 @@ The views have on and off switches and limits. Defaults are safe and nothing is 
 | `terminal.idle_reap_minutes` | 10 | minutes a shell with no viewer lives; 0 = never |
 | `terminal.scrollback_kb` | 256 | output kept for a reconnecting viewer |
 | `files.max_file_kb` | 2048 | largest file the editor opens or saves |
-| `files.show_hidden` | false | list dot-files and the skipped folders (`node_modules`, `dist`, ...) in the tree; `.git` itself is never listed |
+| `files.show_hidden` | false | list dot-files and the skipped folders (`node_modules`, `dist`, ...) in the tree; `.git` is never listed and its contents cannot be opened, even through a symlink |
 | `files.search_max_files` | 20000 | files one search scans |
 | `files.extra_roots` | [] | extra absolute folders the editor may reach besides the daemon's folder (`~` is expanded; a relative entry is dropped) |
-| `files.follow_symlinks` | false | true: a symlink inside the folder is read and listed even if it points outside |
+| `files.follow_symlinks` | false | false: file reads and writes through symlinks are refused; true: symlinks are read and listed even if they point outside |
 | `git.allow_outside_workspace` | false | true: commit even when files outside the folder are staged |
 | `git.read_only` | false | true: git writes refused, reads work |
 

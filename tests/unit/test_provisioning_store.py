@@ -367,7 +367,7 @@ def test_state_file_rejects_symlink_parent_without_chmodding_target(tmp_path):
     assert not (target / "state.json").exists()
 
 
-def _seed_oauth_record(state_file: ProvisionedStateFile):
+def _seed_record(state_file: ProvisionedStateFile):
     """A provisioned oauth profile, written directly: no bundle can carry a login."""
     _, enrollment, profile = _install(state_file)
     with state_file.edit() as state:
@@ -414,7 +414,7 @@ async def test_profile_scoped_oauth_refresh_stays_bound_and_never_uses_global_to
 ):
     state_path = tmp_path / "private" / "state.json"
     state_file = ProvisionedStateFile(state_path)
-    enrollment, profile = _seed_oauth_record(state_file)
+    enrollment, profile = _seed_record(state_file)
     monkeypatch.setattr(
         "kollabor_config.provisioned_state.default_provisioned_state_path",
         lambda: state_path,

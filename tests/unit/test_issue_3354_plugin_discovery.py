@@ -128,7 +128,7 @@ def test_a_start_logs_no_error_for_the_base_class(tmp_path, caplog):
         registry.load_all_plugins()
         started = registry.instantiate_plugins(MagicMock(), MagicMock(), MagicMock())
 
-    assert [record.getMessage() for record in caplog.records] == []
+    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR] == []
     assert "OnePlugin" in {type(plugin).__name__ for plugin in started.values()}
 
 

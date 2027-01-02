@@ -54,5 +54,5 @@ def test_an_issue_that_comes_back_can_be_built_again(state, added):
 
 def test_this_repository_has_the_labels():
     # GitHub makes a new, grey label out of a name that it does not know.
-    known = json.loads((ROOT / "bundles/skills/oss-maintainers/references/labels.json").read_text())
+    known = json.loads((ROOT / ".kollab/skills/oss-maintainers/references/labels.json").read_text())
     assert set(catcher.LABELS) <= {label["name"] for label in known["labels"]}

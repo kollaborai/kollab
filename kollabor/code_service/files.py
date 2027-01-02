@@ -637,10 +637,14 @@ def read_file(workspace: str, params: dict[str, Any], settings: CodeSettings | N
         lexical = os.path.normpath(os.path.join(base, path))
     except OSError, ValueError:
         return _outside()
+    if not cfg.follow_symlinks and os.path.normcase(full) != os.path.normcase(lexical):
+        return _outside()
     if not os.path.normcase(full).startswith(bases) and not (
         cfg.follow_symlinks and os.path.normcase(lexical).startswith(bases)
     ):
         return _outside()
+    if any(ALWAYS_HIDDEN in os.path.normcase(p).split(os.sep) for p in (full, lexical)):
+        return _fail(403, "permission_denied", "Permission denied.")
     if not os.path.exists(full):
         return _fail(404, "not_found", "File not found.")
     if not os.path.isfile(full):
@@ -690,6 +694,8 @@ async def write_file(workspace: str, params: dict[str, Any], settings: CodeSetti
         full = os.path.realpath(os.path.join(base, path))
         lexical = os.path.normpath(os.path.join(base, path))
     except OSError, ValueError:
+        return _outside()
+    if not cfg.follow_symlinks and os.path.normcase(full) != os.path.normcase(lexical):
         return _outside()
     if not os.path.normcase(full).startswith(bases) and not (
         cfg.follow_symlinks and os.path.normcase(lexical).startswith(bases)
@@ -937,12 +943,16 @@ def _openable(base: str, bases: tuple[str, ...], name: str, cfg: CodeSettings) -
         lexical = os.path.normpath(joined)
     except OSError, ValueError:
         return None
+    if not cfg.follow_symlinks and os.path.normcase(full) != os.path.normcase(lexical):
+        return None
     if not os.path.normcase(full).startswith(bases) and not (
         cfg.follow_symlinks and os.path.normcase(lexical).startswith(bases)
     ):
         return None
     ext = _extension(os.path.basename(full)).lower()
-    if ALWAYS_HIDDEN in full.split(os.sep) or (ext in BINARY_EXTENSIONS and ext not in ALLOWED_EXTENSIONS):
+    if any(ALWAYS_HIDDEN in os.path.normcase(p).split(os.sep) for p in (full, lexical)) or (
+        ext in BINARY_EXTENSIONS and ext not in ALLOWED_EXTENSIONS
+    ):
         return None
     try:
         if not os.path.isfile(full) or os.path.getsize(full) > cfg.max_file_kb * 1024:

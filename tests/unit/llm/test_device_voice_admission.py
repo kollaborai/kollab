@@ -5,6 +5,7 @@ only says ``source: "voice"`` gets no tool and no way around the voice policy.
 """
 
 import asyncio
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -103,5 +104,6 @@ async def test_an_event_never_hands_a_voice_turn_its_grant():
 
 def test_a_turn_that_only_says_voice_is_turned_away():
     service = SimpleNamespace(_image_store=None)
+    service._hear = partial(LLMService._hear, service)
     result = asyncio.run(LLMService.process_user_input(service, "hello", origin_context=dict(FORGED)))
     assert result == {"status": "rejected", "reason": "Invalid or expired voice admission"}

@@ -7,6 +7,7 @@ import binascii
 import copy
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
@@ -101,6 +102,27 @@ def chat_stream_parts_revision(parts: list[Any]) -> tuple[str, str, str]:
     )
 
 
+# The speak tool, by its own name and as agent CLIs name Kollab's MCP tools.
+_SPEAK = re.compile(r"(?:mcp\.kollab-hub\.|mcp__kollab-hub__)?speak")
+
+
+def _as_said(row: dict[str, Any]) -> dict[str, Any]:
+    """A line the agent said out loud reads as its reply, not as a tool call (#3506).
+
+    One that failed was not heard: it stays a tool call with its error.
+    """
+    parts = row.get("parts")
+    if row.get("kind") != "tool" or row.get("status") == "failed":
+        return row
+    if not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict):
+        return row
+    args = parts[0].get("args")
+    text = args.get("text") if isinstance(args, dict) else None
+    if not isinstance(text, str) or not _SPEAK.fullmatch(str(parts[0].get("tool_name"))):
+        return row
+    return {**row, "kind": "reply", "parts": [{"type": "text", "text": text}]}
+
+
 def bounded_chat_stream_row(
     row: dict[str, Any],
     *,
@@ -118,7 +140,7 @@ def bounded_chat_stream_row(
     The daemon keeps the original row for paging and on-demand output reads.
     This projection is only for RPC, HTTP and SSE payloads.
     """
-    copied = copy.deepcopy(row)
+    copied = copy.deepcopy(_as_said(row))
     parts = copied.get("parts")
     if not isinstance(parts, list):
         if chat_stream_wire_bytes(copied) > CHAT_STREAM_MAX_ROW_BYTES:

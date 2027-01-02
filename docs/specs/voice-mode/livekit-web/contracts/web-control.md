@@ -24,15 +24,16 @@ DELETE /voice/sessions/{voice_session_id}
        JSON StopVoiceSessionRequest{generation, reason} -> 200 VoiceSessionView
 GET    /voice/sessions/{voice_session_id}/events?cursor={VoiceEventCursor}
        Last-Event-ID: encoded VoiceEventCursor -> long-lived SSE
-GET    /voice/settings
-       -> 200 VoiceSettingsView
-PUT    /voice/settings
-       JSON VoiceSettingsPatch -> 200 VoiceSettingsView
-GET    /voice/settings/prompt
-       -> 200 VoicePrompt
-PUT    /voice/settings/prompt
-       JSON VoicePromptPatch -> 200 VoicePrompt
+GET    /voice/settings and every route that changes one
+       -> config-prompt.md
+GET    /voice/setup
+POST   /voice/setup/start | /voice/setup/pause
+POST   /voice/setup/voice
+       JSON {voice} -> 200, the setup's state, from all four
 ```
+
+The setup and the settings belong to the computer, not to an owner or a chat. The state of the setup is described in
+[one-page voice setup](../../../issue-2976-voice-setup-page.md#contract).
 
 Names may change in the final route-owner contract; owner checks, generation,
 cursor, and DTO semantics must remain.
@@ -43,8 +44,7 @@ Every route uses Engine bearer authentication. `OwnerId` is derived from the
 validated server principal, never sent as a client-selected field. For every
 voice-session route, verify the owner matches `VoiceSessionBinding.owner_id` and
 that `control_session_id == conversation_session_id` belongs to that owner.
-Settings/prompt GET/PUT are owner-bound; selected agent and voice-profile access
-are resolved/checked server-side.
+The prompt of one agent is owner-bound: the selected agent is resolved and checked server-side.
 
 
 For `POST /sessions/{control_session_id}/voice`, the server resolves the
@@ -86,8 +86,8 @@ Use only the shared `VoiceErrorCode` mapping:
 
 `cursor_expired` returns an SSE `voice.cursor_reset` snapshot, not a failed SSE
 response. Duplicate transcript turns are idempotent successful receipts.
-Command/confirmation outcomes are `voice.tool`/`voice.permission` events, not
-control-route HTTP errors.
+Command/confirmation outcomes are tool results the agent reads, not control-route
+HTTP errors.
 
 ## BUDGET REF
 
@@ -108,5 +108,3 @@ control-route HTTP errors.
   take over local microphone capture.
 - Remote LLM use must be disclosed before transcript/context is sent; do not
   call the entire feature fully local.
-- Settings/prompt APIs use the same owner-bound route policy; API-key write-only
-  semantics are specified in `config-prompt.md`.

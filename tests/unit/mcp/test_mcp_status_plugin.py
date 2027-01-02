@@ -48,7 +48,7 @@ class TestMCPStatusPlugin(unittest.IsolatedAsyncioTestCase):
 
     def test_get_status_lines_with_servers(self):
         """Test status lines with connected servers."""
-        self.plugin.connected_servers = 3
+        self.plugin.mcp_servers = {str(i): {"status": "connected"} for i in range(3)}
         self.plugin.total_tools = 12
 
         status = self.plugin.get_status_lines()
@@ -58,8 +58,10 @@ class TestMCPStatusPlugin(unittest.IsolatedAsyncioTestCase):
 
     def test_get_status_lines_with_errors(self):
         """Test status lines when there are errors."""
-        self.plugin.connected_servers = 2
-        self.plugin.error_count = 1
+        self.plugin.mcp_servers = {
+            "a": {"status": "connected"}, "b": {"status": "connected"},
+            "c": {"status": "error"},
+        }
 
         status = self.plugin.get_status_lines()
         self.assertIn("B", status)
@@ -67,8 +69,9 @@ class TestMCPStatusPlugin(unittest.IsolatedAsyncioTestCase):
 
     def test_get_status_lines_connecting(self):
         """Test status lines when servers are connecting."""
-        self.plugin.connecting_count = 2
-        self.plugin.mcp_servers = {"server1": {}, "server2": {}}
+        self.plugin.mcp_servers = {
+            "server1": {"status": "connecting"}, "server2": {"status": "connecting"}
+        }
 
         status = self.plugin.get_status_lines()
         self.assertIn("B", status)
@@ -111,7 +114,7 @@ class TestMCPStatusPlugin(unittest.IsolatedAsyncioTestCase):
     async def test_server_connected_event(self):
         """Test handling server connected event."""
         # First connect
-        self.plugin.connecting_count = 1
+        self.plugin.mcp_servers["test_server"] = {"status": "connecting", "tools": []}
 
         event = Event(
             type=EventType.MCP_SERVER_CONNECTED,
@@ -128,7 +131,7 @@ class TestMCPStatusPlugin(unittest.IsolatedAsyncioTestCase):
 
     async def test_server_error_event(self):
         """Test handling server error event."""
-        self.plugin.connecting_count = 1
+        self.plugin.mcp_servers["test_server"] = {"status": "connecting", "tools": []}
 
         event = Event(
             type=EventType.MCP_SERVER_ERROR,

@@ -314,6 +314,11 @@ async def _engine_lifespan(app: FastAPI):
                 await phone_link.start()
             except ValueError:
                 logger.warning("PhoneLink is unavailable in this engine; local chat remains available")
+        if hasattr(app.state, "voice_computers"):
+            try:
+                await app.state.voice_computers.resume()
+            except Exception:
+                logger.exception("The voice setup could not go on")
         yield
     finally:
         try:
@@ -364,6 +369,8 @@ async def _engine_lifespan(app: FastAPI):
                 await phone_link.close()
             except Exception:
                 logger.exception("PhoneLink close failed")
+        if hasattr(app.state, "voice_computers"):
+            await app.state.voice_computers.close()
         voice = getattr(app.state, "voice", None)
         if voice is not None:
             try:
@@ -405,11 +412,19 @@ def _wire_voice(app: FastAPI, port: Optional[int]) -> None:
         engine_token=lambda: get_token() or read_token_from_disk(),
         log_dir=service_root() / "logs",
     )
+    from .voice_computers import VoiceComputers
+    from .voice_here import HereVoice
+    from .voice_page import VoicePage
     from .voice_settings import VoiceSettingsService
+    from .voice_setup import RoomSetup
 
+    settings = VoiceSettingsService()
+    here, room = HereVoice(runtime.ensure_runtime), RoomSetup(runtime.bring_server)
+    app.state.voice_computers = VoiceComputers(here, room, settings, get_session_registry)
     app.state.voice = VoiceControl(
-        runtime=runtime, registry=get_session_registry, settings=VoiceSettingsService()
+        runtime=runtime, registry=get_session_registry, settings=settings, computers=app.state.voice_computers
     )
+    app.state.voice_page = VoicePage(app.state.voice, app.state.voice_computers)
 
 
 def create_app(port: Optional[int] = None) -> FastAPI:

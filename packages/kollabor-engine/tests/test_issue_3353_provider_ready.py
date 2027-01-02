@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from kollabor_engine.routes import profiles as routes
 
-from kollabor.llm import acp_discovery
+from kollabor.llm import acp_discovery, executable_resolution
 from kollabor.llm.acp_bridge import ACPError
 from kollabor.llm.acp_orchestrator import ACPOrchestrator
 from kollabor_ai import LLMProfile
@@ -387,13 +387,26 @@ NEW, OLD = MANAGED.format("2.5.0"), MANAGED.format("2.1.1")
 def test_a_harness_is_ready_when_its_start_finds_the_program(monkeypatch, tmp_path, files, fields, node, ready):
     for name, text in files.items():
         _file(tmp_path / name, text)
-    asked, known, real = tmp_path / "asked", tmp_path / IN_SHELL, _file(tmp_path / "node/node")
-    # nvm can make `node` a function that loads it later: a login shell then answers with the bare name.
-    node_line = {"shell": f"echo {real}", "function": "echo node"}.get(node, "")
-    shell = _file(tmp_path / "login-shell", (
-        f'#!/bin/sh\necho "$2" >> {asked}\ncase "$2" in\n'
-        f'"command -v codex-acp") [ -x {known} ] && echo {known} ;;\n"command -v node") {node_line} ;;\nesac\nexit 0\n'
-    ))
+    real = _file(tmp_path / "node/node")
+    login_dirs = [
+        tmp_path / "shell",
+        tmp_path / "bin",
+        tmp_path / "elsewhere",
+        (tmp_path / NEW).parent,
+        (tmp_path / OLD).parent,
+    ]
+    if node == "shell":
+        login_dirs.append(real.parent)
+    login_path = os.pathsep.join(str(path) for path in login_dirs)
+    shell = _file(
+        tmp_path / "login-shell",
+        """#!/bin/sh
+case "$2" in
+  *KOLLAB_PATH_BEGIN*) printf '\\n__KOLLAB_PATH_BEGIN__%s__KOLLAB_PATH_END__\\n' "$KOLLAB_TEST_LOGIN_PATH" ;;
+esac
+exit 0
+""",
+    )
     _file(
         tmp_path / ".kollab/acp/resolved.json",
         json.dumps({"p": {"command": "codex-acp", "path": str(tmp_path / EARLIER)}}),
@@ -401,7 +414,11 @@ def test_a_harness_is_ready_when_its_start_finds_the_program(monkeypatch, tmp_pa
     )
     for name, value in {"HOME": tmp_path, "PATH": tmp_path / "bin", "SHELL": shell}.items():
         monkeypatch.setenv(name, str(value))
+    monkeypatch.setenv("KOLLAB_TEST_LOGIN_PATH", login_path)
     monkeypatch.delenv("KOLLAB_CONFIG_DIR", raising=False)
+    executable_resolution.invalidate()
+    executable_resolution.search_path()
+    assert executable_resolution.wait_for_capture(2)
     monkeypatch.setattr(
         "kollabor.llm.acp_bridge.find_node", lambda: str(real) if node in ("found", "function") else ""
     )
@@ -412,10 +429,6 @@ def test_a_harness_is_ready_when_its_start_finds_the_program(monkeypatch, tmp_pa
     settings = {"command": ("codex-acp",), **fields}
     profile = LLMProfile(name="p", provider="acp", **{key: filled(value) for key, value in settings.items()})
     assert routes._redacted_profile_dict(profile)["ready"] is ready
-    # A login shell can take seconds, and every list of providers asks: in the usual places it is not needed.
-    if node in ("found", "function") and {ON_PATH, EARLIER, NEW} & set(files):
-        assert not asked.exists()
-
     try:
         acp_discovery._configured_profile(profile).resolve(persist_cache=False)
     except ACPError:

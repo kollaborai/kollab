@@ -101,6 +101,7 @@ function ToolGroupRoot({
 type ToolGroupSummary = {
   totalMs: number | undefined;
   failedCount: number;
+  succeededCount: number;
   runningSummary: string | undefined;
   preview: string;
 };
@@ -139,11 +140,12 @@ function useToolGroupSummary(indices?: readonly number[]): ToolGroupSummary {
   return useAuiState(
     useShallow((s) => {
       if (!indices?.length) {
-        return { totalMs: undefined, failedCount: 0, runningSummary: undefined, preview: "" };
+        return { totalMs: undefined, failedCount: 0, succeededCount: 0, runningSummary: undefined, preview: "" };
       }
       let total = 0;
       let hasAllTimings = true;
       let failedCount = 0;
+      let succeededCount = 0;
       let runningSummary: string | undefined;
       const labels: string[] = [];
 
@@ -160,6 +162,7 @@ function useToolGroupSummary(indices?: readonly number[]): ToolGroupSummary {
           total += Math.max(0, timing.completedAt - timing.startedAt);
         }
         if (part.isError) failedCount += 1;
+        else if (part.result !== undefined && (!part.status || part.status.type === "complete")) succeededCount += 1;
         const summary = summarizeToolCall(part.toolName, part.argsText);
         if (part.status?.type === "running" || part.result === undefined) {
           runningSummary = summary;
@@ -176,6 +179,7 @@ function useToolGroupSummary(indices?: readonly number[]): ToolGroupSummary {
       return {
         totalMs: hasAllTimings ? total : undefined,
         failedCount,
+        succeededCount,
         runningSummary,
         preview,
       };
@@ -195,18 +199,10 @@ function ToolGroupTrigger({
   indices?: readonly number[];
   active?: boolean;
 }) {
-  const { totalMs, failedCount, runningSummary, preview } = useToolGroupSummary(indices);
-  const stepCount = `${count} ${count === 1 ? "step" : "steps"}`;
-  const primaryText = active && runningSummary
-    ? runningSummary
-    : preview
-      ? `${stepCount} · ${preview}`
-      : stepCount;
-  const metaText = active
-    ? stepCount
-    : totalMs !== undefined
-      ? formatToolDuration(totalMs)
-      : undefined;
+  const { totalMs, failedCount, succeededCount, runningSummary, preview } = useToolGroupSummary(indices);
+  const stepCount = `${succeededCount} ${succeededCount === 1 ? "step" : "steps"}`;
+  const primaryText = active && runningSummary ? runningSummary : preview || `${count} ${count === 1 ? "call" : "calls"}`;
+  const metaText = totalMs !== undefined && !active ? formatToolDuration(totalMs) : undefined;
 
   return (
     <CollapsibleTrigger
@@ -222,11 +218,14 @@ function ToolGroupTrigger({
     >
       {active ? (
         <MetaballLoader size={13} data-slot="tool-group-trigger-loader" className="aui-tool-group-trigger-loader shrink-0" aria-hidden="true" />
+      ) : succeededCount > 0 ? (
+        <TickCircleFilled className="text-chart-2 size-3.5 shrink-0" aria-hidden="true" />
       ) : failedCount > 0 ? (
         <CloseCircleFilled className="text-destructive size-3.5 shrink-0" aria-hidden="true" />
       ) : (
-        <TickCircleFilled className="text-muted-foreground/70 size-3.5 shrink-0" aria-hidden="true" />
+        <span className="size-3.5 shrink-0" aria-hidden="true" />
       )}
+      {succeededCount > 0 && !active ? <span className="shrink-0 tabular-nums">{stepCount}</span> : null}
       <span
         data-slot="tool-group-trigger-label"
         className={cn(
@@ -247,7 +246,8 @@ function ToolGroupTrigger({
           </span>
         )}
       </span>
-      {failedCount > 0 && !active ? (
+      {active && succeededCount > 0 ? <span className="shrink-0 tabular-nums">{stepCount}</span> : null}
+      {failedCount > 0 ? (
         <span className="text-destructive shrink-0 tabular-nums">
           {failedCount} failed
         </span>

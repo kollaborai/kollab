@@ -375,7 +375,7 @@ jobs:
           fi
           test ! -e "$APP/Contents/MacOS/kollab"
           test -x "$APP/Contents/Resources/kollab"
-          shown="$("$APP/Contents/Resources/kollab" --version)"
+          shown="$(CLI_HOME="$(mktemp -d "$RUNNER_TEMP/kollab-desktop-home.XXXXXX")" && HOME="$CLI_HOME" "$APP/Contents/Resources/kollab" --version)"
           VERSION="${VERSION:-${shown##* }}"
           printf 'VERSION=%s\n' "$VERSION" >> "$GITHUB_ENV"
           test "${shown##* }" = "$VERSION"
@@ -396,8 +396,16 @@ jobs:
           staging="$(mktemp -d)"
           ditto "$APP" "$staging/$APP_NAME.app"
           ln -s /Applications "$staging/Applications"
-          hdiutil create -volname "$APP_NAME" -srcfolder "$staging" \
-            -ov -format UDZO "dist/desktop/${base}.dmg"
+          for attempt in 1 2 3; do
+            if hdiutil create -volname "$APP_NAME" -srcfolder "$staging" \
+              -ov -format UDZO "dist/desktop/${base}.dmg"; then
+              break
+            else
+              status=$?
+              if [ "$attempt" -eq 3 ]; then exit "$status"; fi
+              sleep 2
+            fi
+          done
           # The hosted runner is discarded after the job; leave staging intact.
           (
             cd dist/desktop

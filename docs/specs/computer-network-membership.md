@@ -112,13 +112,17 @@ Owner: `packages/kollabor-engine/src/kollabor_engine/routes/panels.py`.
   runs, all in the engine process:
   1. `owner.state.hub_enrollment_offer(domain)`: a one-device offer on the
      folder that holds the network.
-  2. `S.state.hub_enroll(domain, code)`: this folder submits it. The code
-     stays in memory: never in a response, log, event or chat.
+  2. `S.state.hub_enroll(domain, code)`: the joining folder's relay owner
+     submits it. If S is another chat in the folder, its daemon forwards the
+     start through the same-user Connect socket. The owner returns a pending
+     receipt as soon as the relay holds the request. The code stays in memory
+     and only crosses private local calls.
   3. Poll `owner.state.hub_connect_snapshot()` (0.5 s, 20 s at most) for the
      request whose `offer_id` equals the offer's, then
      `owner.state.hub_connect_decide(enrollment_id, "accept")`.
   4. Poll `S.state.hub_enroll_status(receipt)` (0.5 s, 30 s at most) until
-     `approved`, then answer with the refreshed panel.
+     `approved`, then answer with the refreshed panel. A sibling daemon
+     reads the receipt from the relay owner as well.
 - The person's click in this folder is the human acceptance the pairing spec
   requires (`agent-device-pairing.md`): same person, same machine. The offer is
   the panel's ordinary one-device offer (no profile, no credential).
@@ -201,15 +205,18 @@ Owners: `plugins/hub/device_record.py` (`computer_keys`),
    moment.` (the join finishes on its own).
 7. A forged `computer` claim from a member: fails the vouch check, dropped;
    that device shows as itself.
-8. Two clicks at once: the second sees B no longer without a network, or its
-   own offer, and never accepts the first one's request (offer ids differ).
+8. Two clicks in the same folder at once: while a join runs, the engine
+   returns `This folder is already joining a network.` to the second click,
+   even if it came from another chat.
+9. If the approval was sent and the receipt can no longer be read, answer
+   `Could not check whether this folder connected. Reopen Network for its
+   current status.` A new join requires a fresh click.
 
 ## Decisions
 
-- The engine drives the join, not the hub: it already holds both folders'
-  sessions and already routes a folder's Network panel to its owner. A
-  daemon-to-daemon path would need new authenticated local RPC. Decided while
-  building #1844, under the owner's go-ahead to build #158's design.
+- The engine drives the join through both folders' sessions, and the joining
+  folder's relay owner tracks submission and approval. A chat in that folder
+  reaches the relay owner through its existing local Connect socket (#3888).
 - Reuse the code join instead of sharing a key: the relay refuses a key twice
   in one room, and a member list already spreads approval. No wire change.
 - Match by `offer_id`, not device name or short fingerprint: a name or a
@@ -229,6 +236,10 @@ Red-first, new files named for the issue:
   action is offered only with no network and a networked sibling; the join
   accepts only the matching request; every failure above answers its message;
   the code appears in no response.
+- `packages/kollabor-engine/tests/test_issue_3888_folder_join_relay_owner.py`
+  and `tests/live/computer-network/proof.sh`: join from a second chat with a
+  separate daemon, accept only the matching request, and show both chats
+  connected.
 - `tests/unit/test_issue_1844_computer_grouping.py`: the directory reply adds
   `computer` only for a same-computer inviter; a receiver honors a vouched
   claim and drops a forged or malformed one; the engine groups the row under

@@ -997,6 +997,8 @@ def main(argv: list[str] | None = None, *, protocol: Any = None) -> None:
     parser.add_argument("--attach")
     parser.add_argument("--llm")
     args = parser.parse_args(argv)
+    if args.attach == "":
+        parser.error("--attach requires a non-empty identity")
     protocol = protocol or isolated_stdout()
     agent = KollabACPAgent(attach=args.attach, profile=args.llm)
     router = _create_protocol_router(agent)

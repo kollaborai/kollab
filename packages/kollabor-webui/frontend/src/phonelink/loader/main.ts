@@ -222,29 +222,49 @@ async function writeStored(value: Stored) {
   } catch { /* The app still runs this time; it is fetched again next launch. */ }
 }
 
-async function download(transport: PhoneTransport, path: string, limit: number) {
-  const response = await transport.fetch(path);
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error("Your computer could not send the app.");
-  }
-  if (!response.body) return new Uint8Array();
-  const reader = response.body.getReader();
+async function download(transport: PhoneTransport, path: string, limit: number, progress?: (size: number) => void) {
   const bytes = new Uint8Array(limit);
   let offset = 0;
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) return bytes.subarray(0, offset);
-      if (offset + value.byteLength > bytes.byteLength) {
-        await reader.cancel();
-        throw new AppRefused("The app from your computer was refused: it is too large. Nothing was run.");
+  // Cap failures across the whole file, including responses that made progress.
+  let failures = 0;
+  for (;;) {
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    // A new response starts at byte zero. Retain and compare the prefix already received.
+    let replayed = 0;
+    try {
+      const response = await transport.fetch(path);
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error("Your computer could not send the app.");
       }
-      bytes.set(value, offset);
-      offset += value.byteLength;
+      if (!response.body) return bytes.subarray(0, offset);
+      reader = response.body.getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) {
+          if (replayed < offset) throw new Error("Your computer sent an incomplete app.");
+          return bytes.subarray(0, offset);
+        }
+        const skip = Math.min(value.byteLength, offset - replayed);
+        for (let i = 0; i < skip; i++) {
+          if (value[i] !== bytes[replayed + i]) throw new AppRefused("The app from your computer changed during download. Nothing was run.");
+        }
+        replayed += skip;
+        const fresh = value.subarray(skip);
+        if (offset + fresh.byteLength > bytes.byteLength) {
+          await reader.cancel();
+          throw new AppRefused("The app from your computer was refused: it is too large. Nothing was run.");
+        }
+        bytes.set(fresh, offset);
+        offset += fresh.byteLength;
+        replayed += fresh.byteLength;
+        if (fresh.byteLength) progress?.(offset);
+      }
+    } catch (error) {
+      if (error instanceof AppRefused || ++failures > 3) throw error;
+    } finally {
+      reader?.releaseLock();
     }
-  } finally {
-    reader.releaseLock();
   }
 }
 
@@ -280,8 +300,13 @@ async function trustedApp(
   const eager = manifest.files.filter((entry) =>
     entry.name === "phone-app.js.gz" || entry.name === "phone-app.css" || entry.name === "phone-app.css.gz",
   );
+  const total = eager.reduce((sum, entry) => sum + entry.size, 0);
+  let completed = 0;
   for (const entry of eager) {
-    files[entry.name] = await download(transport, "/phone-app/" + entry.name, entry.size);
+    files[entry.name] = await download(transport, "/phone-app/" + entry.name, entry.size, options.background ? undefined : (size) => {
+      screen(`Getting Kollab from your computer… ${total ? Math.floor((completed + size) * 100 / total) : 100}%`);
+    });
+    completed += entry.size;
     await verifyFile(manifest, entry.name, files[entry.name]);
   }
   const next = { host, manifest: manifest as Stored["manifest"], files };
