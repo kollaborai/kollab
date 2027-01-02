@@ -192,11 +192,12 @@ export const DREAMING_ROUTINES: readonly Routine[] = [
       ctx.strokeStyle = "rgba(200,208,232,0.9)";
       ctx.lineWidth = Math.max(0.8, s * 0.01);
       ctx.lineCap = "round";
+      const base0 = ctx.globalAlpha;
       for (let i = 0; i < 3; i += 1) {
         const p = ((u + seed) * 0.35 + i / 3) % 1;
         const x0 = box.x + (0.72 + 0.25 * p) * s;
         const y0 = box.y + (0.62 - 0.25 * p) * s;
-        ctx.globalAlpha = Math.sin(p * Math.PI) * enter(u, 1);
+        ctx.globalAlpha = base0 * Math.sin(p * Math.PI) * enter(u, 1);
         ctx.beginPath();
         for (let k = 0; k <= 10; k += 1) {
           const x = x0 + (k / 10) * 0.12 * s;
@@ -206,7 +207,7 @@ export const DREAMING_ROUTINES: readonly Routine[] = [
         }
         ctx.stroke();
       }
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = base0;
     },
   },
   {
@@ -228,14 +229,15 @@ export const DREAMING_ROUTINES: readonly Routine[] = [
       ctx.ellipse(box.x + 0.5 * s, box.y + 1.02 * s, s * (0.28 - height), s * 0.035, 0, 0, TAU);
       ctx.fill();
       if (s < 40) return;
+      const base0 = ctx.globalAlpha;
       ctx.fillStyle = "rgba(236,240,252,0.95)";
       for (let i = 0; i < 4; i += 1) {
         const a = u * 0.5 + (i / 4) * TAU + seed;
         const tw = 0.5 + 0.5 * Math.sin(u * 3 + i * 2);
-        ctx.globalAlpha = k * (0.4 + 0.6 * tw);
+        ctx.globalAlpha = base0 * k * (0.4 + 0.6 * tw);
         star(ctx, box.x + (0.5 + 0.62 * Math.cos(a)) * s, box.y + (0.45 + 0.4 * Math.sin(a)) * s, s * 0.03 * (0.6 + 0.4 * tw));
       }
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = base0;
     },
   },
   {
@@ -329,14 +331,14 @@ export const DREAMING_ROUTINES: readonly Routine[] = [
       ctx.arc(0, 0, r, Math.PI * 0.35, Math.PI * 1.65);
       ctx.stroke();
       ctx.restore();
-      ctx.globalAlpha = a;
+      const base0 = ctx.globalAlpha;
       ctx.fillStyle = "rgba(236,240,252,0.95)";
       for (let i = 0; i < 5; i += 1) {
         const tw = 0.5 + 0.5 * Math.sin(u * (1.5 + hash01(i) * 2) + i * 2.1);
-        ctx.globalAlpha = a * (0.25 + 0.75 * tw);
+        ctx.globalAlpha = base0 * a * (0.25 + 0.75 * tw);
         star(ctx, box.x + (0.15 + 0.75 * hash01(i + 3)) * s, box.y + (-0.35 + 0.3 * hash01(i + 7)) * s, s * 0.025 * (0.6 + 0.5 * tw));
       }
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = base0;
     },
   },
   {
@@ -361,15 +363,16 @@ export const DREAMING_ROUTINES: readonly Routine[] = [
         const x = box.x + 0.95 * s;
         const y = box.y + 0.38 * s;
         bubble(f, x, y, 0.1, show, [box.x + 0.72 * s, box.y + 0.6 * s]);
+        const base0 = ctx.globalAlpha;
         ctx.fillStyle = "#3b3f4a";
         for (let i = 0; i < 3; i += 1) {
           if (c < 2.3 + i * 0.3) continue;
-          ctx.globalAlpha = show;
+          ctx.globalAlpha = base0 * show;
           ctx.beginPath();
           ctx.arc(x + (i - 1) * 0.045 * s, y, 0.014 * s, 0, TAU);
           ctx.fill();
         }
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = base0;
       } else {
         zee(f, box.x + 0.82 * s, box.y + 0.12 * s, ((u + seed) % 4.5) / 2.2);
       }

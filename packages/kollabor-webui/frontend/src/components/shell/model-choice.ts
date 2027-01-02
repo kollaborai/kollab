@@ -1,4 +1,4 @@
-import type { EngineApi, ModelChoice, Profile, Session } from "@/api";
+import { ApiError, type EngineApi, type ModelChoice, type Profile, type Session } from "../../api.ts";
 import { providerProfileLabel } from "../panels/provider-profile-label.ts";
 
 /** Every typed word is part of the row's profile, model or effort: "codex luna max". */
@@ -12,12 +12,21 @@ export function matchesChoice(choice: ModelChoice, query: string): boolean {
 /** A pick that did not fully apply. The message says what runs, and ``session`` is that state. */
 export class PickError extends Error {
   session?: Session;
+  code?: string;
 
-  constructor(message: string, session?: Session) {
+  constructor(message: string, session?: Session, code?: string) {
     super(message);
     this.session = session;
+    this.code = code;
   }
 }
+
+export const pickErrorCode = (error: unknown): string | undefined => {
+  if (error instanceof PickError) return error.code;
+  if (!(error instanceof ApiError) || !error.body || typeof error.body !== "object") return undefined;
+  const code = (error.body as { code?: unknown }).code;
+  return typeof code === "string" ? code : undefined;
+};
 
 /** What a chat runs, as one comparable value: the three things a pick sets. */
 export const runningKey = (session: Pick<Session, "profile" | "model" | "effort">) =>
@@ -54,7 +63,7 @@ async function switchProfile(api: EngineApi, ...args: Parameters<EngineApi["setS
     const now = await api.getSession(args[0]).catch(() => undefined);
     if (!now) throw error;
     const failed = (error instanceof Error ? error.message : String(error)).replace(/\.?$/, ".");
-    throw new PickError(`${failed} It now runs ${[now.profile, label(now)].filter(Boolean).join(" · ")}.`, now);
+    throw new PickError(`${failed} It now runs ${[now.profile, label(now)].filter(Boolean).join(" · ")}.`, now, pickErrorCode(error));
   }
 }
 

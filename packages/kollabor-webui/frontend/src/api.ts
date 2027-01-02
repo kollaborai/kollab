@@ -1433,6 +1433,42 @@ export class EngineApi {
     const prefix = `/sessions/${encodeURIComponent(sessionId)}/agent-settings`;
     const panelsPrefix = `/sessions/${encodeURIComponent(sessionId)}/panels/`;
     return new class extends EngineApi {
+      override async installAcpAdapter(adapter: string) {
+        const deadline = Date.now() + 10 * 60 * 1000;
+        const timeoutResult = {
+          success: false as const,
+          message: "The install is taking longer than expected. Press Install to check again.",
+        };
+        const call = (operation: string) => engine.remoteAgentSettingsCall<{ state: string; message: string }>(
+          sessionId, operation, { adapter },
+        );
+        const callUntilDeadline = (operation: string) => {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) return Promise.resolve(null);
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          return Promise.race([
+            call(operation).then((value) => ({ value })),
+            new Promise<null>((resolve) => {
+              timer = setTimeout(() => resolve(null), remaining);
+            }),
+          ]).finally(() => {
+            if (timer !== undefined) clearTimeout(timer);
+          });
+        };
+        const started = await callUntilDeadline("adapter_install");
+        if (!started) return timeoutResult;
+        let result = started.value;
+        while (result.state === "installing") {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) return timeoutResult;
+          await new Promise((resolve) => setTimeout(resolve, Math.min(2000, remaining)));
+          const next = await callUntilDeadline("adapter_install_state");
+          if (!next) return timeoutResult;
+          result = next.value;
+        }
+        return { success: result.state === "done", message: result.state === "done" ? "" : result.message };
+      }
+
       override request(path: string, init: RequestInit = {}) {
         const method = (init.method ?? "GET").toUpperCase();
         const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;

@@ -214,11 +214,12 @@ export const READING_ROUTINES: readonly Routine[] = [
       const { ctx } = f;
       const side = (f.deskSide ?? 1) >= 0 ? 1 : -1;
       if (s < 32) return;
+      const base0 = ctx.globalAlpha;
       ctx.fillStyle = "rgba(200,225,255,0.9)";
       for (let i = 0; i < 6; i += 1) {
         const p = (c.u * 2.2 + i / 6) % 1;
         const at = lid(f, c, 0.15 + 0.12 * i);
-        ctx.globalAlpha = c.desk * Math.sin(p * Math.PI) * 0.85;
+        ctx.globalAlpha = base0 * c.desk * Math.sin(p * Math.PI) * 0.85;
         ctx.fillRect(at.x - side * p * s * 0.34, at.y - p * s * 0.08, s * (0.04 + 0.02 * (i % 3)), Math.max(1, s * 0.01));
       }
     },
