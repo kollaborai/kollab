@@ -102,8 +102,7 @@ def places(wt, d, python, node):
     found = {Path(path).resolve(): False for path in readable if path and Path(path).exists()}
     found.update({path: False for path in aliases if path.exists()})
     found[base_folder.resolve()] = False
-    temp = Path(os.environ.get("TMPDIR") or "/tmp").resolve()
-    found |= {wt: True, d: True} | {temp: True for home in homes if temp.is_relative_to(home)}
+    found |= {wt: True, d: True}
     for home in homes:
         for folder in [folder for folder in found if home.is_relative_to(folder)]:
             if found[folder] or folder == home:
@@ -337,13 +336,16 @@ def up(a):
     nothing out here opens a file of the worktree or of <outdir> after that."""
     wt, d = Path(a.wt).resolve(), Path(a.dir).resolve()
     d.mkdir(parents=True, exist_ok=True)
+    temp = d / "tmp"
+    temp.mkdir(exist_ok=True)
     node = node_folder()
     limits = {"homes": real_homes(), "places": places(wt, d, a.python, node)}
     fds = []
     try:
         wrap = (sandbox_cmd(**limits) if os.path.exists("/usr/bin/sandbox-exec")
                 else private_hub_cmd(d, **limits, pass_fds=fds))
-        env = {**caller_env(), "HOME": str(d / "home"), "PATH": node + os.pathsep + os.environ["PATH"]}
+        env = {**caller_env(), "HOME": str(d / "home"), "TMPDIR": str(temp),
+               "PATH": node + os.pathsep + os.environ["PATH"]}
         command = [*wrap, a.python, str(Path(__file__).resolve()), "start", "--wt", str(wt), "--dir", str(d),
                    "--python", a.python]
         code = subprocess.run(command, cwd=wt, env=env, stdin=subprocess.DEVNULL, pass_fds=tuple(fds)).returncode
