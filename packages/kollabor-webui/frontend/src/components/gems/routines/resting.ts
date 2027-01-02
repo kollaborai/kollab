@@ -301,11 +301,12 @@ export const RESTING_ROUTINES: readonly Routine[] = [
       hand(f, mx + 0.02 * s, my + 0.06 * s, -0.4);
       if (s >= 40) {
         // Steam curling up off the mug.
+        const base0 = ctx.globalAlpha;
         ctx.strokeStyle = "rgba(235,238,250,0.7)";
         ctx.lineWidth = Math.max(0.8, s * 0.008);
         for (let i = 0; i < 2; i += 1) {
           const p = (u * 0.6 + i * 0.5) % 1;
-          ctx.globalAlpha = Math.sin(p * Math.PI) * (1 - k) * grow;
+          ctx.globalAlpha = base0 * Math.sin(p * Math.PI) * (1 - k) * grow;
           const x0 = mx + (i ? 0.02 : -0.02) * s;
           const y0 = my - 0.08 * s - p * 0.14 * s;
           ctx.beginPath();
@@ -313,7 +314,7 @@ export const RESTING_ROUTINES: readonly Routine[] = [
           ctx.quadraticCurveTo(x0 + 0.03 * s * Math.sin(u * 3 + i), y0 + 0.025 * s, x0, y0);
           ctx.stroke();
         }
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = base0;
       }
     },
   },

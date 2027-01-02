@@ -114,6 +114,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
       const { s, X, Y, base } = desk(f, c);
       const { ctx } = f;
       ctx.globalAlpha *= c.desk;
+      const base0 = ctx.globalAlpha;
       ctx.strokeStyle = "rgba(225,236,255,0.95)";
       ctx.lineCap = "round";
       ctx.lineWidth = Math.max(1.2, s * 0.014);
@@ -121,7 +122,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
         const p = (c.u * 3.5 + i / 5) % 1;
         const y = base - s * (0.03 + 0.03 * i);
         const x0 = X(1.05 - 0.3 * p);
-        ctx.globalAlpha = c.desk * Math.sin(p * Math.PI);
+        ctx.globalAlpha = base0 * Math.sin(p * Math.PI);
         ctx.beginPath();
         ctx.moveTo(x0, y);
         ctx.lineTo(x0 - ((f.deskSide ?? 1) >= 0 ? 1 : -1) * s * (0.12 + 0.06 * hash01(i)), y);
@@ -132,7 +133,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
       if (p < 1 && s >= 32) {
         const x = X(0.42) - p * s * 0.28;
         const y = Y(0.2) - Math.sin(p * Math.PI) * s * 0.14 + p * p * s * 0.1;
-        ctx.globalAlpha = c.desk * (1 - p * p);
+        ctx.globalAlpha = base0 * (1 - p * p);
         ctx.fillStyle = "rgba(170,215,255,0.95)";
         ctx.strokeStyle = "rgba(30,60,110,0.55)";
         ctx.lineWidth = Math.max(0.7, s * 0.006);
@@ -170,6 +171,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
       const w = s * 0.11;
       const h = s * 0.12;
       ctx.save();
+      const base0 = ctx.globalAlpha;
       ctx.globalAlpha *= smooth(u / 0.4);
       ctx.translate(x, y);
       ctx.rotate(-0.5 * sip);
@@ -195,7 +197,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
         ctx.lineWidth = Math.max(0.8, s * 0.008);
         for (const i of [0, 1]) {
           const p = (u * 0.6 + i * 0.5) % 1;
-          ctx.globalAlpha = Math.sin(p * Math.PI) * (1 - sip / 0.3);
+          ctx.globalAlpha = base0 * Math.sin(p * Math.PI) * (1 - sip / 0.3);
           ctx.beginPath();
           for (let k = 0; k <= 6; k += 1) {
             const yy = y - h * 0.6 - p * s * 0.12 - k * s * 0.012;
@@ -205,7 +207,7 @@ export const BUSY_ROUTINES: readonly Routine[] = [
           }
           ctx.stroke();
         }
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = base0;
       }
       rimHand(f, x + w * 0.55, y + h * 0.2, 0.4);
     },
