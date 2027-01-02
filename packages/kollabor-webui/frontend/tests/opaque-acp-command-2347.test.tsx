@@ -36,17 +36,20 @@ it("preserves an opaque saved command on save/check and replaces it only in full
       api={api as unknown as EngineApi} profile={profile} profiles={[profile]}
       open initialStep="connect" onOpenChange={() => {}} onSaved={() => {}}
     />));
-    expect(document.body.textContent).toContain("Replace the command and all arguments to change them.");
-    expect(input("Command").value).toBe("••••••••");
-    expect(input("Arguments").disabled).toBe(true);
+    expect(document.body.textContent).toContain("The saved command and arguments stay hidden.");
+    expect(document.body.textContent).toContain("ACP adapter configured");
+    expect(document.querySelector('[aria-label="Command"]')).toBeNull();
     await click("Check Connection");
     expect(api.checkProvider).toHaveBeenCalledWith(expect.objectContaining({
       profile_name: "Harness", provider: "acp", command: ["••••••••"],
     }));
     await click("Save Provider");
-    expect(api.updateProfile).toHaveBeenCalledWith("Harness", { command: ["••••••••"] });
+    const unchangedUpdate = api.updateProfile.mock.calls[0]?.[1] as Record<string, unknown> | undefined;
+    expect(unchangedUpdate).toBeTruthy();
+    expect(unchangedUpdate).not.toHaveProperty("command");
+    await click("Replace Command and Arguments");
+    expect(input("Command").value).toBe("");
     await fill("Command", "replacement-runner");
-    expect(input("Arguments").disabled).toBe(false);
     await fill("Arguments", "--mode plan");
     await click("Save Provider");
     expect(api.updateProfile).toHaveBeenLastCalledWith("Harness", {

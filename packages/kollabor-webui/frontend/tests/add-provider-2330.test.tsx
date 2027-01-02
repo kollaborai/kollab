@@ -519,8 +519,8 @@ describe("Add Provider dialog (#2330)", () => {
     await act(async () => {});
     await click("Runner");
     await click("Edit");
-    await click("Next");
-    expect(host.textContent).toContain("Replace the command and all arguments to change them.");
+    expect(host.textContent).toContain("The saved command and arguments stay hidden.");
+    await click("Replace Command and Arguments");
     await fill("Command", "runner");
     await fill("Arguments", "--mode review");
     await click("Save Provider");

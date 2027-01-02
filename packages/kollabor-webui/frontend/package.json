@@ -28,6 +28,7 @@
     "test:e2e:composer-draft-rebuild": "node tests/composer-draft-rebuild-browser-acceptance.mjs",
     "test:e2e:composer-image-restore": "node tests/composer-image-restore-browser-acceptance.mjs",
     "test:e2e:profile-rows": "node tests/acceptance/profile-rows.browser.mjs",
+    "test:e2e:issue-3902-provider": "node tests/acceptance/issue-3902-provider-proof.browser.mjs",
     "test:e2e:llm-provider-remove": "node tests/llm-provider-removal.browser.mjs",
     "test:e2e:1367-handover": "node tests/acceptance/1367-handover.browser.mjs",
     "test:e2e:chat-send-retry": "node tests/acceptance/chat-send-retry.browser.mjs",
