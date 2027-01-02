@@ -259,7 +259,11 @@ live. Speech itself is only checked on a real phone.
 
 ## Startup
 
-The port is `KOLLAB_WEBUI_PORT`, or 8080 if that is unset.
+Stable uses `KOLLAB_WEBUI_PORT` when set, or defaults to port 8080. Nightly
+defaults to 8081. If the default is occupied, the desktop app and CLI try the
+next ports in that channel's 20-port range, and the desktop window follows the
+port the runtime actually bound. A Stable override stays fixed. The Nightly app ignores
+that inherited override so it can launch separately.
 
 1. **Attach:** if a Kollab web UI already answers on the port, the window
    opens it. The app checks `/openapi.json` the same way `kollab --web-ui`

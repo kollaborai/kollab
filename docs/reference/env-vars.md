@@ -376,9 +376,12 @@ The WebUI uses direct private binding and a same-host engine.
 
 ### KOLLAB_WEBUI_PORT
 
-Port for the direct-bound `kollabor-webui` server.
+Port for the direct-bound `kollabor-webui` server. `kollab --web-ui` treats an
+explicit value as fixed; when unset it uses 8080 for Stable or 8081 for Nightly
+and tries up to 20 consecutive ports if the default is occupied. Direct
+`kollabor-webui` launches use this port as-is.
 
-Default: `8080`
+Default: `8080` (Stable); `8081` (Nightly `kollab --web-ui`)
 
 ### KOLLAB_WEBUI_NO_BROWSER
 

@@ -212,6 +212,11 @@ Then open:
 http://127.0.0.1:8080
 ```
 
+When launched through `kollab --web-ui`, an occupied default port makes the
+launcher try the next available port (8080 for Stable, 8081 for Nightly). An
+explicit `KOLLAB_WEBUI_PORT` is fixed and fails with an actionable message if
+unavailable. A direct `kollabor-webui` launch uses its configured port as-is.
+
 To open it from another device, such as a phone on your VPN, list the extra
 addresses in `KOLLAB_WEBUI_HOSTS` (comma-separated; it also works with
 `kollab --web-ui`). Pages opened there reach the engine through the web UI's
