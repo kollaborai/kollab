@@ -108,6 +108,7 @@ Tests are defined in JSON files with a simple schema:
 | `menu_delay` | 0.5 | Delay for menu animations (seconds) |
 | `real_home` | `false` | Run against the real `HOME` (prints a warning); see HOME Isolation |
 | `first_run` | `false` | Leave the throwaway `HOME` unseeded, so the first-run wizard shows |
+| `single_process_ok` | `false` | Permit the app to fall back to single-process mode |
 
 ### HOME Isolation
 
@@ -123,7 +124,7 @@ agents (paid model calls) and write conversation logs and vault entries there.
   variables from the caller's shell are dropped so they cannot redirect the app
   to a developer-owned config directory. The runner prints the original temp
   directory as `home:`.
-- Every isolated run gets `KOLLAB_HUB_SOCKET_ROOT` under its throwaway HOME,
+- Every isolated run gets a short, private `KOLLAB_HUB_SOCKET_ROOT` under the system's `/tmp`,
   so its agents and engine discover only that run's Hub. A spec without its
   own `HOME` also gets `KOLLAB_PROJECT_ROOT` inside the throwaway HOME.
 - A spec that sets `HOME` inside its own command (the usual throwaway-`HOME`
@@ -141,11 +142,14 @@ agents (paid model calls) and write conversation logs and vault entries there.
   non-directory components, or unreadable paths also preserve `HOME`. Only a
   HOME without project-scoped or global-mode Hub state and with an empty or
   absent private socket root is automatically deleted.
-  The warning prints the retained HOME. After inspecting its evidence and
+  The warning prints the retained HOME and socket root. After inspecting its evidence and
   independently establishing that no process owns its runtime resources, remove
   that run's leftover state manually; automatic shared-state pruning is outside
   this cleanup's scope.
   `KOLLAB_TMUX_KEEP=1` keeps the tmux session and the `HOME`.
+- The runner records pane output and fails if it sees the daemon's single-process
+  fallback message, even if the alternate screen hides it. Set
+  `config.single_process_ok` to `true` only when that fallback is expected.
 - `KOLLAB_WEBUI_HOSTS` (the developer's VPN address) is dropped from the app
   command and every `shell` step, so a web UI a spec starts listens on
   `127.0.0.1` only.

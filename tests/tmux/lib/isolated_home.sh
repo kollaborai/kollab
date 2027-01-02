@@ -19,6 +19,7 @@
 # so tmux, ps and the script's own tools keep the real one.
 
 ISOLATED_HOME=""
+ISOLATED_SOCKET_ROOT=""
 ISOLATED_ENV=""
 ISOLATED_PYTHON=""
 
@@ -29,6 +30,7 @@ isolated_home_setup() {
     [ -x "$ISOLATED_PYTHON" ] || ISOLATED_PYTHON="$(python -c 'import sys; print(sys.executable)')"
     ISOLATED_HOME="$(mktemp -d "${TMPDIR:-/tmp}/kollab-tmux-home.XXXXXX")"
     ISOLATED_HOME="$(cd "$ISOLATED_HOME" && pwd -P)"
+    ISOLATED_SOCKET_ROOT="$(mktemp -d "$(cd /tmp && pwd -P)/kollab-tmux-hs.XXXXXX")"
     mkdir -p "$ISOLATED_HOME/project" "$ISOLATED_HOME/.kollab"
     # a configured machine, so the first-run wizard does not cover what the script checks
     local config="${1:-}"
@@ -37,12 +39,12 @@ isolated_home_setup() {
     touch "$ISOLATED_HOME/.kollab/connect-guide-seen"
     # KOLLAB_WEBUI_HOSTS is the developer's VPN address: a web UI would listen there too
     # shellcheck disable=SC2034  # read by the scripts that source this file
-    ISOLATED_ENV="env -u KOLLAB_WEBUI_HOSTS KOLLAB_NO_KEYRING=1 KOLLAB_PICKER_WARM=0 HOME=$ISOLATED_HOME KOLLAB_PROJECT_ROOT=$ISOLATED_HOME/project KOLLAB_HUB_SOCKET_ROOT=$ISOLATED_HOME/hs"
+    ISOLATED_ENV="env -u KOLLAB_WEBUI_HOSTS KOLLAB_NO_KEYRING=1 KOLLAB_PICKER_WARM=0 HOME=$ISOLATED_HOME KOLLAB_PROJECT_ROOT=$ISOLATED_HOME/project KOLLAB_HUB_SOCKET_ROOT=$ISOLATED_SOCKET_ROOT"
 }
 
 isolated_run() {
     env -u KOLLAB_WEBUI_HOSTS KOLLAB_NO_KEYRING=1 KOLLAB_PICKER_WARM=0 HOME="$ISOLATED_HOME" \
-        KOLLAB_PROJECT_ROOT="$ISOLATED_HOME/project" KOLLAB_HUB_SOCKET_ROOT="$ISOLATED_HOME/hs" "$@"
+        KOLLAB_PROJECT_ROOT="$ISOLATED_HOME/project" KOLLAB_HUB_SOCKET_ROOT="$ISOLATED_SOCKET_ROOT" "$@"
 }
 
 # Pids whose environment says HOME is this script's throwaway HOME. The unique
@@ -77,10 +79,15 @@ isolated_home_cleanup() {
     done
     # Shutdown owns socket removal. Retain HOME if any Hub state remains.
     if "$ISOLATED_PYTHON" "$REPO_ROOT/tests/tmux/lib/cleanup_hub.py" \
-        "$ISOLATED_HOME" "$ISOLATED_HOME/project" "$ISOLATED_HOME/hs" --private; then
+        "$ISOLATED_HOME" "$ISOLATED_HOME/project" "$ISOLATED_SOCKET_ROOT" --private; then
+        if [ -d "$ISOLATED_SOCKET_ROOT" ] && ! rmdir "$ISOLATED_SOCKET_ROOT"; then
+            printf '[WARN] Cannot remove socket root; preserving HOME %s and sockets %s\n' "$ISOLATED_HOME" "$ISOLATED_SOCKET_ROOT" >&2
+            return 1
+        fi
         rm -rf "$ISOLATED_HOME"
         ISOLATED_HOME=""
+        ISOLATED_SOCKET_ROOT=""
     else
-        printf '[WARN] Hub state remains or path is uncertain; preserving isolated HOME for inspection: %s\n' "$ISOLATED_HOME" >&2
+        printf '[WARN] Hub state remains or path is uncertain; preserving HOME %s and sockets %s\n' "$ISOLATED_HOME" "$ISOLATED_SOCKET_ROOT" >&2
     fi
 }
