@@ -150,7 +150,16 @@ explicit shell/PATH selection wins, otherwise the new managed pin is used. If
 only the existing managed 2.1.1 is available, it remains usable, including on
 a cold cache. Version 2.1.1 reports only its last request even on the prompt
 response, so kollab does not treat that response as a turn total; its context
-sample is labeled `last req`. Kollab does not install an adapter in the background.
+sample is labeled `last req`. Kollab does not install an adapter in the background
+on its own. A remote device may request a built-in adapter install on the agent's computer. The `adapter_install` agent-settings operation
+requires open trust and remote editing and returns immediately; repeated starts
+while it runs share the same installation. `adapter_install_state` reads its
+device-local, in-memory `idle`, `installing`, `done`, or `failed` state and a
+failure message. Failed installs can be retried. Only the built-in key selects
+the pinned package; request fields cannot override it. The local install route
+and this operation share the installer and refresh executable resolution on
+success. State is cleared when the owning process restarts. The remote UI is a
+separate change.
 When an existing managed 2.1.1 session moves to an identified Codex adapter,
 kollab attempts to resume the same session. If the selected adapter cannot be
 identified or resume fails, startup reports the problem and retains the saved
