@@ -328,4 +328,19 @@ describe("harness provider UX (#3902)", () => {
     expect(api.listModelChoices).toHaveBeenCalledTimes(2);
     await act(async () => catalog.resolve({ choices: [] }));
   });
+
+  it("shows the result of a check in the provider's own panel, scrolls to it, and marks a failure", async () => {
+    const api = makeApi();
+    api.testProfile.mockResolvedValue({ success: false, message: "The harness did not answer." });
+    await renderProviders(api);
+    const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView);
+    scroll.mockClear();
+    await click("Check Connection");
+    const panel = host.querySelector('[aria-label="Disposable Harness Provider Details"]');
+    const alert = panel?.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe("The harness did not answer.");
+    expect(alert?.className).toContain("text-destructive");
+    expect(scroll.mock.contexts).toContain(alert);
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  });
 });
