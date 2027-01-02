@@ -1435,20 +1435,36 @@ export class EngineApi {
     return new class extends EngineApi {
       override async installAcpAdapter(adapter: string) {
         const deadline = Date.now() + 10 * 60 * 1000;
+        const timeoutResult = {
+          success: false as const,
+          message: "The install is taking longer than expected. Press Install to check again.",
+        };
         const call = (operation: string) => engine.remoteAgentSettingsCall<{ state: string; message: string }>(
           sessionId, operation, { adapter },
         );
-        let result = await call("adapter_install");
+        const callUntilDeadline = (operation: string) => {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) return Promise.resolve(null);
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          return Promise.race([
+            call(operation).then((value) => ({ value })),
+            new Promise<null>((resolve) => {
+              timer = setTimeout(() => resolve(null), remaining);
+            }),
+          ]).finally(() => {
+            if (timer !== undefined) clearTimeout(timer);
+          });
+        };
+        const started = await callUntilDeadline("adapter_install");
+        if (!started) return timeoutResult;
+        let result = started.value;
         while (result.state === "installing") {
           const remaining = deadline - Date.now();
-          if (remaining <= 0) {
-            return { success: false, message: "The install is taking longer than expected. Press Install to check again." };
-          }
+          if (remaining <= 0) return timeoutResult;
           await new Promise((resolve) => setTimeout(resolve, Math.min(2000, remaining)));
-          if (Date.now() >= deadline) {
-            return { success: false, message: "The install is taking longer than expected. Press Install to check again." };
-          }
-          result = await call("adapter_install_state");
+          const next = await callUntilDeadline("adapter_install_state");
+          if (!next) return timeoutResult;
+          result = next.value;
         }
         return { success: result.state === "done", message: result.state === "done" ? "" : result.message };
       }
