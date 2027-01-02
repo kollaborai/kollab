@@ -8,7 +8,8 @@ configured command, but their support and qualification depend on that command
 and version.
 
 If a built-in adapter is missing when selecting a model, the current model stays
-active. Open Settings > Providers, choose the provider, and press Check Connection,
+active. In the web app, select Open Providers in the notice, or open Settings > Providers.
+Choose the provider, and press Check Connection,
 then Install to download its adapter. If Node.js is unavailable, Kollab also
 installs a private runtime for its own use. Installation failures are shown there
 and can be retried.
