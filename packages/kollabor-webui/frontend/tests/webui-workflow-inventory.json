@@ -2559,6 +2559,7 @@
       "src/components/panels/NetworkPanel.tsx:TrustControl:input:1",
       "src/components/panels/NetworkPanel.tsx:TrustControl:p:1",
       "src/components/panels/NotificationSettings.tsx:NotificationSettingsPanel:Button:1",
+      "src/components/panels/NotificationSettings.tsx:NotificationSettingsPanel:Button:2",
       "src/components/panels/NotificationSettings.tsx:NotificationSettingsPanel:SwitchRow:1",
       "src/components/panels/NotificationSettings.tsx:NotificationSettingsPanel:p:1",
       "src/components/panels/NotificationSettings.tsx:NotificationSettingsPanel:p:2",

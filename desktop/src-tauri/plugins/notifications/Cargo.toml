@@ -1,0 +1,12 @@
+[package]
+name = "tauri-plugin-kollab-notifications"
+version = "0.1.0"
+edition = "2021"
+links = "tauri-plugin-kollab-notifications"
+publish = false
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+tauri = { version = "2", features = ["wry"] }

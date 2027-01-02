@@ -36,7 +36,11 @@ pub fn run() {
     #[cfg(desktop)]
     desktop::run();
     #[cfg(mobile)]
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_kollab_notifications::init());
+    #[cfg(mobile)]
+    builder
         .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_biometric::init())
         // Its own click handler cancels a link's tap and calls a command this app does not allow, so the link would do
@@ -65,7 +69,8 @@ pub fn run() {
                     tauri::webview::NewWindowResponse::Deny
                 })
                 .initialization_script(format!(
-                    "window.__KOLLAB_APP__ = {{ relink() {{ location.replace({RELINK:?}); }} }};"
+                    "window.__KOLLAB_APP__ = {{ {} relink() {{ location.replace({RELINK:?}); }} }};",
+                    if cfg!(target_os = "ios") { "notifications: \"ios\"," } else { "notifications: \"android\"," }
                 ));
             // The arrows and Done bar covers the terminal's last line. A tap outside the field closes the keyboard.
             #[cfg(target_os = "ios")]

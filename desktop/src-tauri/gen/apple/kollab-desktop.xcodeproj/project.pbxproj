@@ -8,7 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		3C66E52761F4F22238C06593 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = D901A9C083DB252F7D627C13 /* assets */; };
-		A1498BA162C1409E8A4B1C58 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B192ABF3E46F4B33B905D213 /* PrivacyInfo.xcprivacy */; };
 		600A12CD5D70FBC68F8C6208 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D6347BD90784B5EFDD03F3F2 /* Security.framework */; };
 		6CCF071C06D121EA1A8CE1B9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9BD0F4648F5EF7535AF338CB /* Assets.xcassets */; };
 		80993678BCCEABC0A426ADF8 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 673D51DAA276D9B48E65F822 /* QuartzCore.framework */; };
@@ -17,20 +16,51 @@
 		B317B18ECFCB6709EFBB40AC /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FD835C5A511B7FBA363C96B6 /* Metal.framework */; };
 		B3D63D4AD236C5A15C02DEF3 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F2D19E8EC05BCB8BB3E3849B /* UIKit.framework */; };
 		B4EF72ACB9E568E46F180598 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3D332AB71FA7944C5C5B39D0 /* MetalKit.framework */; };
+		B7EF336B5436C3552E04509E /* Seal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A5CD10C3A1B5E94352CAEC5 /* Seal.swift */; };
 		CFEEEA05D0B6852AE90280F0 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = DAE05ECBA83C55D519506028 /* main.mm */; };
+		D739308C2A2E7392B50064CE /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9400CC3798FBA8D20D93221C /* NotificationService.swift */; };
 		E48283B32D7BBCEB1D02AFE8 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 08FDD9EA42EE7E60F4AE63A7 /* WebKit.framework */; };
+		F3940A718CB96DDF85096A0A /* KollabNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = FC0F379AF2AB735C7C29B0CF /* KollabNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F49E1A2485426139BAD6BEED /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 9E4B21F12C9428E06A3BBE44 /* PrivacyInfo.xcprivacy */; };
 		F63681D2EEEC08BCC8E29B06 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CABA05F40CD990A01AF39922 /* CoreGraphics.framework */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		6FF00F45CC9F14C5CC478946 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 3E532A86FB15A290B407B686 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 943BC639B9CCC3355C93A04E;
+			remoteInfo = KollabNotifications;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C1654ACE295473583A60E781 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F3940A718CB96DDF85096A0A /* KollabNotifications.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		08FDD9EA42EE7E60F4AE63A7 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
+		22D9D05EDDB645E1DD22B918 /* phone_nav.rs */ = {isa = PBXFileReference; path = phone_nav.rs; sourceTree = "<group>"; };
 		28B86B52D8C953A42ED641B2 /* kollab-desktop_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "kollab-desktop_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		3A5CD10C3A1B5E94352CAEC5 /* Seal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Seal.swift; sourceTree = "<group>"; };
 		3C73659B4C6D374CDED4EC94 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
 		3D332AB71FA7944C5C5B39D0 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		654C44962CD39991746F98D6 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		673D51DAA276D9B48E65F822 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
+		9400CC3798FBA8D20D93221C /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		9BD0F4648F5EF7535AF338CB /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		B192ABF3E46F4B33B905D213 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT; };
+		9E4B21F12C9428E06A3BBE44 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		9EEB29C427D6A1781447028C /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
 		A78115C8A0D5E50463A972D2 /* desktop.rs */ = {isa = PBXFileReference; path = desktop.rs; sourceTree = "<group>"; };
 		CABA05F40CD990A01AF39922 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
@@ -42,6 +72,7 @@
 		DC0785BEBF1DA2CBD5D3CFBC /* kollab-desktop_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "kollab-desktop_iOS.entitlements"; sourceTree = "<group>"; };
 		EB17B73523276680AB80A04A /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
 		F2D19E8EC05BCB8BB3E3849B /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		FC0F379AF2AB735C7C29B0CF /* KollabNotifications.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KollabNotifications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		FC76C8BC4C07550CCDAF8EE8 /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
 		FD835C5A511B7FBA363C96B6 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
@@ -85,11 +116,13 @@
 			isa = PBXGroup;
 			children = (
 				D901A9C083DB252F7D627C13 /* assets */,
-				B192ABF3E46F4B33B905D213 /* PrivacyInfo.xcprivacy */,
 				9BD0F4648F5EF7535AF338CB /* Assets.xcassets */,
 				654C44962CD39991746F98D6 /* LaunchScreen.storyboard */,
+				9E4B21F12C9428E06A3BBE44 /* PrivacyInfo.xcprivacy */,
 				0B518B38B7078363EEC17833 /* Externals */,
 				6EE8AB1F34C7A38AB45CBE56 /* kollab-desktop_iOS */,
+				7B68007B372CFBAF806C61F1 /* KollabSeal */,
+				E12FDEB35343FC292A51C864 /* NotificationService */,
 				5568673EB734B36FA50C0D76 /* Sources */,
 				C853D34FC3AC36156A21061A /* src */,
 				73D8E5C4BD73108D06214EA8 /* Frameworks */,
@@ -109,6 +142,7 @@
 			isa = PBXGroup;
 			children = (
 				28B86B52D8C953A42ED641B2 /* kollab-desktop_iOS.app */,
+				FC0F379AF2AB735C7C29B0CF /* KollabNotifications.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -137,6 +171,15 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
+		7B68007B372CFBAF806C61F1 /* KollabSeal */ = {
+			isa = PBXGroup;
+			children = (
+				3A5CD10C3A1B5E94352CAEC5 /* Seal.swift */,
+			);
+			name = KollabSeal;
+			path = ../../plugins/notifications/ios/Seal/Sources/KollabSeal;
+			sourceTree = "<group>";
+		};
 		C5E727933C247EF43F9D1203 /* bindings */ = {
 			isa = PBXGroup;
 			children = (
@@ -151,15 +194,42 @@
 				A78115C8A0D5E50463A972D2 /* desktop.rs */,
 				9EEB29C427D6A1781447028C /* lib.rs */,
 				3C73659B4C6D374CDED4EC94 /* main.rs */,
+				22D9D05EDDB645E1DD22B918 /* phone_nav.rs */,
 				D2ABD9C67A3560D2108C8304 /* updater.rs */,
 			);
 			name = src;
 			path = ../../src;
 			sourceTree = "<group>";
 		};
+		E12FDEB35343FC292A51C864 /* NotificationService */ = {
+			isa = PBXGroup;
+			children = (
+				9400CC3798FBA8D20D93221C /* NotificationService.swift */,
+			);
+			path = NotificationService;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		943BC639B9CCC3355C93A04E /* KollabNotifications */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6268FF927EE51CDBD76AD297 /* Build configuration list for PBXNativeTarget "KollabNotifications" */;
+			buildPhases = (
+				6D5625BFD561E3A27A927A79 /* Sources */,
+				C3994869DEC7ED63E5C5192A /* Take the App's Version Numbers */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KollabNotifications;
+			packageProductDependencies = (
+			);
+			productName = KollabNotifications;
+			productReference = FC0F379AF2AB735C7C29B0CF /* KollabNotifications.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		99E271E92CF871FEA6E6073D /* kollab-desktop_iOS */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = BDC4303F7005C2000DDC679B /* Build configuration list for PBXNativeTarget "kollab-desktop_iOS" */;
@@ -168,10 +238,12 @@
 				2B368AB747937E9A79F051BE /* Sources */,
 				E6068F88BE5CAA77CE484A33 /* Resources */,
 				EB75033CE93D001C53274FB0 /* Frameworks */,
+				C1654ACE295473583A60E781 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				154155CD9E5D9EB49BBFC789 /* PBXTargetDependency */,
 			);
 			name = "kollab-desktop_iOS";
 			packageProductDependencies = (
@@ -206,6 +278,7 @@
 			projectRoot = "";
 			targets = (
 				99E271E92CF871FEA6E6073D /* kollab-desktop_iOS */,
+				943BC639B9CCC3355C93A04E /* KollabNotifications */,
 			);
 		};
 /* End PBXProject section */
@@ -217,14 +290,34 @@
 			files = (
 				6CCF071C06D121EA1A8CE1B9 /* Assets.xcassets in Resources */,
 				8FE715ADC0142474ADECD862 /* LaunchScreen.storyboard in Resources */,
+				F49E1A2485426139BAD6BEED /* PrivacyInfo.xcprivacy in Resources */,
 				3C66E52761F4F22238C06593 /* assets in Resources */,
-				A1498BA162C1409E8A4B1C58 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		C3994869DEC7ED63E5C5192A /* Take the App's Version Numbers */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Take the App's Version Numbers";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "for key in CFBundleShortVersionString CFBundleVersion; do\n  value=$(/usr/libexec/PlistBuddy -c \"Print :$key\" \"$SRCROOT/kollab-desktop_iOS/Info.plist\") || exit 1\n  /usr/libexec/PlistBuddy -c \"Set :$key $value\" \"$TARGET_BUILD_DIR/$INFOPLIST_PATH\" || exit 1\ndone\n";
+		};
 		CB71868F447AA5D90B87C47C /* Build Rust Code */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -257,9 +350,46 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		6D5625BFD561E3A27A927A79 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D739308C2A2E7392B50064CE /* NotificationService.swift in Sources */,
+				B7EF336B5436C3552E04509E /* Seal.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		154155CD9E5D9EB49BBFC789 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 943BC639B9CCC3355C93A04E /* KollabNotifications */;
+			targetProxy = 6FF00F45CC9F14C5CC478946 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		226F59EA98CE2747B4C6C23B /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = ai.kollabor.kollab.NotificationService;
+				PRODUCT_NAME = KollabNotifications;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = release;
+		};
 		48A5CE3CA8FD3C622AEBF2D2 /* debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -347,9 +477,9 @@
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.kollabor.kollab;
-				PRODUCT_NAME = "Kollab";
+				PRODUCT_NAME = Kollab;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALID_ARCHS = arm64;
 			};
 			name = debug;
@@ -378,9 +508,9 @@
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.kollabor.kollab;
-				PRODUCT_NAME = "Kollab";
+				PRODUCT_NAME = Kollab;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1";
+				TARGETED_DEVICE_FAMILY = 1;
 				VALID_ARCHS = arm64;
 			};
 			name = release;
@@ -441,6 +571,26 @@
 			};
 			name = release;
 		};
+		B55C5D1C22776ED41C60F195 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = ai.kollabor.kollab.NotificationService;
+				PRODUCT_NAME = KollabNotifications;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -449,6 +599,15 @@
 			buildConfigurations = (
 				48A5CE3CA8FD3C622AEBF2D2 /* debug */,
 				9513691006B4256F29DE6A47 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		6268FF927EE51CDBD76AD297 /* Build configuration list for PBXNativeTarget "KollabNotifications" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B55C5D1C22776ED41C60F195 /* debug */,
+				226F59EA98CE2747B4C6C23B /* release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = debug;
