@@ -6,6 +6,8 @@ interface EmptyEditorStateProps {
 }
 
 export function EmptyEditorState({ showFilePicker, onOpenFiles }: EmptyEditorStateProps) {
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+  const modKey = isMac ? "cmd" : "ctrl";
   return (
     <div className="flex h-full flex-col" data-empty-editor="">
       <div className="relative flex flex-1 flex-col items-center justify-center gap-4">
@@ -15,10 +17,10 @@ export function EmptyEditorState({ showFilePicker, onOpenFiles }: EmptyEditorSta
           <div className="space-y-2 text-center">
             <p className="font-mono text-[11px] text-muted-foreground">select a file to open</p>
             {showFilePicker && <Button type="button" size="lg" className="min-h-10" onClick={onOpenFiles}>Browse files</Button>}
-            <div className="flex items-center gap-3 text-[10px] text-muted-foreground/70">
-              <kbd className="font-mono">cmd+p</kbd>
+            <div className="flex items-center gap-3 text-[10px] text-muted-foreground/70 pointer-coarse:hidden">
+              <kbd className="font-mono">{`${modKey}+p`}</kbd>
               <span>quick open</span>
-              <kbd className="font-mono">cmd+\</kbd>
+              <kbd className="font-mono">{`${modKey}+\\`}</kbd>
               <span>split</span>
             </div>
           </div>
