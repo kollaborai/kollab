@@ -33,7 +33,7 @@ export function NoticeBar({
       className="text-muted-foreground flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1 text-xs"
     >
       <span className={cn("min-w-0 flex-1", urgent && "text-foreground")}>{children}</span>
-      {actions}
+      {actions ? <div className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 sm:w-auto">{actions}</div> : null}
       {details}
       {onDismiss ? (
         <Button type="button" variant="ghost" size="icon-xs" aria-label="Dismiss" className="pointer-coarse:size-11" onClick={onDismiss}>
