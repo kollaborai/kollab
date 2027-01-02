@@ -143,36 +143,6 @@ if os.name == "nt":
         finally:
             _kernel32.CloseHandle(h)
 
-    def _win_tree_members(
-        pid: int, protect: set[int], root_created: int | None
-    ) -> list[tuple[int, int | None]]:
-        """``pid`` and its descendants as (pid, created): leaves first, root last."""
-        if pid == os.getpid() or pid in protect:
-            return []
-        table = process_table()
-        kids: dict[int, list[int]] = {}
-        for child, (ppid, _, _) in table.items():
-            kids.setdefault(ppid, []).append(child)
-        created_of: dict[int, int | None] = {pid: root_created}
-        order = [pid]
-        for parent in order:  # breadth-first; the list grows while we walk it
-            for child in kids.get(parent, []):
-                if child in created_of or child in protect or child == os.getpid():
-                    continue
-                child_created = table[child][1]
-                if not child_created:
-                    logger.warning(
-                        "kill_tree: pid %s has an unreadable creation time; its subtree is left alone",
-                        child,
-                    )
-                    continue
-                # a child created before its parent means the parent pid was reused
-                if child_created < (created_of[parent] or 0):
-                    continue
-                created_of[child] = child_created
-                order.append(child)
-        return [(member, created_of[member]) for member in reversed(order)]
-
     def _win_stop_signal(
         loop: asyncio.AbstractEventLoop, callback: Callable[[], None]
     ) -> Callable[[], None]:
@@ -351,6 +321,37 @@ def kill(pid: int) -> None:
         os.kill(pid, HARD)
     else:
         _win_terminate(pid)
+
+
+def _win_tree_members(
+    pid: int, protect: set[int], root_created: int | None
+) -> list[tuple[int, int | None]]:
+    """``pid`` and its descendants as (pid, created): leaves first, root last."""
+    if pid == os.getpid() or pid in protect:
+        return []
+    table = process_table()
+    kids: dict[int, list[int]] = {}
+    for child, (ppid, _, _) in table.items():
+        kids.setdefault(ppid, []).append(child)
+    created_of: dict[int, int | None] = {pid: root_created}
+    order = [pid]
+    for parent in order:  # breadth-first; the list grows while we walk it
+        for child in kids.get(parent, []):
+            if child in created_of or child in protect or child == os.getpid():
+                continue
+            child_created = table[child][1]
+            if not child_created:
+                logger.warning(
+                    "kill_tree: pid %s has an unreadable creation time; its subtree is left alone",
+                    child,
+                )
+                continue
+            # a child created before its parent means the parent pid was reused
+            if child_created < (created_of[parent] or 0):
+                continue
+            created_of[child] = child_created
+            order.append(child)
+    return [(member, created_of[member]) for member in reversed(order)]
 
 
 def kill_tree(
