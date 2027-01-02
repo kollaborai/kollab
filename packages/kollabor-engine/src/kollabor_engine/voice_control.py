@@ -2,9 +2,9 @@
 
 Wires EngineRuntimeHost and EngineSessionRouter into the live engine. A final
 transcript enters the selected session through the router (ordinary admission
-and PermissionManager) as a /turns call; the reply streams back to the worker
-as one speech-ready sentence per line, and the session's own events become
-voice events. A /turns client that disconnects before "done" is a barge-in.
+and PermissionManager) as a /turns call. What the agent says back, it says with
+its speak tool: while a room's /speech stream is open the agent is in voice mode,
+and each line it says goes down that stream as speech-ready sentences (#3506).
 """
 
 from __future__ import annotations
@@ -17,17 +17,17 @@ import logging
 import re
 import time
 from collections import deque
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
+from contextlib import suppress
+from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from kollabor_agent.voice_admission import (
-    add_voice_admission_revoke_listener,
-    revoke_voice_admissions_for_turn,
-)
+from kollabor_agent.voice_admission import add_voice_admission_revoke_listener
+from kollabor_rpc.errors import RpcError
 
 from .voice_livekit import LiveKitRuntime
 from .voice_runtime_host import EngineRuntimeHost, ResolvedVoiceTarget, RuntimeHostError
@@ -40,7 +40,6 @@ from .voice_types import (
     VoiceSessionTicket,
     VoiceSessionView,
     VoiceTranscriptSnapshot,
-    _FrozenModel,
 )
 
 logger = logging.getLogger(__name__)
@@ -50,12 +49,17 @@ REPLAY_RING = 100
 TERMINAL_SESSION_TTL_S = 60.0
 MAX_TERMINAL_SESSIONS = 128
 CHUNK_BYTES = 1500
-MAX_TRANSCRIPT_BYTES = 16 * 1024
-TURN_IDLE_TIMEOUT_S = 600.0
-PARTIAL_INTERVAL_S = 0.25
+VOICE_MODE_RENEW_S = 20.0  # the agent's voice mode ends by itself after 60 s (VoiceMode.LEASE_S)
+SPEECH_KEEPALIVE_S = 15.0
+SPEECH_GAP_S = 15.0  # a worker whose connection broke has this long to come back, and misses nothing
 MAX_SPOKEN_CHARS = 600
+MAX_NOTE_CHARS = 1000  # of a line the user talked over, heard and not heard
 TERMINAL_STATES = {"stopped", "error", "resource_shortage"}
-GREETING_INSTRUCTION = "Greet the user briefly and ask what they want to talk about."
+GREETING_INSTRUCTION = (
+    "The user just turned voice on. Greet them briefly with the speak tool "
+    "and ask what they want to talk about."
+)
+PROBLEM_LINE = "I ran into a problem. Please look at the screen."
 _LOCAL_PROVIDERS = {"ollama", "lmstudio", "local", "mlx", "llamacpp"}
 
 
@@ -63,8 +67,7 @@ def _now_ms() -> int:
     return time.time_ns() // 1_000_000
 
 
-# --- speech output policy ---------------------------------------------------
-
+# --- speech ------------------------------------------------------------------
 
 
 def format_for_speech(text: str) -> str:
@@ -83,95 +86,16 @@ def format_for_speech(text: str) -> str:
     return out
 
 
-_SPOKEN_OPEN = re.compile(r"<spoken_text\s*>", re.I)
-_SPOKEN_CLOSE = re.compile(r"</spoken_text\s*>", re.I)
 # A sentence ends at . ! ? (plus closing quotes) before whitespace, or at a blank line.
 # ponytail: "Dr. Smith" cuts too; a pause there is harmless, a abbreviation list is not worth it.
 _BOUNDARY = re.compile(r"(?<=[.!?])[\"')\]]*(?=\s)|\n\s*\n")
 
 
-def spoken_so_far(raw: str) -> str | None:
-    """The speakable text of a reply that is still streaming; None until it is known.
-
-    split_response_channels(partial=True) reads an unclosed <spoken_text> as
-    malformed and answers "", so a stream reads the channel itself: what follows
-    the opening tag up to its closing tag, minus a closing tag still arriving.
-    A reply with no channel tags is all speech; one with only <display_text>
-    cannot say what is spoken until the reply ends.
-    """
-    match = _SPOKEN_OPEN.search(raw)
-    if match:
-        body = raw[match.end() :]
-        close = _SPOKEN_CLOSE.search(body)
-        if close:
-            return body[: close.start()]
-        cut = body.rfind("<")
-        if cut >= 0 and "</spoken_text>".startswith(body[cut:].lower()):
-            body = body[:cut]
-        return body
-    if "<display_text" in raw.lower():
-        return None
-    from kollabor_ai.response_channels import display_response_text
-
-    return display_response_text(raw, partial=True)
-
-
-def cut_sentences(buffer: str, *, final: bool) -> tuple[list[str], str]:
-    """The complete sentences in `buffer` and the unfinished rest (flushed when final)."""
-    sentences: list[str] = []
-    start = 0
-    for match in _BOUNDARY.finditer(buffer):
-        piece = buffer[start : match.end()].strip()
-        if piece:
-            sentences.append(piece)
-        start = match.end()
-    rest = buffer[start:]
-    if final and rest.strip():
-        sentences.append(rest.strip())
-        rest = ""
-    return sentences, rest
-
-
-class SpeechOutputDecision(_FrozenModel):
-    speak: bool
-    transcript: VoiceTranscriptSnapshot
-    reason_code: str | None = None
-
-
-class SpeechOutputPolicy:
-    @staticmethod
-    def sentence(text: str) -> str:
-        """One sentence in speakable form; "" when nothing is left to say."""
-        spoken = format_for_speech(text)
-        # A lone period is the voice rule for a silent reply.
-        return spoken if any(ch.isalnum() for ch in spoken) else ""
-
-    def prepare(
-        self, response: VoiceTranscriptSnapshot, binding: VoiceSessionBinding
-    ) -> SpeechOutputDecision:
-        if response.speaker != "assistant" or not response.final:
-            return SpeechOutputDecision(
-                speak=False, transcript=response, reason_code="invalid_request"
-            )
-        if response.voice_session_id != binding.voice_session_id:
-            return SpeechOutputDecision(
-                speak=False, transcript=response, reason_code="target_mismatch"
-            )
-        # The model's own spoken_text is the preferred source; the formatter
-        # only runs on whatever text will be said.
-        spoken = format_for_speech(
-            response.spoken_text
-            if response.spoken_text is not None
-            else response.display_text
-        )
-        if not spoken:
-            return SpeechOutputDecision(
-                speak=False,
-                transcript=response.model_copy(update={"spoken_text": None}),
-            )
-        return SpeechOutputDecision(
-            speak=True, transcript=response.model_copy(update={"spoken_text": spoken})
-        )
+def spoken_sentences(line: str) -> list[str]:
+    """What the voice says of one line, a sentence at a time; [] when nothing is left to say."""
+    cuts = [0, *(match.end() for match in _BOUNDARY.finditer(line)), len(line)]
+    spoken = (format_for_speech(line[start:end]) for start, end in zip(cuts, cuts[1:]))
+    return [sentence for sentence in spoken if any(ch.isalnum() for ch in sentence)]
 
 
 # --- disclosure ---------------------------------------------------------------
@@ -223,6 +147,7 @@ class RegistryTargetResolver:
                 "The selected session is not running.",
                 retryable=True,
             )
+        await session.voice_mode(None)  # an agent from an older Kollab says so before setup starts
         if selected_thread_id is not None and selected_thread_id not in getattr(
             session, "known_thread_ids", ()
         ):
@@ -234,15 +159,11 @@ class RegistryTargetResolver:
         daemon = getattr(session, "daemon", None)
         agent_id = session.agent or getattr(daemon, "agent_name", "") or "default"
         profile = getattr(session, "profile", None)
-        session_profile = str(getattr(profile, "name", "") or "default")
         settings = self._settings
         return ResolvedVoiceTarget(
             agent_id=agent_id,
             thread_id=selected_thread_id,
-            # The voice profile and prompt overlay ride on voice turns only.
-            voice_provider_profile_id=(
-                settings.voice_profile_id(session_profile) if settings else session_profile
-            ),
+            voice_provider_profile_id=str(getattr(profile, "name", "") or "default"),
             voice_prompt_revision=(
                 settings.prompt_revision(agent_id) if settings else "default"
             ),
@@ -516,6 +437,16 @@ class _ClosableVoiceEventStream:
 # --- control ------------------------------------------------------------------
 
 
+@dataclass(eq=False)
+class _Speech:
+    """What a room is still to hear from its agent."""
+
+    binding: VoiceSessionBinding
+    session: Any
+    events: asyncio.Queue[dict[str, Any]]
+    renewing: asyncio.Task[Any]
+
+
 class VoiceControl:
     def __init__(
         self,
@@ -525,8 +456,10 @@ class VoiceControl:
         platform_supported: Callable[[], bool] | None = None,
         poll_interval: float = 0.2,
         settings: Any = None,
+        computers: Any = None,
     ) -> None:
         self.settings = settings
+        self.computers = computers  # VoiceComputers: which one hears and speaks
         self.runtime = runtime
         self._registry = registry
         self.hub = VoiceEventHub()
@@ -541,12 +474,13 @@ class VoiceControl:
         self.router = EngineSessionRouter(
             runtime_host=self.host, session_lookup=RegistrySessionLookup(registry)
         )
-        self.policy = SpeechOutputPolicy()
         self._disclosure: dict[str, tuple[bool, str | None]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._terminal_at: dict[str, float] = {}
         self._terminal_eviction_tasks: dict[str, asyncio.Task[None]] = {}
         self._latency: dict[str, dict[str, int]] = {}
+        self._speaking: dict[str, _Speech] = {}  # by room
+        self._listens: dict[str, str] = {}  # the room that a chat's agent talks to
         # The engine issues voice capabilities; the daemon runs the turn. A revoke
         # here (stop, session switch, barge-in) is mirrored into the daemon.
         self._unlisten = add_voice_admission_revoke_listener(self._mirror_revoke)
@@ -568,6 +502,7 @@ class VoiceControl:
             },
         )
         if view.state in TERMINAL_STATES:
+            self._hang_up(view.voice_session_id)
             self.hub.close(view.voice_session_id)
             self._terminal_at.setdefault(view.voice_session_id, time.monotonic())
             self._schedule_terminal_eviction(view.voice_session_id)
@@ -618,12 +553,14 @@ class VoiceControl:
     async def create(
         self, control_session_id: str, request: CreateVoiceSessionRequest
     ) -> VoiceSessionView:
-        view = await self.host.create_session(OWNER_ID, control_session_id, request)
+        computer = await self.computers.for_talk() if self.computers else None
+        view = await self.host.create_session(OWNER_ID, control_session_id, request, computer)
         if view.voice_session_id not in self._disclosure:
             session = self._registry().get(control_session_id)
             profile = getattr(session, "profile", None)
-            if self.settings is not None:
-                profile = self.settings.disclosure_profile(profile)
+            # An agent on another computer answers with what is picked there, not with this computer's picks.
+            if self.settings is not None and not getattr(session, "device", ""):
+                profile = await asyncio.to_thread(self.settings.answering_profile, profile)
             self._disclosure[view.voice_session_id] = llm_disclosure(profile)
         return self._decorate(view)
 
@@ -631,6 +568,13 @@ class VoiceControl:
         self, voice_session_id: str, request: JoinVoiceSessionRequest
     ) -> VoiceSessionTicket:
         return await self.host.issue_join_ticket(OWNER_ID, voice_session_id, request)
+
+    async def link(self, voice_session_id: str) -> str:
+        """The local socket of a new link to the computer that hears and speaks for this talk (#904)."""
+        binding = await self.host.get_binding(OWNER_ID, voice_session_id)
+        if binding.computer is None:
+            raise RuntimeHostError("target_mismatch", 409, "This talk is heard on this computer.")
+        return await self.computers.link(binding.computer)
 
     async def open_phone_bridge(self, voice_session_id: str, generation: int):
         from .phone_audio import PhoneCallError
@@ -648,6 +592,14 @@ class VoiceControl:
         return self._decorate(
             await self.host.stop_session(OWNER_ID, voice_session_id, request)
         )
+
+    async def stop_all(self) -> None:
+        """End every talk: the person's voice is needed for something else."""
+        for view in await self.host.running():
+            with suppress(RuntimeHostError):  # it just ended by itself
+                await self.stop(
+                    view.voice_session_id, StopVoiceSessionRequest(generation=view.generation, reason="user")
+                )
 
     async def status(self, voice_session_id: str) -> VoiceSessionView:
         view = await self.host.get_status(OWNER_ID, voice_session_id)
@@ -706,32 +658,47 @@ class VoiceControl:
         *,
         kind: Literal["speech", "greeting"] = "speech",
         talk_over: bool = False,
-    ) -> AsyncIterator[dict[str, Any]]:
-        """Admit a turn, then stream its reply as speech-ready sentences.
+        heard: str = "",
+        missed: str = "",
+        left_out: Sequence[str] = (),
+    ) -> dict[str, Any]:
+        """Hand the user's words to the agent; what it says back comes out of `speech`.
 
-        Admission runs eagerly so a refusal answers with a plain HTTP error; the
-        returned iterator yields {"text": sentence} lines and ends with
-        {"done": true, "turn_id": ...}. Closing it before "done" is a barge-in.
-        A greeting is a hidden instruction turn: no user bubble, no user transcript.
+        `heard` and `missed`: the user talked over a line, up to where they heard it.
+        `left_out`: what somebody else said since the user's last words. A greeting is a
+        hidden instruction turn, and none is due while the agent works. A goodbye turns
+        voice off and never reaches the agent.
         """
+        from kollabor_voice.responder import is_goodbye
+
         binding = await self.host.get_binding(OWNER_ID, voice_session_id)
         session = await self.router._get_session(
             binding
         )  # noqa: SLF001 - same lookup the router validates with
+        answer = {"accepted": False, "turn_id": snapshot.turn_id, "duplicate": False}
         if kind == "greeting":
+            if session.running_turns():
+                return answer
             snapshot = snapshot.model_copy(update={"display_text": GREETING_INSTRUCTION})
-        queue = session.subscribe()
-        try:
-            receipt = await self.router.admit_final(
-                binding, snapshot, extra_context=self._turn_context(binding, kind, talk_over)
+        elif is_goodbye(snapshot.display_text):
+            await self.stop(
+                voice_session_id,
+                StopVoiceSessionRequest(generation=snapshot.generation, reason="user"),
             )
-        except BaseException:
-            session.unsubscribe(queue)
-            raise
-        if receipt.duplicate or not receipt.accepted:
-            session.unsubscribe(queue)
-            return self._finished(snapshot.turn_id, duplicate=receipt.duplicate)
-        if kind != "greeting":
+            return answer
+        extra: dict[str, Any] = {}
+        if self.settings is not None:
+            extra["voice_reasoning"] = self.settings.reasoning()
+        if kind == "greeting":
+            extra["voice_hidden"] = True
+        if talk_over:
+            extra["voice_talk_over"] = True  # a yes in it never answers the agent's ask
+        if missed:
+            extra |= {"voice_heard": heard[-MAX_NOTE_CHARS:], "voice_missed": missed[:MAX_NOTE_CHARS]}
+        if left_out:
+            extra["voice_left_out"] = [line[:MAX_NOTE_CHARS] for line in left_out]
+        receipt = await self.router.admit_final(binding, snapshot, extra_context=extra)
+        if receipt.accepted and not receipt.duplicate and kind != "greeting":
             await self._emit(
                 voice_session_id,
                 snapshot.generation,
@@ -740,44 +707,148 @@ class VoiceControl:
                 turn_id=snapshot.turn_id,
                 chunks=transcript_chunks(snapshot),
             )
-        await self._emit(
-            voice_session_id,
-            snapshot.generation,
-            "voice.state",
-            {"state": "thinking"},
-            turn_id=snapshot.turn_id,
-        )
-        return self._stream_turn(binding, snapshot, session, queue)
+        return {**answer, "accepted": receipt.accepted, "duplicate": receipt.duplicate}
 
-    def _turn_context(
-        self, binding: VoiceSessionBinding, kind: str, talk_over: bool = False
-    ) -> dict[str, Any]:
-        """Voice-only turn settings the daemon applies for this turn and no other."""
-        extra: dict[str, Any] = {}
-        if self.settings is not None:
-            extra["voice_prompt_overlay"] = self.settings.overlay(binding.agent_id)
-            extra["voice_reasoning"] = self.settings.reasoning()
-        if kind == "greeting":
-            extra["voice_hidden"] = True
-        if talk_over:
-            extra["voice_talk_over"] = True  # a yes in it never answers the agent's ask
-        return extra
+    async def speech(self, voice_session_id: str) -> AsyncGenerator[dict[str, Any], None]:
+        """Everything this room says out loud, for as long as the caller listens.
 
-    @staticmethod
-    async def _finished(turn_id: str, *, duplicate: bool) -> AsyncIterator[dict[str, Any]]:
-        yield {"done": True, "turn_id": turn_id, "duplicate": duplicate}
-
-    async def record_interrupted_reply(
-        self, voice_session_id: str, turn_id: str, text: str
-    ) -> dict[str, Any]:
-        """A talk-over cut a reply short: keep the part the worker says was played.
-
-        An empty text is a talk-over before any of it was played: the reply goes.
+        The agent is in voice mode from here until the room is over, or the stream closed
+        and none came in its place. It yields
+        {"say": [sentences]} for each line the agent says, {"busy": bool} as its turns
+        start and end, and {} now and then, so a worker that is gone is noticed.
         """
         binding = await self.host.get_binding(OWNER_ID, voice_session_id)
-        text = text.strip()
         session = await self.router._get_session(binding)  # noqa: SLF001
-        return await session.record_interrupted_reply(turn_id, text)
+        self._listens[binding.control_session_id] = voice_session_id
+        try:
+            # Before the first line: an agent from an older Kollab answers with a plain error.
+            await self._voice_mode(binding, session, on=True)
+        except (RuntimeError, RpcError) as exc:  # it exited, or it is on its way out
+            raise RuntimeHostError(
+                "session_busy", 409, "The selected session is not running.", retryable=True
+            ) from exc
+        return self._speech(binding, session)
+
+    async def _voice_mode(self, binding: VoiceSessionBinding, session: Any, *, on: bool) -> None:
+        style = self.settings.overlay(binding.agent_id) if on and self.settings else ""
+        await session.voice_mode(on, style)
+
+    async def _renew_voice_mode(self, binding: VoiceSessionBinding, session: Any) -> None:
+        while True:
+            await asyncio.sleep(VOICE_MODE_RENEW_S)
+            try:
+                await self._voice_mode(binding, session, on=True)
+            except Exception as exc:  # the next one, or the agent's exit, settles it
+                logger.warning("voice mode was not renewed (%s)", type(exc).__name__)
+
+    async def _end_voice_mode(self, binding: VoiceSessionBinding, session: Any) -> None:
+        if self._listens.get(binding.control_session_id) != binding.voice_session_id:
+            return  # voice was turned off and on again: the new room listens
+        del self._listens[binding.control_session_id]
+        with suppress(Exception):  # the agent is gone, or its voice mode ends by itself
+            await self._voice_mode(binding, session, on=False)
+
+    def _hang_up(self, room: str, speech: _Speech | None = None) -> None:
+        """Nobody listens to the agent any more. With `speech`: unless a newer stream does."""
+        current = self._speaking.get(room)
+        if current is None or speech not in (None, current):
+            return
+        del self._speaking[room]
+        current.renewing.cancel()
+        current.session.unsubscribe(current.events)
+        self._spawn(self._end_voice_mode(current.binding, current.session))
+
+    async def _wait_for_the_worker(self, room: str, speech: _Speech) -> None:
+        await asyncio.sleep(SPEECH_GAP_S)
+        self._hang_up(room, speech)
+
+    async def _speech(
+        self, binding: VoiceSessionBinding, session: Any
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        room = binding.voice_session_id
+        queue = session.subscribe()
+        if before := self._speaking.get(room):
+            before.renewing.cancel()
+            before.session.unsubscribe(before.events)
+            # Said while the connection was broken. An agent that restarted meanwhile starts afresh.
+            while before.session is session and not before.events.empty():
+                queue.put_nowait(before.events.get_nowait())
+        speech = self._speaking[room] = _Speech(
+            binding, session, queue, self._spawn(self._renew_voice_mode(binding, session))
+        )
+        running = set(session.running_turns())
+        busy = None
+        clock = asyncio.get_running_loop().time
+        alive_at = clock()
+        try:
+            while True:
+                if bool(running) != busy:
+                    busy = bool(running)
+                    yield {"busy": busy}
+                try:
+                    # An agent at work has events all the time, and most are not for the room.
+                    left = alive_at + SPEECH_KEEPALIVE_S - clock()
+                    event = await asyncio.wait_for(queue.get(), max(left, 0))
+                except TimeoutError:
+                    alive_at = clock()
+                    yield {}
+                    continue
+                kind, turn_id = event.get("type"), str(event.get("turn_id") or "")
+                if kind == "turn_start":
+                    running.add(turn_id)
+                elif kind == "turn_complete":
+                    running.discard(turn_id)
+                elif kind == "voice_say":
+                    if said := spoken_sentences(str(event.get("text") or "")):
+                        await self._publish_said(binding, " ".join(said))
+                        yield {"say": said}
+                elif kind == "error":
+                    await self._publish_error(
+                        binding, "provider_error", "The assistant hit an error.", bool(event.get("retryable"))
+                    )
+                    yield {"say": [PROBLEM_LINE]}
+                elif kind == "daemon_closed":
+                    await self._publish_error(binding, "runtime_unavailable", "The agent exited.", True)
+                    self._hang_up(room, speech)
+                    return  # the worker asks again until the agent is back or the room closes
+        finally:
+            if self._speaking.get(room) is speech:  # a busy computer, or the worker is gone
+                speech.renewing.cancel()
+                self._spawn(self._wait_for_the_worker(room, speech))
+
+    async def _publish_error(
+        self, binding: VoiceSessionBinding, code: str, message: str, retryable: bool
+    ) -> None:
+        await self._emit(
+            binding.voice_session_id,
+            binding.generation,
+            "voice.error",
+            {"code": code, "message": message, "retryable": retryable, "next_action": None},
+        )
+
+    async def _publish_said(self, binding: VoiceSessionBinding, line: str) -> None:
+        """One line the agent said out loud, for the pages that follow this room."""
+        snap = VoiceTranscriptSnapshot(
+            transcript_id=str(uuid4()),
+            voice_session_id=binding.voice_session_id,
+            turn_id=str(uuid4()),
+            generation=binding.generation,
+            speaker="assistant",
+            revision=1,
+            final=True,
+            display_text=line,
+            spoken_text=line,
+            language=None,
+            observed_at_utc_ms=_now_ms(),
+        )
+        await self._emit(
+            binding.voice_session_id,
+            binding.generation,
+            "voice.transcript",
+            None,
+            turn_id=snap.turn_id,
+            chunks=transcript_chunks(snap),
+        )
 
     async def ingest_event(self, voice_session_id: str, body: WorkerEvent) -> None:
         view = await self.status(voice_session_id)
@@ -906,368 +977,6 @@ class VoiceControl:
         except Exception:
             logger.warning("voice admission revoke did not reach the daemon", exc_info=True)
 
-    def _barge_in(
-        self, binding: VoiceSessionBinding, generation: int, turn_id: str, session: Any
-    ) -> None:
-        """The listener talked over the reply: stop the turn, let nothing late through.
-
-        The /turns generator is the only publisher for its turn and it is gone,
-        so the fence is that: the daemon's late events reach nobody.
-        """
-        revoke_voice_admissions_for_turn(binding.voice_session_id, generation, turn_id)
-        session.cancel_turn(turn_id)  # only if it still runs: a later typed turn is not ours
-        self._spawn(self._publish_barge_in(binding.voice_session_id, generation, turn_id))
-
-    async def _publish_barge_in(
-        self, voice_session_id: str, generation: int, turn_id: str
-    ) -> None:
-        await self._emit(
-            voice_session_id,
-            generation,
-            "voice.state",
-            {"state": "listening", "barge_in": True},
-            turn_id=turn_id,
-        )
-
-    async def _stream_turn(
-        self,
-        binding: VoiceSessionBinding,
-        snapshot: VoiceTranscriptSnapshot,
-        session: Any,
-        queue: asyncio.Queue,
-    ) -> AsyncIterator[dict[str, Any]]:
-        vsid, generation, turn_id = (
-            binding.voice_session_id,
-            snapshot.generation,
-            snapshot.turn_id,
-        )
-        raw = ""  # the reply being streamed (one per model call in the turn)
-        consumed = 0  # chars of its speakable text already cut into sentences
-        said: list[str] = []  # sentences handed to the worker, across the turn
-        revision = 0
-        partial_id = str(uuid4())
-        last_partial = 0.0
-        completed = False
-        after_response = False  # its display message repeats what "response" said
-
-        async def emit(event: str, payload: dict[str, Any]) -> None:
-            await self._emit(vsid, generation, event, payload, turn_id=turn_id)
-
-        async def say(*, final: bool) -> AsyncIterator[dict[str, Any]]:
-            """Sentences of the reply so far; the speakable text may still grow."""
-            nonlocal consumed, revision
-            speakable = spoken_so_far(raw)
-            start = consumed
-            if speakable is None:
-                if not final:
-                    return
-                from kollabor_ai.response_channels import split_response_channels
-
-                # Display-only reply: the visible text is what gets said.
-                speakable, start = split_response_channels(raw)[0], 0
-            pending = speakable[start:]
-            sentences, rest = cut_sentences(pending, final=final)
-            consumed += len(pending) - len(rest)
-            for sentence in sentences:
-                line = self.policy.sentence(sentence)
-                if not line:
-                    continue
-                said.append(line)
-                # voice states (thinking, speaking, listening) come from the worker,
-                # which follows LiveKit's own; a sentence handed over here has not
-                # been heard yet
-                revision += 1
-                await self._publish_assistant(
-                    binding,
-                    generation,
-                    turn_id,
-                    partial_id,
-                    revision,
-                    False,
-                    raw,
-                    " ".join(said),
-                    partial=True,
-                )
-                yield {"text": line}
-
-        try:
-            while True:
-                try:
-                    event = await asyncio.wait_for(queue.get(), TURN_IDLE_TIMEOUT_S)
-                except asyncio.TimeoutError:
-                    await emit(
-                        "voice.error",
-                        {
-                            "code": "provider_error",
-                            "message": "The assistant went quiet.",
-                            "retryable": True,
-                            "next_action": None,
-                        },
-                    )
-                    completed = True
-                    yield {"done": True, "turn_id": turn_id, "error": "provider_error"}
-                    return
-                kind = event.get("type")
-                # Only this turn's events: a hub wake's or a typed turn's (no id)
-                # stream to every subscriber, and would be said as this reply.
-                if kind != "daemon_closed" and event.get("request_id") != turn_id:
-                    continue
-                if kind == "token":
-                    after_response = False
-                    raw += str(event.get("text") or "")
-                    async for item in say(final=False):
-                        yield item
-                    now = time.monotonic()
-                    if now - last_partial >= PARTIAL_INTERVAL_S:
-                        last_partial = now
-                        revision += 1
-                        await self._publish_assistant(
-                            binding,
-                            generation,
-                            turn_id,
-                            partial_id,
-                            revision,
-                            False,
-                            raw,
-                            " ".join(said) or None,
-                            partial=True,
-                        )
-                elif kind == "response" or (
-                    kind == "message" and event.get("message_type") == "assistant"
-                ):
-                    # A model call's reply is shown (its display message), so its
-                    # last sentence, with no space after it yet, is said now. Only
-                    # a reply with XML tool tags sends "response" (its clean text)
-                    # before that display message.
-                    if kind == "message" and after_response:
-                        after_response = False
-                        continue
-                    after_response = kind == "response"
-                    reply = str(event.get("text") or event.get("content") or "")
-                    raw = raw or reply  # no token events: the whole reply arrives here
-                    async for item in say(final=True):
-                        yield item
-                    await self._final_response(
-                        binding, generation, turn_id, partial_id, revision + 1, reply, said
-                    )
-                    raw, consumed, revision, partial_id = "", 0, 0, str(uuid4())
-                elif kind == "tool_start":
-                    # A reply's display message comes before its tools: none is
-                    # left to skip (a round of hub tags alone shows nothing).
-                    after_response = False
-                    await emit(
-                        "voice.tool",
-                        {
-                            "state": "started",
-                            "tool_id": str(event.get("tool_id") or ""),
-                            "tool_name": str(event.get("tool_name") or ""),
-                        },
-                    )
-                elif kind == "tool_result":
-                    after_response = False  # as at tool_start: a denied call has only this
-                    await emit(
-                        "voice.tool",
-                        {
-                            "state": "completed",
-                            "tool_id": str(event.get("tool_id") or ""),
-                            "tool_name": str(event.get("tool_name") or ""),
-                            "success": bool(event.get("success")),
-                            "summary": "ok" if event.get("success") else "failed",
-                        },
-                    )
-                elif kind == "voice_aside":
-                    # The Quick Model's line for words said while a turn ran (#388).
-                    # An answer ends this voice turn; a forward's words wait in the
-                    # queue for their own reply, under the same turn id.
-                    line = self.policy.sentence(str(event.get("text") or ""))
-                    if line:
-                        said.append(line)
-                        # A stop's line also tells the worker to stop every turn
-                        # still running there, with what it would still say.
-                        stop = event.get("stop") is True
-                        yield {"text": line, "stop": True} if stop else {"text": line}
-                    if event.get("end_turn") is True:
-                        await self._final_response(
-                            binding,
-                            generation,
-                            turn_id,
-                            partial_id,
-                            revision + 1,
-                            line,
-                            said,
-                        )
-                        completed = True
-                        yield {"done": True, "turn_id": turn_id}
-                        return
-                elif kind == "permission_request":
-                    await emit(
-                        "voice.permission",
-                        {
-                            "state": "pending",
-                            "tool_id": str(event.get("tool_id") or ""),
-                            "tool_name": str(event.get("tool_name") or ""),
-                            "risk_level": str(event.get("risk_level") or ""),
-                        },
-                    )
-                elif kind in (
-                    "permission_granted",
-                    "permission_denied",
-                    "permission_cancelled",
-                ):
-                    await emit(
-                        "voice.permission",
-                        {
-                            "state": kind.removeprefix("permission_"),
-                            "tool_id": str(event.get("tool_id") or ""),
-                        },
-                    )
-                elif kind == "error":
-                    await emit(
-                        "voice.error",
-                        {
-                            "code": "provider_error",
-                            "message": "The assistant hit an error.",
-                            "retryable": bool(event.get("retryable")),
-                            "next_action": None,
-                        },
-                    )
-                elif kind == "turn_complete":
-                    if raw:  # its shown reply had no turn id (an ACP agent's): say the rest now
-                        async for item in say(final=True):
-                            yield item
-                        await self._final_response(
-                            binding,
-                            generation,
-                            turn_id,
-                            partial_id,
-                            revision + 1,
-                            raw,
-                            said,
-                        )
-                    completed = True
-                    yield {"done": True, "turn_id": turn_id}
-                    return
-                elif kind == "daemon_closed":
-                    await emit(
-                        "voice.error",
-                        {
-                            "code": "runtime_unavailable",
-                            "message": "The agent exited.",
-                            "retryable": True,
-                            "next_action": None,
-                        },
-                    )
-                    completed = True
-                    yield {"done": True, "turn_id": turn_id, "error": "runtime_unavailable"}
-                    return
-        except (asyncio.CancelledError, GeneratorExit):
-            if not completed:
-                self._barge_in(binding, generation, turn_id, session)
-            raise
-        except Exception:
-            # A fault here, not a talk-over: the daemon's turn still stops, so it
-            # never runs on with nobody listening. The worker sees the stream break.
-            if not completed:
-                revoke_voice_admissions_for_turn(vsid, generation, turn_id)
-                session.cancel_turn(turn_id)  # only if it still runs
-            raise
-        finally:
-            session.unsubscribe(queue)
-
-    async def _publish_assistant(
-        self,
-        binding: VoiceSessionBinding,
-        generation: int,
-        turn_id: str,
-        transcript_id: str,
-        revision: int,
-        final: bool,
-        display: str,
-        spoken: str | None,
-        *,
-        partial: bool = False,
-    ) -> VoiceTranscriptSnapshot | None:
-        from kollabor_ai.response_channels import display_response_text
-
-        shown = display_response_text(display, partial=True) if partial else display
-        snap = VoiceTranscriptSnapshot(
-            transcript_id=transcript_id,
-            voice_session_id=binding.voice_session_id,
-            turn_id=turn_id,
-            generation=generation,
-            speaker="assistant",
-            revision=revision,
-            final=final,
-            display_text=shown,
-            spoken_text=spoken,
-            language=None,
-            observed_at_utc_ms=_now_ms(),
-        )
-        if len(shown.encode()) > MAX_TRANSCRIPT_BYTES:
-            await self._emit(
-                binding.voice_session_id,
-                generation,
-                "voice.error",
-                {
-                    "code": "transcript_too_large",
-                    "message": "The reply is too long to show here.",
-                    "retryable": False,
-                    "next_action": None,
-                },
-                turn_id=turn_id,
-            )
-            return None
-        ok = await self._emit(
-            binding.voice_session_id,
-            generation,
-            "voice.transcript",
-            None,
-            turn_id=turn_id,
-            chunks=transcript_chunks(snap),
-        )
-        return snap if ok else None
-
-    async def _final_response(
-        self,
-        binding: VoiceSessionBinding,
-        generation: int,
-        turn_id: str,
-        transcript_id: str,
-        revision: int,
-        raw: str,
-        said: list[str],
-    ) -> None:
-        """Publish the immutable final reply; its audio already went out as sentences."""
-        from kollabor_ai.response_channels import split_response_channels
-
-        display, spoken = split_response_channels(raw)
-        if not display.strip() or display.strip() == ".":
-            return  # voice rules: a lone period is a silent reply
-        snap = VoiceTranscriptSnapshot(
-            transcript_id=transcript_id,
-            voice_session_id=binding.voice_session_id,
-            turn_id=turn_id,
-            generation=generation,
-            speaker="assistant",
-            revision=revision,
-            final=True,
-            display_text=display,
-            spoken_text=spoken,
-            language=None,
-            observed_at_utc_ms=_now_ms(),
-        )
-        decision = self.policy.prepare(snap, binding)
-        await self._publish_assistant(
-            binding,
-            generation,
-            turn_id,
-            snap.transcript_id,
-            revision,
-            True,
-            display,
-            decision.transcript.spoken_text,
-        )
-
     async def shutdown(self) -> None:
         self._unlisten()
         try:
@@ -1280,4 +989,4 @@ class VoiceControl:
         await self.runtime.shutdown()
 
 
-__all__ = ["VoiceControl", "SpeechOutputPolicy", "WorkerEvent", "ValidationError"]
+__all__ = ["VoiceControl", "WorkerEvent", "ValidationError"]

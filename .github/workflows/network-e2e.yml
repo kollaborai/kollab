@@ -14,7 +14,7 @@ on:
         options: [relay.e2e.test, kollabor.ai]
       model:
         description: "OpenRouter model"
-        default: deepseek/deepseek-v4.1-flash-1017
+        default: deepseek/deepseek-v4.1-flash-1214
 
 permissions:
   contents: read

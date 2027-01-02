@@ -69,6 +69,22 @@ class PricingRegistry:
         self._pricing[provider_type][model_id] = pricing
 
     def get_pricing(self, provider_type: str, model_id: str) -> Optional[ModelPricing]:
+        if provider_type == "openrouter":
+            from kollabor_ai.model_catalog import cached_openrouter_price
+
+            found, data = cached_openrouter_price(model_id)
+            if found:
+                if not isinstance(data, dict):
+                    return None
+                prompt = _coerce_finite_nonnegative_rate(data.get("prompt"), allow_numeric_string=True)
+                completion = _coerce_finite_nonnegative_rate(data.get("completion"), allow_numeric_string=True)
+                if not prompt or not completion:
+                    return None
+                cache = _coerce_finite_nonnegative_rate(data.get("input_cache_read"), allow_numeric_string=True)
+                discount = cache / prompt if cache is not None else 0.5
+                if not math.isfinite(discount):
+                    return None
+                return ModelPricing(prompt, completion, discount)
         stripped = model_id.split("/")[-1] if "/" in model_id else model_id
         provider_pricing = self._pricing.get(provider_type)
         if not provider_pricing:

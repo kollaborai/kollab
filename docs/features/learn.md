@@ -92,6 +92,8 @@ Agents are named collaborators with instructions and optional skills. A roster
 groups related agents; a team starts several roles together, lead first. Open
 Agents in the sidebar footer to inspect rosters and teams. To start one agent,
 use Session Options beside +, choose Agent, Model and Workspace, then Start Session.
+If Kollab does not answer the request, the start screen explains that and you can
+press Start Session again after a moment.
 Use Agents > Teams > Configure & Launch when the work divides into roles.
 
 For two running agents, choose **New Room** in an agent’s sidebar menu.
@@ -173,9 +175,11 @@ page never turns on the microphone.
 Example: say “summarize the last answer in three steps,” then use `/voice off` to
 release the microphone.
 
-Quick Model chooses Same as Chat or any configured provider's model for short
-spoken asides during a running agent turn; the selected provider uses its own
-connection. Typed messages still use the chat model. Dream Model selects a cheaper
+The agent you talk to answers you itself: it says with its speak tool what you should
+hear, and everything else it writes stays on the screen. What you say while it works
+reaches it after the step it is on, and the work goes on. The Voice column in
+Settings > Providers > Profiles picks another Profile for spoken words; typed messages
+still use the chat model. Dream Model selects a cheaper
 model supported by the active provider for Hub background dreaming only; blank
 falls back to `kollabor.llm.fast_model`, then the active session model, reusing
 the active profile's endpoint and credentials. It does not change voice replies.

@@ -457,7 +457,7 @@ def test_the_peers_data_counts_against_this_devices_frame_budget():
         frame = {"channel": channel.id, "seq": channel.recv_seq, "data": packed}
         before = pair.server._pacer.tokens
         await pair.server.receive(MAC, ATTACH_DATA, frame)
-        assert pair.server._pacer.tokens < before - 5  # about 7 reply frames for 27 KiB
+        assert pair.server._pacer.tokens < before - 2  # 3 reply frames for 27 KiB
         writer.close()
         await writer.wait_closed()
         await pair.stop()

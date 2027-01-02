@@ -33,6 +33,11 @@ def system() -> str:
     return f"{sys.platform}-{MACHINES.get(machine, machine)}"
 
 
+def can_have_rooms() -> bool:
+    """Whether a talk can take place in the web UI of this computer, wherever it is heard and spoken (#904)."""
+    return system() in manifest()["tools"]["livekit-server"]["builds"]
+
+
 def _own_copy(name: str, root: Path) -> Path:
     return root / "tools" / f"{name}-{manifest()['tools'][name]['version']}" / name
 

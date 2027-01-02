@@ -17,6 +17,7 @@ import { SessionPanel, type SessionView } from "./SessionPanel";
 import { ShellHeader } from "./ShellHeader";
 import { MobileDrawerHandles } from "./MobileDrawerHandles";
 import { RoomComposer } from "./RoomComposer";
+import { VoiceSetupRing } from "@/voice/setup-ring";
 import type { DockAgent } from "./AgentDock";
 import { ItemActionsMenu, SidebarItemMenu } from "./SidebarItemMenu";
 import { beginExchange, continueRoom, roomInput, roomLines, roomMemberMotion, syncMembership, waitForRoomAnswers, type Room, type RoomActivity, type RoomMember } from "./agent-rooms";
@@ -196,14 +197,14 @@ function useMember(api: EngineApi, member: RoomMember, sessions: Session[]) {
 
 export function RoomChat({
   api, room, sessions, agents, liveAgents, network, onActivity, onUpdate, onClose, onForget, onSelect,
-  profiles, refreshSignal, onSessionUpdated, onOpenSettings, renderViews, SessionButton,
+  profiles, refreshSignal, onSessionUpdated, onOpenSettings, onManageProviders, renderViews, SessionButton,
 }: RoomActions & {
   api: EngineApi; room: Room; sessions: Session[]; agents: AgentPoolEntry[];
   liveAgents: LiveAgent[]; network: AgentNetwork;
   onActivity: (activity: RoomActivity | undefined) => void;
   onClose: () => void; onSelect: (id: string) => void;
   profiles: Profile[]; refreshSignal: number;
-  onSessionUpdated: (session: Session) => void; onOpenSettings: (session: Session) => void;
+  onSessionUpdated: (session: Session) => void; onOpenSettings: (session: Session) => void; onManageProviders: () => void;
   renderViews: (target: Session, view: SessionView, setView: (view: SessionView) => void) => ReactNode;
   SessionButton: ComponentType<{ onClick: () => void }>;
 }) {
@@ -379,6 +380,7 @@ export function RoomChat({
       <SidebarTrigger className="-ml-1 shrink-0 lg:hidden" />
       <h2 className="min-w-0 flex-1 truncate font-semibold">{room.name}</h2>
       <div className="text-muted-foreground flex items-center gap-1">
+        <VoiceSetupRing className="text-foreground" />
         <ItemActionsMenu {...roomCommands(room, setEditor)}>
           <Button variant="ghost" size="icon-sm" className="rounded-full pointer-coarse:size-11"
             aria-label="Room Actions" title="Room actions">
@@ -469,6 +471,7 @@ export function RoomChat({
         view={shown} onViewChange={setView} refreshSignal={refreshSignal}
         sheetOpen={sheet} onSheetOpenChange={setSheet} status={status} onStatus={setStatus}
         onOpenSettings={() => onOpenSettings(target)}
+        onManageProviders={onManageProviders}
         onSessionUpdated={(session) => {
           if (!matchesMember(session, room.members[selected])) return;
           peers[selected].setAttached(session);

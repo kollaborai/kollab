@@ -31,7 +31,10 @@ def _validate(widget: dict, value: object) -> None:
         if valid:
             valid = widget.get("min_value", float("-inf")) <= value <= widget.get("max_value", float("inf"))
     elif kind == "dropdown":
-        valid = value in widget.get("options", [])
+        valid = any(
+            value == option and isinstance(value, bool) == isinstance(option, bool)
+            for option in widget.get("options", [])
+        )
     elif kind in {"text_input", "text", "textarea"}:
         valid = isinstance(value, str)
     else:

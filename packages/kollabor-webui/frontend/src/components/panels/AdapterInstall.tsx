@@ -28,7 +28,7 @@ export function AdapterInstall({ api, adapter, disabled, onInstalled, children }
     <div aria-label="Install Adapter" className="space-y-2 rounded-lg bg-muted/50 p-3">
       <p className="text-sm">Kollab needs to install the {adapter === "codex-cli" ? "Codex" : "Claude Code"} adapter.</p>
       <Button type="button" variant="secondary" className="pointer-coarse:min-h-11" disabled={installing || disabled} onClick={() => void install()}>{installing ? "Installing…" : "Install"}</Button>
-      {failure?.error === "node_missing" ? <p role="alert" className="text-sm text-destructive">Node.js is needed to install this adapter. Get it from <a className="underline" href="https://nodejs.org" target="_blank" rel="noreferrer">nodejs.org</a>, then try again.</p> : failure ? <p role="alert" className="text-sm text-destructive">{failure.message}</p> : null}
+      {failure ? <p role="alert" className="text-sm text-destructive">{failure.message}</p> : null}
       {children}
     </div>
   );

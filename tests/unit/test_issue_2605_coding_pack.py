@@ -9,11 +9,22 @@ from unittest.mock import patch
 
 import pytest
 
+from kollabor_agent.agent_manager import AgentManager
 from kollabor_ai.prompt_renderer import PromptRenderer
 from kollabor_ai.prompt_sections import INCLUDE_RE, PromptSectionWalker
 
 BUNDLES = Path(__file__).resolve().parents[2] / "bundles" / "agents"
-AGENTS = sorted(p.name for p in BUNDLES.iterdir() if (p / "system_prompt.md").is_file())
+LOCAL = BUNDLES.parents[1] / ".kollab" / "agents"
+AGENTS = sorted(p.name for root in (BUNDLES, LOCAL) for p in root.iterdir() if (p / "system_prompt.md").is_file())
+
+
+def role_dir(role):
+    local = LOCAL / role
+    return local if local.is_dir() else BUNDLES / role
+
+
+def walker():
+    return PromptSectionWalker(agent_manager=AgentManager(project_path=BUNDLES.parents[1]))
 BASE = BUNDLES / "_base" / "base_prompt.md"
 SECTIONS = BUNDLES / "_base" / "sections"
 PACK = BUNDLES / "_base" / "packs" / "engineering.md"
@@ -48,7 +59,7 @@ def avoid_tokenizer_downloads(monkeypatch):
 
 def _inline_content(role):
     """Match the walker's top-level inline sections, including their order."""
-    prompt = (BUNDLES / role / "system_prompt.md").read_text(encoding="utf-8")
+    prompt = (role_dir(role) / "system_prompt.md").read_text(encoding="utf-8")
     pos = 0
     for match in INCLUDE_RE.finditer(prompt):
         inline = prompt[pos : match.start()].strip()
@@ -64,7 +75,7 @@ def _section_hashes(role):
     """Hash section text and the base's non-include text, not include wiring."""
     inline = iter(_inline_content(role))
     hashes = []
-    for section in PromptSectionWalker().walk(role):
+    for section in walker().walk(role):
         if section.source_path is None:
             content = next(inline)
         else:
@@ -108,7 +119,7 @@ def test_section_contents_match_the_issue_base(role):
 @pytest.mark.parametrize("role", ROLES)
 def test_coding_sections_keep_their_original_positions(role):
     sources = []
-    for section in PromptSectionWalker().walk(role):
+    for section in walker().walk(role):
         if section.source_path is not None:
             source = Path(section.source_path)
             if source.is_relative_to(SECTIONS):
@@ -131,9 +142,9 @@ def test_coding_sections_keep_their_original_positions(role):
 
 @pytest.mark.parametrize("role", ROLES)
 def test_coding_sections_render_once(role):
-    role_dir = BUNDLES / role
-    prompt = (role_dir / "system_prompt.md").read_text(encoding="utf-8")
-    rendered = PromptRenderer(base_path=role_dir, prompt_bundle=role, skip_volatile=True).render(prompt)
+    directory = role_dir(role)
+    prompt = (directory / "system_prompt.md").read_text(encoding="utf-8")
+    rendered = PromptRenderer(base_path=directory, prompt_bundle=role, skip_volatile=True).render(prompt)
     for path in CODING_SECTIONS:
         content = (SECTIONS / path).read_text(encoding="utf-8")
         assert rendered.count(content) == 1, path
@@ -151,7 +162,7 @@ def test_base_and_engineering_pack_include_the_expected_sections():
 
 @pytest.mark.parametrize("role", ROLES)
 def test_role_includes_engineering_pack(role):
-    lines = (BUNDLES / role / "system_prompt.md").read_text(encoding="utf-8").splitlines()
+    lines = (role_dir(role) / "system_prompt.md").read_text(encoding="utf-8").splitlines()
     assert lines.count('<trender type="include" path="../_base/packs/engineering.md" />') == 1
     assert '<trender type="include" path="../_base/base_prompt.md" />' not in lines
 

@@ -85,6 +85,7 @@ import {
 import { formatSessionName, sessionHeading } from "@/utils/session-display";
 import { usePlugins, type PluginViewKey } from "@/plugins/registry";
 import { PluginMenuRows, pluginViews } from "@/plugins/surfaces";
+import { VoiceSetupRing } from "@/voice/setup-ring";
 
 export type SessionView =
   | "chat"
@@ -264,6 +265,7 @@ export function SessionPanel({
   onStatus,
   onSessionUpdated,
   onOpenSettings,
+  onManageProviders,
   onHistoryCleared,
   room,
   todo = "",
@@ -288,6 +290,7 @@ export function SessionPanel({
   /** `failed`: the session is read back after a change that did not apply; it still runs what it ran. */
   onSessionUpdated: (session: Session) => void;
   onOpenSettings: () => void;
+  onManageProviders?: () => void;
   /** Called once the engine has cleared the history; resets the open thread. */
   onHistoryCleared?: () => Promise<void>;
   /** Select a member for session tools without changing who receives the room draft. */
@@ -300,7 +303,7 @@ export function SessionPanel({
   sheetOpen: boolean;
   onSheetOpenChange: (open: boolean) => void;
   /** What rings and was missed on this folder's device; null when the folder has no network, and no Knocks row. */
-  knocks?: { ringing: number; missed: number } | null;
+  knocks?: { ringing: number; missed: number; waiting?: number } | null;
   /** Asks the agent for another spend limit; null turns it off. */
   onSpendLimit?: (limitUsd: number | null) => Promise<void>;
   /** Goes up when something outside asks for the spend limit's choices. */
@@ -655,6 +658,7 @@ export function SessionPanel({
             effort: session.effort || "",
           }}
           onPick={(choice) => void changeProfile(choice)}
+          onManageProviders={onManageProviders ? () => openDialog(onManageProviders) : undefined}
           disabled={!session.device && !profiles.length}
           row
           icon={<CpuFilled className="size-3.5" />}
@@ -782,9 +786,12 @@ export function SessionPanel({
         <div className="mt-2 -ml-2 flex max-h-[calc(100%-0.5rem)] w-64 shrink-0 flex-col gap-2 self-start overflow-y-auto px-2 pb-6">
           <aside aria-label="Session Controls" className="bg-sidebar dark:bg-black text-sidebar-foreground flex shrink-0 flex-col rounded-xl p-3 shadow-lg dark:shadow-none">
             {body(
-              <TooltipIconButton tooltip="Hide Session Panel" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(false)}>
-                <SidebarRightFilled className="size-4" />
-              </TooltipIconButton>,
+              <>
+                <VoiceSetupRing className="-my-0.5 shrink-0" />
+                <TooltipIconButton tooltip="Hide Session Panel" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(false)}>
+                  <SidebarRightFilled className="size-4" />
+                </TooltipIconButton>
+              </>,
               "panel",
             )}
           </aside>
@@ -793,6 +800,9 @@ export function SessionPanel({
           {todo ? <TodoCard block={todo} /> : null}
         </div>
       ) : (
+        <>
+        {/* Beside the rail, not in it: the rail unfolds as soon as the pointer comes near. */}
+        <div className="relative"><VoiceSetupRing className="absolute top-3 right-1 z-10" /></div>
         <FoldedRail
           panel={body(
             <TooltipIconButton tooltip="Keep Session Panel Open" side="left" className="text-muted-foreground size-7 shrink-0 p-1.5" onClick={() => toggle(true)}>
@@ -824,6 +834,7 @@ export function SessionPanel({
             </>
           }
         />
+        </>
       )}
 
       {/* MCP servers */}

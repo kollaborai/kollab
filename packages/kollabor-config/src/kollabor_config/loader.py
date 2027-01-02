@@ -113,7 +113,7 @@ def validate_openai_config(config: Dict[str, Any]) -> None:
     """
     # Validate api_key format if present
     api_key = config.get("api_key")
-    if api_key and not isinstance(api_key, str):
+    if "api_key" in config and not isinstance(api_key, str):
         raise ConfigurationValidationError("api_key must be a string")
 
     # Validate model is present and is a string
