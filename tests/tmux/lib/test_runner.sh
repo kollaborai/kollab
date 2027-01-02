@@ -136,6 +136,9 @@ REAL_HOME = CONFIG.get("real_home") is True
 FIRST_RUN = CONFIG.get("first_run") is True
 HOME_ENV = re.compile(r"(?<![A-Za-z0-9_])HOME=")
 TEST_HOME: Path | None = None
+SOCKET_ROOT: Path | None = None
+PANE_LOG: Path | None = None
+PANE_DIR: Path | None = None
 RUN_ENV: dict[str, str] = {"KOLLAB_NO_KEYRING": "1", "KOLLAB_PICKER_WARM": "0"}
 # Variables of the developer's shell a spec must not inherit: the web UI would
 # also listen on that address (their VPN) and hand out the engine token there.
@@ -160,10 +163,13 @@ def _start_commands() -> list[str]:
 
 def _setup_home() -> None:
     """Make the throwaway HOME and the env every spawned command runs with."""
-    global TEST_HOME
+    global TEST_HOME, SOCKET_ROOT, PANE_LOG, PANE_DIR
+    PANE_DIR = Path(tempfile.mkdtemp(prefix="kollab-tmux-pane-", dir=os.path.realpath("/tmp")))
+    PANE_LOG = PANE_DIR / "pane.log"
     if REAL_HOME:
         return
     TEST_HOME = Path(tempfile.mkdtemp(prefix="kollab-tmux-home-")).resolve()
+    SOCKET_ROOT = Path(tempfile.mkdtemp(prefix="kollab-tmux-hs-", dir=os.path.realpath("/tmp")))
     (TEST_HOME / "project").mkdir()
     if not FIRST_RUN:
         # Source-mode `python main.py` switches HOME to `.kollab-dev`, then
@@ -180,7 +186,7 @@ def _setup_home() -> None:
             )
             (kollab_dir / "connect-guide-seen").touch()
     RUN_ENV["HOME"] = str(TEST_HOME)
-    RUN_ENV["KOLLAB_HUB_SOCKET_ROOT"] = str(TEST_HOME / "hs")
+    RUN_ENV["KOLLAB_HUB_SOCKET_ROOT"] = str(SOCKET_ROOT)
     if not any(HOME_ENV.search(command) for command in _start_commands()):
         RUN_ENV["KOLLAB_PROJECT_ROOT"] = str(TEST_HOME / "project")
 
@@ -277,11 +283,16 @@ def _remove_home() -> None:
         return
     _stop_home_processes()
     # Shutdown owns socket removal. The read-only check preserves leftover state.
-    socket_root = TEST_HOME / "hs"
-    if cleanup_test_hub(TEST_HOME, TEST_HOME / "project", socket_root, private=True):
-        shutil.rmtree(TEST_HOME, ignore_errors=True)
+    if SOCKET_ROOT and cleanup_test_hub(TEST_HOME, TEST_HOME / "project", SOCKET_ROOT, private=True):
+        try:
+            if SOCKET_ROOT.exists():
+                SOCKET_ROOT.rmdir()
+        except OSError as exc:
+            print(f"[WARN] preserving HOME {TEST_HOME} and sockets {SOCKET_ROOT}: {exc}")
+        else:
+            shutil.rmtree(TEST_HOME, ignore_errors=True)
     else:
-        print(f"[WARN] Hub state remains or path is uncertain; preserving isolated HOME for inspection: {TEST_HOME}")
+        print(f"[WARN] Hub state remains or path is uncertain; preserving HOME {TEST_HOME} and sockets {SOCKET_ROOT}")
 
 
 def _tmux(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -418,6 +429,10 @@ def _start_app(step: dict[str, Any]) -> None:
             str(TERM_HEIGHT),
         )
         STARTED = True
+        if PANE_LOG:
+            done = PANE_DIR / "pane.done"
+            _tmux("pipe-pane", "-t", SESSION_NAME,
+                  f"cat > {shlex.quote(str(PANE_LOG))} && touch {shlex.quote(str(done))}")
     # Never touch the developer's OS keyring or real ~/.kollab from a test: on
     # macOS every lookup/store of a missing keyring entry pops a Keychain
     # dialog, and the real HOME holds live agents (see "HOME isolation" above).
@@ -683,6 +698,7 @@ def _run_steps(label: str, steps: list[dict[str, Any]]) -> None:
 
 
 def main() -> int:
+    global FAILURES
     _setup_home()
     _print_header()
     try:
@@ -692,7 +708,32 @@ def main() -> int:
         try:
             _run_steps("teardown", SPEC.get("teardown") or [])
         finally:
-            _cleanup()
+            try:
+                if STARTED and PANE_LOG and PANE_DIR:
+                    _tmux("pipe-pane", "-t", SESSION_NAME)
+                    done = PANE_DIR / "pane.done"
+                    deadline = time.monotonic() + 10
+                    while not done.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    if not done.exists():
+                        raise RuntimeError("pane recording did not finish")
+                    output = PANE_LOG.read_bytes()
+                    output = re.sub(
+                        rb"\x1b\].*?(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]",
+                        b"", output, flags=re.DOTALL,
+                    )
+                    if not CONFIG.get("single_process_ok") is True and re.search(
+                        rb"(?:^|[\r\n])falling back to single-process mode(?:[\r\n]|$)", output
+                    ):
+                        FAILURES += 1
+                        print("[FAIL] daemon fell back to single-process mode")
+            except (OSError, RuntimeError) as exc:
+                FAILURES += 1
+                print(f"[FAIL] unable to check pane recording: {exc}")
+            finally:
+                _cleanup()
+                if PANE_DIR:
+                    shutil.rmtree(PANE_DIR)
 
     print("")
     print("==============================================")
