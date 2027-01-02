@@ -55,7 +55,9 @@ async def test_config_hook_reason_overrides_prior_approval(tmp_path, monkeypatch
 @pytest.mark.parametrize("needs_yes", [False, True])
 async def test_permission_denial_without_config_block(tmp_path, needs_yes):
     bus = EventBus()
-    await register_permission(bus, {"allowed": False, "reason": "permission refused", "needs_yes": needs_yes}, cancel=True)
+    await register_permission(
+        bus, {"allowed": False, "reason": "permission refused", "needs_yes": needs_yes}, cancel=True
+    )
     executor = ToolExecutor(MagicMock(), bus, workspace=tmp_path)
     executor._ask_for_yes = MagicMock(return_value="approval required")
 
