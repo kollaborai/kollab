@@ -21,6 +21,7 @@ DEMO_WORKSPACE = "shop"
 STORY = f"The checkout test in {DEMO_WORKSPACE} is failing. Fix it and have a second agent review the diff."
 LEAD_IN = 1.0  # seconds of quiet chat the video keeps before the prompt is typed
 TYPE_DELAY_MS = 28  # per key, so the prompt takes about three seconds to type
+AGENT_START_SECONDS = 180  # usually 8 to 17 seconds; a busy CI Mac needed more than 45 (#4001)
 DEMO_FILES = {
     "shop/cart.py": '''"""A tiny shopping cart."""
 
@@ -465,6 +466,26 @@ def terminate_owned(home: Path, processes: list[subprocess.Popen]) -> None:
             process.wait()
 
 
+def start_agents(repo_root: Path, repo: Path, env: dict[str, str]) -> None:
+    for identity, profile in (("koordinator", "koordinator"), ("lapis", "lapis"),
+                              ("codex", "codex-cli"), ("claude", "claude-code")):
+        argv = [sys.executable, str(repo_root / "main.py"), "--as", identity,
+                "--llm", profile, "--detached"]
+        run = subprocess.run(argv, cwd=repo, env=env, capture_output=True, text=True, timeout=AGENT_START_SECONDS)
+        if run.returncode:
+            raise RuntimeError(f"could not start demo agent {identity}: {run.stderr[-600:]}")
+        print(f"agent ready {identity}", flush=True)
+
+
+def stop_hub(repo_root: Path, cwd: Path, env: dict[str, str]) -> None:
+    """Ask the agents to stop. terminate_owned ends whoever is left, so a slow answer is no error of its own."""
+    try:
+        subprocess.run([sys.executable, str(repo_root / "main.py"), "--hub", "stop", "all"], cwd=cwd, env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+    except subprocess.TimeoutExpired:
+        print("stage hub stop timed out", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, type=Path)
@@ -663,14 +684,7 @@ def main() -> int:
         print("stage model, engine, and UI ready on runtime-selected ports", flush=True)
 
         cli_env = {**base_env, "KOLLAB_ENGINE_URL": f"http://127.0.0.1:{engine_port}"}
-        for identity, profile in (("koordinator", "koordinator"), ("lapis", "lapis"),
-                                  ("codex", "codex-cli"), ("claude", "claude-code")):
-            argv = [sys.executable, str(repo_root / "main.py"), "--as", identity,
-                    "--llm", profile, "--detached"]
-            run = subprocess.run(argv, cwd=repo, env=cli_env, capture_output=True, text=True, timeout=45)
-            if run.returncode:
-                raise RuntimeError(f"could not start demo agent {identity}: {run.stderr[-600:]}")
-            print(f"agent ready {identity}", flush=True)
+        start_agents(repo_root, repo, cli_env)
 
         engine_token = (app_config / "engine.token").read_text(encoding="utf-8").strip()
         video_dir = work / "video-raw"
@@ -695,9 +709,7 @@ def main() -> int:
             # The hub shutdown is scoped to the scratch HOME and project root.
             try:
                 stop_env = environment(home, project, pythonpath if "pythonpath" in locals() else str(repo_root))
-                subprocess.run([sys.executable, str(repo_root / "main.py"), "--hub", "stop", "all"],
-                               cwd=repo if "repo" in locals() else repo_root, env=stop_env,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+                stop_hub(repo_root, repo if "repo" in locals() else repo_root, stop_env)
             finally:
                 terminate_owned(home, processes)
                 print("stage scratch processes stopped", flush=True)
