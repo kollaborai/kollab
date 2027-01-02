@@ -62,7 +62,7 @@ def test_fallback_fails_unless_explicitly_allowed(tmp_path, allow, expected):
     result = run_spec(
         tmp_path,
         {
-            "config": {"command": f"sh {fake}", "app_init_sleep": 0.5, "allow_single_process_fallback": allow},
+            "config": {"command": f"sh {fake}", "app_init_sleep": 0.5, "single_process_ok": allow},
             "steps": [{"action": "start_app"}, {"action": "capture"}],
         },
     )
