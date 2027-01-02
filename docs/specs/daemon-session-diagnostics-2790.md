@@ -3,7 +3,7 @@
 Issue: #2790
 Status: Implemented
 Owner: Web UI and state service
-Priority score: 4.5 | Blocks go-live: no
+Priority score: 13.5 | Blocks go-live: no
 
 ## Problem
 The Session card cannot show when its daemon restarted. A reported sleep period also revealed that monotonic uptime can omit sleep.
