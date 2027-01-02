@@ -158,8 +158,10 @@ device-local, in-memory `idle`, `installing`, `done`, or `failed` state and a
 failure message. Failed installs can be retried. Only the built-in key selects
 the pinned package; request fields cannot override it. The local install route
 and this operation share the installer and refresh executable resolution on
-success. State is cleared when the owning process restarts. The remote UI is a
-separate change.
+success. State is cleared when the owning process restarts. Remote device settings
+start the install through that operation and poll its state every two seconds for
+up to ten minutes. If it takes longer, the user can press Install again to check
+the still-running installation.
 When an existing managed 2.1.1 session moves to an identified Codex adapter,
 kollab attempts to resume the same session. If the selected adapter cannot be
 identified or resume fails, startup reports the problem and retains the saved
