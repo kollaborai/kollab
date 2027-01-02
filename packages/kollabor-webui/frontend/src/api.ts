@@ -1598,8 +1598,8 @@ export class EngineApi {
     return this.json<UpdateApplyResponse>("/update/apply", { method: "POST" });
   }
 
-  getSession(sessionId: string) {
-    return this.json<Session>(`/sessions/${encodeURIComponent(sessionId)}`);
+  getSession(sessionId: string, signal?: AbortSignal) {
+    return this.json<Session>(`/sessions/${encodeURIComponent(sessionId)}`, { signal });
   }
 
   getSessionState(sessionId: string) {
@@ -1702,11 +1702,12 @@ export class EngineApi {
     }
   }
 
-  createSession(body: Record<string, unknown> = {}) {
+  createSession(body: Record<string, unknown> = {}, signal?: AbortSignal) {
     return this.json<Session>("/sessions", {
       method: "POST",
       body: JSON.stringify(body),
       headers: { "X-Kollab-Session-Source": "webui" },
+      signal,
     });
   }
 
@@ -1716,12 +1717,14 @@ export class EngineApi {
     model?: string,
     effort?: string,
     remember = true, // false: a default or a retry, not a choice the agent should keep (#2312)
+    signal?: AbortSignal,
   ) {
     return this.json<Session>(
       `/sessions/${encodeURIComponent(sessionId)}/profile`,
       {
         method: "POST",
         body: JSON.stringify({ name, model, effort, ...(remember ? {} : { remember: false }) }),
+        signal,
       },
     );
   }
@@ -2141,7 +2144,7 @@ export class EngineApi {
 
   /** The profiles, and the default loadout of `workspace` (empty: the engine's own folder). `session` names an
    * agent on another computer: its daemon lists its own profiles (#2304). */
-  listProfiles(workspace = "", session = "") {
+  listProfiles(workspace = "", session = "", signal?: AbortSignal) {
     const query = session
       ? `?session=${encodeURIComponent(session)}`
       : workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
@@ -2154,7 +2157,7 @@ export class EngineApi {
       invalid_profiles?: Record<string, string>;
       /** What New Session starts on; null when no default loadout is set. */
       default_loadout?: DefaultLoadout | null;
-    }>(`/profiles${query}`);
+    }>(`/profiles${query}`, { signal });
   }
 
   listLoadouts() {

@@ -1,20 +1,25 @@
 /**
- * Keeps a stale sessions-list response from overwriting a local Apply.
+ * Keeps stale sessions-list responses from overwriting local session changes.
  *
- * A list request started before an Apply can finish after it and carry the
- * old effort. Writing that response would put the Session tab's field back.
+ * A list request started before a profile Apply or session create can finish
+ * later with old data. Writing that response would roll back local state.
  */
 export function createSessionRefreshGate() {
-  let applies = 0;
+  let changes = 0;
   return {
-    /** Call when a list request starts. The returned check is true while no Apply has landed since. */
+    /** Call when a list request starts. The returned check is true while no local session change has landed since. */
     startList(): () => boolean {
-      const seen = applies;
-      return () => seen === applies;
+      const seen = changes;
+      return () => seen === changes;
     },
-    /** Call when an Apply succeeds. Every list started before this is stale. */
+    /** Call when a profile Apply succeeds. Every list started before it is stale. */
     recordApply(): void {
-      applies += 1;
+      changes += 1;
+    },
+
+    /** Call when a locally created session is upserted, so an older list cannot erase it. */
+    recordCreate(): void {
+      changes += 1;
     },
   };
 }

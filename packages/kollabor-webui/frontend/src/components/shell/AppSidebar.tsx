@@ -28,6 +28,12 @@ import { resolveSidebarAgentType } from "./sidebar-agent-type";
 import { DeviceSidebarList } from "@/components/shell/DeviceSidebarList";
 import { relayDetachedTouches } from "@/components/shell/touch-relay";
 import { sidebarAgentKey } from "@/components/shell/hidden-agents";
+import {
+  offlineWakeKey,
+  offlineWakePresentation,
+  type OfflineWakeRowState,
+} from "@/components/shell/offline-wake";
+
 import type { HiddenAgents } from "@/hooks/use-hidden-agents";
 import type { SidebarOrder } from "@/hooks/use-sidebar-order";
 import { HaltedLine } from "@/components/shell/HaltedLine";
@@ -167,6 +173,7 @@ export function AppSidebar({
   launchChoices,
   network,
   offline,
+  offlineWakeStates,
   hiddenAgents,
   sidebarOrder,
   sharedDock,
@@ -230,6 +237,8 @@ export function AppSidebar({
   network: AgentNetwork;
   /** Agents that ran in this folder and are not running; a click starts one. */
   offline: OfflineAgent[];
+  /** Per-identity/workspace opening and recovery state for local offline starts. */
+  offlineWakeStates?: Record<string, OfflineWakeRowState>;
   /** The rows hidden for every window of this engine, and how to change that. */
   hiddenAgents: HiddenAgents;
   /** The saved order of this computer's agents, kept by the engine. */
@@ -496,10 +505,19 @@ export function AppSidebar({
     } else if (away) {
       const look = offlineLook(away);
       const name = offlineName(away);
+      const wakeState = offlineWakeStates?.[offlineWakeKey(away)];
+      const wake = offlineWakePresentation(wakeState);
+      const wakeTitle = wakeState?.phase === "uncertain"
+        ? `Check ${name} status in ${away.workspace}`
+        : wakeState?.phase === "error"
+          ? `Retry ${name} in ${away.workspace}`
+          : `Start ${name} in ${away.workspace}`;
+
       entries.set(key, {
         key, name, location: away.workspace, ...metadata(resolveSidebarAgentType(poolByName.get(away.identity)), away.workspace),
         activity: `Offline · ${lastRanLabel(away.last_ran)}`,
-        disabled: busy, testId: `offline-${away.identity}`, title: `Start ${name} in ${away.workspace}`,
+        disabled: busy || wake.opening, testId: `offline-${away.identity}`, title: wakeTitle,
+        opening: wake.opening, error: wake.error,
         open: () => onStartOffline(away.identity, away.workspace, away.conversation_id),
         hide: () => hide({ key: offlineKey(away), label: name, detail: away.workspace }),
         avatar: <MascotAvatar spot="sidebar" maxScale={2} size={AVATAR_SIZE}
