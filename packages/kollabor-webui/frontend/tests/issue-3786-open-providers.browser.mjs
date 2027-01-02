@@ -43,9 +43,14 @@ try {
         const message = await notice.locator(":scope > span").first().boundingBox();
         const tryAgain = await notice.getByRole("button", { name: "Try Again", exact: true }).boundingBox();
         const providers = await notice.getByRole("button", { name: "Open Providers", exact: true }).boundingBox();
+        const dismiss = await notice.getByRole("button", { name: "Dismiss", exact: true }).boundingBox();
         assert.ok(
           message && tryAgain && providers && tryAgain.y >= message.y + message.height && providers.y >= message.y + message.height,
           `At 390px in ${theme} mode, notice actions should be below the full explanatory message`,
+        );
+        assert.ok(
+          tryAgain && providers && dismiss && Math.abs(dismiss.y - tryAgain.y) < 1 && dismiss.x > providers.x,
+          `At 390px in ${theme} mode, Dismiss should stay aligned with the notice actions`,
         );
       }
       if (output) await page.screenshot({ path: path.join(output, `issue-3786-${width}-${theme}.png`), animations: "disabled" });
