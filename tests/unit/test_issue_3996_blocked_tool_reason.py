@@ -38,8 +38,8 @@ async def test_config_hook_reason_overrides_prior_approval(tmp_path, monkeypatch
     (config_dir / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [
         {"hooks": [{"type": "command", "command": "sh -c " + shlex.quote(command)}]}
     ]}}))
-    monkeypatch.setattr("kollabor.config_hooks.get_local_config_directory", lambda: config_dir)
-    monkeypatch.setattr("kollabor.config_hooks.get_config_directory", lambda: tmp_path / "absent")
+    monkeypatch.setattr("kollabor.config_hooks.get_local_config_directory", lambda: tmp_path / "absent")
+    monkeypatch.setattr("kollabor.config_hooks.get_config_directory", lambda: config_dir)
     bus = EventBus()
     await register_permission(bus, {"allowed": True, "reason": "Trust all mode enabled"})
     assert await ConfigHookLoader(bus, MagicMock()).load_and_register() == 1
