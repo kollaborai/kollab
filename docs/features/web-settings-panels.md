@@ -10,6 +10,8 @@ Tabs are plain words; a line in the theme highlight color marks the active one.
 
 The gear at the bottom of the session model picker opens **Providers** directly. Opening it does not change the session model or provider.
 
+In another computer's Provider settings, Install sets up a missing built-in adapter on that computer. Installation progress stays visible while Kollab checks the result; if it takes longer than ten minutes, press Install again to check the running installation.
+
 ## App Settings areas
 
 | Area | What it is | Where a change goes |

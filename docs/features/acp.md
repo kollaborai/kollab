@@ -46,6 +46,10 @@ the pinned guidance shown by `/llm`. Built-in profiles are `claude-code`
 and `codex-cli`. Concurrent requests for the same managed adapter wait for
 the current installation and reuse its executable. A failed installation can be
 retried; different adapters can install independently.
+The engine also supports requesting a built-in adapter install on the agent's
+computer when open trust and remote editing are enabled there. It reports
+installation progress and failure for a remote client; the remote screen is
+being delivered separately.
 
 ```sh
 kollab --as claude --llm claude-code --detached
