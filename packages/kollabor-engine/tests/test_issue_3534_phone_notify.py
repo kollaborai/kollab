@@ -80,7 +80,7 @@ class Chat:
                          details={"command": command, "tool_id": tool, "permission_id": prompt})
 
     def due(self):
-        return [(session.session_id, kind, text) for session, kind, text in self.notifier.due()]
+        return [(session.session_id, kind, text) for session, kind, text, _approval in self.notifier.due()]
 
 
 @pytest_asyncio.fixture

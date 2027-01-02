@@ -302,6 +302,9 @@ export function PanelHost({
   face?: VoiceFace;
 }) {
   const isMobile = useIsMobile();
+  const notifications = useMemo(() => nativeNotifications(), []);
+  const [notificationsAvailable, setNotificationsAvailable] = useState(Boolean(notifications && !notifications.available));
+  useEffect(() => { void notifications?.available?.().then(setNotificationsAvailable, () => undefined); }, [notifications]);
   const sessionId = session.session_id;
   const api = useMemo(() => mode === "app" && session.device
     ? engineApi.remoteDeviceSettings(sessionId) : engineApi, [engineApi, mode, session.device, sessionId]);
@@ -1090,10 +1093,9 @@ export function PanelHost({
   );
 
   const storePhoneApp = inPhoneApp(window.location.pathname) && Boolean(phoneAppLinkBridge());
-  const notifications = nativeNotifications();
   const appAreas = SETTINGS_TABS.filter((item) =>
     item.id === "security" || item.id === "notifications"
-      ? __KOLLAB_STORE_BUILD__ && !session.device && (item.id === "security" || notifications)
+      ? __KOLLAB_STORE_BUILD__ && !session.device && (item.id === "security" || notificationsAvailable)
       : item.id !== "session" && (
         sessionId ||
         sessionlessTabs(!!session.workspace).includes(item.id) ||

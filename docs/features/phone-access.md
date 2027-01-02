@@ -337,9 +337,26 @@ continues to work.
 
 **Settings > Notifications** in the phone app asks the paired computer to tell
 this phone what its agents do while Kollab is closed (#3534). Only an app version
-that can receive notifications shows the page. No released version can yet: the
-iPhone part is #3536, the Android part is #3537. The relay must be able to reach
-Apple or Google (#3535); with any other relay the page says so.
+that can receive notifications shows the page: the iPhone app (#3536) and the
+Android app on a phone with Google's services (#3537). The relay must be able to
+reach Apple or Google (#3535); with any other relay the page says so.
+
+Switching it on brings up the phone's own question. After a no, the page says so
+and has a button to the phone's settings. A tap on a notification opens its chat,
+also when Kollab was closed; with the app lock on, the lock comes first. While
+Kollab is in front, no notification shows.
+
+On the iPhone a small extension opens the seal before the notification shows. The
+app makes the key and keeps it in the keychain, where only the app and that
+extension can read it. When the extension cannot open the seal, the notification
+says `An agent has news for you.` **Unpair This Phone** deletes the key, and so
+does the first start after the app was deleted and installed again.
+
+On Android the sealed text arrives through Firebase Cloud Messaging, and the app
+itself opens it and shows the notification, in the channel **Agents**. The key is
+in the app's own storage, encrypted with a key of the Android Keystore. The app
+talks to Firebase only after a person switched notifications on, and it has none
+of Firebase's analytics.
 
 A notification comes in two cases:
 
@@ -352,7 +369,12 @@ A notification comes in two cases:
 
 A chat sends at most one in 30 seconds, and a newer one replaces one that still
 waits. With **Show What It Says** off, a notification has only the agent's name
-and `Finished` or `Needs approval`. Every paired phone has its own switches.
+and `Finished` or `Needs approval`. Every paired phone has its own switches. When the words of an approval are shown,
+**Allow once** and **Deny** open that chat and answer only that request. The app
+lock comes first; an approval can also require the phone's biometric check. Deny
+does not require that extra check. After 60 seconds the button only opens the chat.
+If the request has ended or the computer is offline, the chat says so. With
+**Show What It Says** off, neither button appears.
 
 The computer follows the chats its engine has open, which are all chats opened in
 the web UI or on a phone. It does not follow an agent that only runs in a
@@ -367,7 +389,9 @@ hands it to the relay on the connection it keeps for this phone. Without that
 connection a notification waits, for at most five minutes.
 
 The sealed text is AES-256-GCM without associated data: base64 of the 12-byte nonce,
-the ciphertext and its tag. An example for the two apps to test against, with the
+the ciphertext and its tag. For an approval whose text is shown, the JSON also
+contains `approval`, the permission identifier; other notifications omit it.
+An example for the two apps to test against, with the
 key `00` to `1f`, the nonce `00` to `0b` and the compact JSON
 `{"v":1,"title":"Lapis","body":"Finished: Fixed the login test.","session":"sess_1","kind":"finished"}`:
 

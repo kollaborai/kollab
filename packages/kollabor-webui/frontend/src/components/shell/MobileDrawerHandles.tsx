@@ -40,6 +40,12 @@ export function MobileDrawerHandles({ sessionOpen, onSessionOpenChange }: {
     if (!sessionOpen) document.querySelector<HTMLElement>("[data-session-controls-sheet]")
       ?.removeAttribute("data-kollab-drawer-handled");
   }, [sessionOpen]);
+  // A tapped notification shows its chat, with no drawer over it (#3536).
+  useEffect(() => {
+    const close = () => { setOpenMobile(false); onSessionOpenChange(false); };
+    window.addEventListener("kollab:close-drawers", close);
+    return () => window.removeEventListener("kollab:close-drawers", close);
+  }, [onSessionOpenChange, setOpenMobile]);
   if (!isMobile) return null;
 
   const start = (event: ReactPointerEvent<HTMLButtonElement>, side: Side) => {

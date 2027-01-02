@@ -42,6 +42,12 @@ android {
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "ai.kollabor.kollab"
+        listOf(
+            "google_app_id" to "KOLLAB_FIREBASE_APP_ID",
+            "google_api_key" to "KOLLAB_FIREBASE_API_KEY",
+            "project_id" to "KOLLAB_FIREBASE_PROJECT_ID",
+            "gcm_defaultSenderId" to "KOLLAB_FIREBASE_SENDER_ID",
+        ).forEach { (name, env) -> resValue("string", name, System.getenv(env) ?: "") }
         minSdk = 24
         targetSdk = 37
         versionCode = androidVersionCode
@@ -91,6 +97,7 @@ android {
     }
     buildFeatures {
         buildConfig = true
+        resValues = true
     }
 }
 

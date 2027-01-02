@@ -1,0 +1,7 @@
+# Made by the build.
+/.tauri/
+/ios/.build/
+/ios/Package.resolved
+/ios/Seal/.build/
+/permissions/schemas/
+/android/build/
