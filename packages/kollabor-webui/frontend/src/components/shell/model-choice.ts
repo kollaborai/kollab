@@ -68,16 +68,27 @@ export async function applyModelChoice(
   session: Pick<Session, "session_id" | "profile" | "model" | "effort">,
   choice: ModelChoice,
   remember = true, // false for a default or a retry: only a user's own pick is kept for the agent (#2312)
+  signal?: AbortSignal,
 ): Promise<Session> {
   if (choice.provider !== "acp") {
-    const next = await switchProfile(
-      api,
-      session.session_id,
-      choice.profile,
-      choice.model || undefined,
-      choice.effort || "", // "" is the model's own default: it clears an earlier pick
-      ...(remember ? [] : [false]),
-    );
+    const next = signal
+      ? await switchProfile(
+          api,
+          session.session_id,
+          choice.profile,
+          choice.model || undefined,
+          choice.effort || "", // "" is the model's own default: it clears an earlier pick
+          remember,
+          signal,
+        )
+      : await switchProfile(
+          api,
+          session.session_id,
+          choice.profile,
+          choice.model || undefined,
+          choice.effort || "", // "" is the model's own default: it clears an earlier pick
+          ...(remember ? [] : [false]),
+        );
     // The daemon reports the effective state; only attribute a mismatch to an
     // environment variable when the daemon names the variable that supplied it.
     // The same test decides both: a model the pick left empty is not a mismatch.
@@ -104,27 +115,33 @@ export async function applyModelChoice(
   // The profile switch records the harness's model only through the pick below. With nothing to pick it is the
   // whole choice, so it alone is kept, and only for a user's own pick: a default or a retry never writes (#2312).
   const keepSwitch = remember && !(choice.model || choice.effort);
-  if (switched) await switchProfile(api, session.session_id, choice.profile, undefined, undefined, ...(keepSwitch ? [] : [false]));
+  if (switched) {
+    if (signal) await switchProfile(api, session.session_id, choice.profile, undefined, undefined, keepSwitch, signal);
+    else await switchProfile(api, session.session_id, choice.profile, undefined, undefined, ...(keepSwitch ? [] : [false]));
+  }
   if (choice.model || choice.effort) {
     // One action: the agent takes the model and level as one change, one change at a time, and puts the
     // model back when it refuses the level, so a pick never half-applies or mixes with one made in
     // another window. It names its profile: the agent refuses it once a switch elsewhere moved the session.
     const pick = { model: choice.model, level: choice.effort, profile: choice.profile, ...(remember ? {} : { _remember: false }) };
-    const result: { ok: boolean; message?: string; pick_save_warning?: string } = await api
-      .panelAction(session.session_id, "model", "pick", pick)
-      .catch((error: unknown) => ({ ok: false, message: error instanceof Error ? error.message : String(error) }));
+    const action = signal
+      ? api.panelAction(session.session_id, "model", "pick", pick, signal)
+      : api.panelAction(session.session_id, "model", "pick", pick);
+    const result: { ok: boolean; message?: string; pick_save_warning?: string } = await action.catch(
+      (error: unknown) => ({ ok: false, message: error instanceof Error ? error.message : String(error) }),
+    );
     result_warning = result.pick_save_warning;
     if (!result.ok) {
       // A request that fails (a 502, a dropped connection) may still have applied, and a switch did.
       const failed = (result.message || `${choice.profile} refused ${label(choice)}`).replace(/\.?$/, ".");
-      const now = await api.getSession(session.session_id);
+      const now = signal ? await api.getSession(session.session_id, signal) : await api.getSession(session.session_id);
       const runs = [switched ? now.profile : "", label(now)].filter(Boolean).join(" · ");
       throw new PickError(`${failed} It now runs ${runs || "with no model named"}.`, now);
     }
   }
   // The engine reads the harness's options back before an action answers, so the record is what runs,
   // a newer pick made elsewhere meanwhile included.
-  const shown = await api.getSession(session.session_id);
+  const shown = signal ? await api.getSession(session.session_id, signal) : await api.getSession(session.session_id);
   // A pick that applied but could not be kept for a restart travels with the session it describes (#2312).
   return result_warning ? { ...shown, pick_save_warning: result_warning } : shown;
 }

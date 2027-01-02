@@ -71,6 +71,17 @@ import {
 } from "./context-compaction-status";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { networkOf, prepareRemoteOpen, targetsOn } from "@/components/shell/agent-network";
+import {
+  OFFLINE_WAKE_TIMEOUTS,
+  claimOfflineWake,
+  offlineWakeKey,
+  publishOfflineSession,
+  releaseOfflineWake,
+  startOfflineWake,
+  withOfflineWakeDeadline,
+  type OfflineWakeRowState,
+  type OfflineWakeTarget,
+} from "@/components/shell/offline-wake";
 import { AgentVersionNotice, agentVersionNotice, versionNoticeKey } from "@/components/shell/AgentVersionNotice";
 import type { DaemonNoticeProps } from "@/components/code/DaemonNotice";
 import { agentSettingsAreas, liveAgentOf, poolSeenBy } from "@/components/shell/live-agent";
@@ -749,6 +760,17 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   // The sidebar row being opened, and why it could not be: a failed open keeps
   // the chat that was open, so the reason shows under the row clicked.
   const [opening, setOpening] = useState<{ id: string; error?: string } | null>(null);
+  const [offlineWakeStates, setOfflineWakeStates] = useState<Record<string, OfflineWakeRowState>>({});
+  const offlineWakeStatesRef = useRef<Record<string, OfflineWakeRowState>>({});
+  const offlineWakeInFlightRef = useRef(new Set<string>());
+  const updateOfflineWakeState = useCallback((key: string, state?: OfflineWakeRowState) => {
+    const next = { ...offlineWakeStatesRef.current };
+    if (state) next[key] = state;
+    else delete next[key];
+    offlineWakeStatesRef.current = next;
+    setOfflineWakeStates(next);
+  }, []);
+
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [supervisorEvents, setSupervisorEvents] = useState<StreamEvent[]>([]);
   const [sessionView, setSessionView] = useState<SessionView>("chat");
@@ -1381,7 +1403,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
   }, [workspacePath, startedFor, busy, readProviders]);
 
   /** What a session starting in `folder` runs on: the form's pick, else that folder's default loadout (#957). */
-  const startChoiceFor = (folder: string, forOfflineAgent = false): Promise<ModelChoice> =>
+  const startChoiceFor = (
+    folder: string,
+    forOfflineAgent = false,
+    signal?: AbortSignal,
+  ): Promise<ModelChoice> =>
     resolveStartChoice({
       shown: { profile: selectedProfile, ...selectedPick },
       folder,
@@ -1389,55 +1415,104 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       pickedByHand: pickedByHandRef.current,
       forOfflineAgent,
       folderDefault: async () => {
-        const result = await api.listProfiles(folder);
+        const result = signal ? await api.listProfiles(folder, "", signal) : await api.listProfiles(folder);
         const start = startingChoice(result.profiles || [], result.active, result.default_loadout);
         return { profile: start.profile, provider: start.provider, model: start.model, effort: start.effort };
       },
     });
 
   /** New Session's picks, or an offline agent's own (`pick`). Resolves true once its chat is open. */
-  const createSession = async (pick: {
-    identity?: string;
-    agent?: string;
-    workspace?: string;
-    restore?: boolean;
-    resumeConversationId?: string;
-  } = {}): Promise<boolean> => {
+  const createSession = async (
+    pick: {
+      identity?: string;
+      agent?: string;
+      workspace?: string;
+      restore?: boolean;
+      resumeConversationId?: string;
+    } = {},
+    offlineStart?: { target: OfflineWakeTarget; key: string; reconcileOnly: boolean },
+  ): Promise<boolean> => {
     openedRef.current = true;
     const operation = ++operationRef.current;
-    setBusy(true);
-    setBusyMessage(
-      "Starting kollab (first start can take ~10 seconds)…",
-    );
+    if (!offlineStart) {
+      setBusy(true);
+      setBusyMessage("Starting kollab (first start can take ~10 seconds)…");
+    }
     setError(null);
     setPickFailure(null);
     setCreationError(null);
+    let mayHaveCreated = false;
     try {
       const folder = pick.workspace || workspacePath.trim();
-      // An offline agent comes back on what it last ran on (#2312): the engine restores that. One that never
-      // ran starts on this folder's default (#957), as New Session does, and the engine says which it was.
-      const start: ModelChoice = await startChoiceFor(folder, Boolean(pick.restore));
       const keptByHand = !pick.restore && pickedByHandRef.current; // only a pick made in the form is the agent's own
-      const created = await createWithPick((body) => api.createSession(body), {
-        restore_pick: pick.restore || undefined,
-        profile: start.profile || "default",
-        // Pin what New Session shows. "default" is only a placeholder until
-        // such a bundle exists (the first daemon start seeds it).
-        agent: pick.identity
-          ? pick.agent
-          : bundles.some((bundle) => bundle.name === selectedBundle)
-            ? selectedBundle
-            : undefined,
-        identity: pick.identity || selectedIdentity || undefined,
-        resume_conversation_id: pick.resumeConversationId,
-        workspace: folder || undefined,
-        // The chosen model and effort ride on the start itself, so no turn reaches the agent on the profile's own
-        // first (#2312). Only one picked by hand in the form is kept as the agent's pick.
-        ...createRequestPick(start, keptByHand),
-      });
+      let selectedStart: ModelChoice | undefined;
+      let created: { session: Session; pickError?: string } | undefined;
+      const createForChoice = (
+        start: ModelChoice,
+        signal?: AbortSignal,
+        resumeConversationId = pick.resumeConversationId,
+      ) => createWithPick(
+        (body) => signal ? api.createSession(body, signal) : api.createSession(body),
+        {
+          restore_pick: pick.restore || undefined,
+          profile: start.profile || "default",
+          // Pin what New Session shows. "default" is only a placeholder until
+          // such a bundle exists (the first daemon start seeds it).
+          agent: pick.identity
+            ? pick.agent
+            : bundles.some((bundle) => bundle.name === selectedBundle)
+              ? selectedBundle
+              : undefined,
+          identity: pick.identity || selectedIdentity || undefined,
+          resume_conversation_id: resumeConversationId,
+          workspace: folder || undefined,
+          // The chosen model and effort ride on the start itself, so no turn reaches the agent on the profile's own
+          // first (#2312). Only one picked by hand in the form is kept as the agent's pick.
+          ...createRequestPick(start, keptByHand),
+        },
+      );
+
+      if (offlineStart) {
+        const outcome = await startOfflineWake({
+          target: offlineStart.target,
+          allowCreate: !offlineStart.reconcileOnly,
+          preflight: (signal) => startChoiceFor(folder, true, signal),
+          create: async (choice, signal, target) => {
+            selectedStart = choice;
+            mayHaveCreated = true;
+            created = await createForChoice(choice, signal, target.conversationId);
+            return created.session;
+          },
+          listSessions: async (signal) => (await api.listSessions(signal)).sessions || [],
+          onPhase: (phase) => updateOfflineWakeState(offlineStart.key, { phase }),
+        });
+        if (outcome.status === "failed") {
+          updateOfflineWakeState(offlineStart.key, { phase: "error", error: errorText(outcome.error) });
+          return false;
+        }
+        if (outcome.status === "uncertain") {
+          updateOfflineWakeState(offlineStart.key, {
+            phase: "uncertain",
+            error: "Couldn't confirm whether this agent started. Click to check again; no new session will be created while status is unclear.",
+          });
+          return false;
+        }
+        mayHaveCreated = true;
+        created ??= { session: outcome.session };
+      } else {
+        // An offline agent comes back on what it last ran on (#2312): the engine restores that. One that never
+        // ran starts on this folder's default (#957), as New Session does, and the engine says which it was.
+        const start: ModelChoice = await startChoiceFor(folder, Boolean(pick.restore));
+        selectedStart = start;
+        created = await createForChoice(start);
+      }
+
+      if (!created) throw new Error("The session start finished without a session to open.");
+      const start = selectedStart;
+
       const session = created.session;
       if (session.pick_save_warning) setError(session.pick_save_warning);
-      if (created.pickError) {
+      if (created.pickError && start) {
         // The agent started on the profile's own: say why, and Try Again applies the chosen pick (#2312).
         setPickFailure({
           sessionId: session.session_id,
@@ -1448,15 +1523,20 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           remember: keptByHand,
         });
       }
-      if (!created.pickError && needsFallbackApply(start, session)) {
+      if (start && !created.pickError && needsFallbackApply(start, session)) {
         // A session starts on a profile; the picked model and effort go on next. A restored one already runs its own.
         const pick = { ...start };
         // Only a model picked by hand in the form is the agent's own choice; a folder default is not kept (#2312).
-        await applyModelChoice(api, session, pick, keptByHand)
-          .then((applied) => {
-            if (applied.pick_save_warning) setError(applied.pick_save_warning);
-          })
-          .catch((reason) =>
+        try {
+          const applied = offlineStart
+            ? await withOfflineWakeDeadline(
+                "offline agent model selection",
+                OFFLINE_WAKE_TIMEOUTS.applyMs,
+                (signal) => applyModelChoice(api, session, pick, keptByHand, signal),
+              )
+            : await applyModelChoice(api, session, pick, keptByHand);
+          if (applied.pick_save_warning) setError(applied.pick_save_warning);
+        } catch (reason) {
           setPickFailure({
             sessionId: session.session_id,
             pick,
@@ -1464,8 +1544,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
             ran: runningKey(stateAfterPick(reason, session)),
             retrying: false,
             remember: keptByHand,
-          }),
-        );
+          });
+        }
       }
       const notTaken = pickNotTaken(session, keptByHand);
       if (notTaken) {
@@ -1477,6 +1557,30 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           retrying: false,
         });
       }
+
+      if (offlineStart) {
+        publishOfflineSession(session, offlineStart.target, {
+          invalidate: () => sessionGate.recordCreate(),
+          upsert: (createdSession) => setSessions((current) => {
+            const existing = current.findIndex((item) => item.session_id === createdSession.session_id);
+            if (existing < 0) return [createdSession, ...current];
+            return current.map((item, index) => index === existing ? createdSession : item);
+          }),
+          removeOffline: (target) => {
+            setOffline((current) => current.filter((item) =>
+              item.identity !== target.identity || item.workspace !== target.workspace,
+            ));
+            updateOfflineWakeState(offlineStart.key);
+          },
+          activate: (sessionId) => {
+            if (operation === operationRef.current) setActiveId(sessionId);
+          },
+          refreshSessions: () => loadSessions(),
+          refreshAgentPool: () => refreshAgentPool(),
+        });
+        return operation === operationRef.current;
+      }
+
       // The session list must hold the new chat before it becomes the active one.
       await loadSessions();
       await refreshAgentPool();
@@ -1484,12 +1588,19 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       setActiveId(session.session_id);
       return true;
     } catch (reason) {
-      if (operation === operationRef.current) {
+      if (offlineStart) {
+        updateOfflineWakeState(offlineStart.key, mayHaveCreated
+          ? {
+              phase: "uncertain",
+              error: "The session may have started, but the app could not finish opening it. Click to check again; no new session will be created while status is unclear.",
+            }
+          : { phase: "error", error: errorText(reason) });
+      } else if (operation === operationRef.current) {
         setError(errorText(reason));
         setCreationError(errorText(reason));
       }
     } finally {
-      if (operation === operationRef.current) {
+      if (!offlineStart && operation === operationRef.current) {
         setBusy(false);
         setBusyMessage("");
       }
@@ -1499,6 +1610,11 @@ export default function App({ contained = false }: { contained?: boolean } = {})
 
   /** Start an agent that ran here before, as itself: its vault brings back what it knew. */
   const startOffline = (identity: string, workspace: string, conversationId?: string) => {
+    const target: OfflineWakeTarget = { identity, workspace, conversationId };
+    const key = offlineWakeKey(target);
+    if (!claimOfflineWake(offlineWakeInFlightRef.current, key)) return Promise.resolve(false);
+    const reconcileOnly = offlineWakeStatesRef.current[key]?.phase === "uncertain";
+    updateOfflineWakeState(key, { phase: reconcileOnly ? "checking" : "starting" });
     const bundle =
       identity === "koordinator" ? identity : agents.find((agent) => agent.name === identity)?.agent_type;
     return createSession({
@@ -1507,6 +1623,8 @@ export default function App({ contained = false }: { contained?: boolean } = {})
       workspace,
       restore: true,
       resumeConversationId: conversationId,
+    }, { target, key, reconcileOnly }).finally(() => {
+      releaseOfflineWake(offlineWakeInFlightRef.current, key);
     });
   };
 
@@ -1864,6 +1982,7 @@ export default function App({ contained = false }: { contained?: boolean } = {})
           launchChoices={launchChoices}
           network={network}
           offline={offline}
+          offlineWakeStates={offlineWakeStates}
           hiddenAgents={hiddenAgents}
           sidebarOrder={sidebarOrder}
           sharedDock={sharedDock}
