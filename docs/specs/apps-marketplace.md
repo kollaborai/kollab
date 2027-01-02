@@ -65,7 +65,7 @@ stacked icons, a full-width rounded search bar, sections "For You",
 | `official` | bool | published by the vendor of the service itself |
 | `tags` | string[] | optional, lowercase search words |
 | `icon` | object | optional `{ "path": "<svg path d, 24x24 viewBox>", "hex": "181717" }` (Simple Icons data). Absent: a letter tile |
-| `requires` | string[] | optional executables that must be on PATH: `["npx"]`, `["uvx"]`, `["docker"]`; an MCP row is unavailable until they are, a skill's Add installs a missing one first from the catalog CLI entry whose `bin` it is |
+| `requires` | string[] | optional executables that must be on PATH: `["npx"]`, `["uvx"]`, `["docker"]`; Add on an MCP server or a skill installs a missing one first from the catalog CLI entry whose `bin` it is (`npx` comes with `node`, `uvx` with `uv`), and the row is unavailable when no entry can |
 | `mcp` | object | kind `mcp` only, see below |
 | `cli` | object | kind `cli` only, see below |
 | `skill` | object | kind `skill` only, see below |
@@ -137,7 +137,7 @@ stacked icons, a full-width rounded search bar, sections "For You",
 
 | kind | `added` | `off` | `available` | `unavailable` |
 |------|---------|-------|-------------|---------------|
-| mcp | configured and enabled | configured, disabled | not configured | a `requires` binary is missing |
+| mcp | configured and enabled | configured, disabled | not configured (note "Installs X first" when Add installs a `requires` tool) | a `requires` binary is missing and no catalog CLI entry can install it |
 | cli | `which(bin)` finds it | — | not found, a manager is on PATH | no listed manager on PATH |
 | skill | in the library | — | catalog entry, not in the library (note "Installs X first" when Add installs a `requires` tool) | a `requires` binary is missing and no catalog CLI entry can install it |
 
@@ -166,7 +166,7 @@ tool count stay separate facts (`mcp-server-management.md` invariant).
     "icon": { "path": "...", "hex": "181717" }, "tags": ["git"],
     "state": "available", "note": "", "badges": ["MCP"],
     "preview": "npx -y @modelcontextprotocol/server-github",
-    "actions": ["add"]
+    "actions": ["add"], "get": null
   }],
   "row_actions": [
     { "id": "add", "label": "Add" },
@@ -184,6 +184,9 @@ tool count stay separate facts (`mcp-server-management.md` invariant).
 - `badges`: `MCP` / `CLI` / `Skill`, plus `Built-in` or `Local` for library
   skills.
 - `preview` is the exact command Add will run (secrets never shown).
+- The `note` of an `unavailable` row names the program people know, never PATH: "Docker is not installed on this
+  computer." `get` is set when that program has an installer of its own (Docker, Node.js):
+  `{ "label": "Get Docker", "url": "https://docs.docker.com/get-docker/" }`, the row's button in place of Add.
 
 ### actions (`act`)
 
@@ -274,7 +277,8 @@ latest servers, too many to sync).
   `npx -y mcp-remote <url> --header 'Name:${ENV}'`, so only mcp-remote runs
   locally. Packages: npm `npx -y id@ver`, pypi `uvx id@ver`, oci
   `docker run -i --rm -e NAME… image:tag`. The first way whose runner is on
-  PATH wins. Secrets go only to env; header variables become env inputs that
+  PATH wins, then the first whose runner Kollab can install (Node.js or uv, not
+  Docker). Secrets go only to env; header variables become env inputs that
   mcp-remote reads.
 - **Refused, with the reason on the row:** a secret on a command line; an
   undeclared `{token}`; any `${…}` in a header that is not the server's own

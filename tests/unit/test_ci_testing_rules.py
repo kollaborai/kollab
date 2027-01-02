@@ -58,7 +58,7 @@ def test_ci_gate_requires_repeat_job_but_excludes_nonblocking_quarantine() -> No
 
     repeat = jobs["repeat_changed_tests"]
     assert "pull_request" in repeat["if"]
-    assert "pull_request.base.sha" in str(repeat)
+    assert "HEAD^1" in str(repeat)
     assert jobs["quarantine"]["continue-on-error"] is True
 
 

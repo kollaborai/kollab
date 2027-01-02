@@ -49,7 +49,7 @@ describe("slash palette touch targets", () => {
 
     for (const depth of [0, 1, 2])
       expect(module.paletteItemClassName(depth), `palette depth ${depth}`).toContain("any-pointer-coarse:min-h-11");
-  }, 30_000);
+  });
 });
 
 describe("plugin on/off switch hit area", () => {

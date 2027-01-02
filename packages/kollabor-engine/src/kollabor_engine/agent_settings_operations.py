@@ -1,5 +1,7 @@
 """Typed operations run by the daemon that owns the selected agent."""
 
+import asyncio
+import logging
 import re
 from collections import Counter
 
@@ -9,12 +11,35 @@ from .device_edit_policy import remote_edits_allowed
 
 METHOD = "agent_settings"
 READ_OPERATIONS = frozenset(
-    {"access", "definition", "tools", "skills", "profiles", "types", "type", "type_versions", "read_panel", "resource"}
+    {"access", "definition", "tools", "skills", "profiles", "types", "type", "type_versions", "read_panel", "resource",
+     "adapter_install_state"}
 )
+# "voice" asks and changes: voice_here.answer knows which is which.
 WRITE_OPERATIONS = frozenset(
-    {"save_prompt", "save_definition", "create_type", "save_type", "restore_type", "save_panel", "session_profile"}
+    {"save_prompt", "save_definition", "create_type", "save_type", "restore_type", "save_panel", "session_profile",
+     "adapter_install"}
 )
-OPERATIONS = READ_OPERATIONS | WRITE_OPERATIONS
+OPERATIONS = READ_OPERATIONS | WRITE_OPERATIONS | {"voice"}
+
+_adapter_install_states: dict[str, dict[str, str]] = {}
+_adapter_install_tasks: set[asyncio.Task] = set()
+logger = logging.getLogger(__name__)
+
+
+async def _install_adapter(adapter: str) -> None:
+    from .routes.profiles import install_builtin_acp_adapter
+
+    try:
+        result = await install_builtin_acp_adapter(adapter)
+        if result.get("success"):
+            _adapter_install_states[adapter] = {"state": "done", "message": ""}
+        else:
+            _adapter_install_states[adapter] = {
+                "state": "failed", "message": result.get("message") or "Adapter installation failed."
+            }
+    except Exception:
+        logger.exception("Adapter installation failed")
+        _adapter_install_states[adapter] = {"state": "failed", "message": "Adapter installation failed."}
 
 
 _TEMPLATE_TAG = re.compile(r"<trender\b[^>]*?(?:/>|>.*?</trender\s*>)", re.IGNORECASE | re.DOTALL)
@@ -49,10 +74,25 @@ async def run_operation(
     writable = open_trust and remote_edits_allowed()
     if operation == "access":
         return {"remote_edits": writable}
-    if operation in {"resource", "read_panel"} and not open_trust:
+    if operation in {"resource", "read_panel", "voice"} and not open_trust:
         raise HTTPException(403, "Open network trust is required to inspect device settings")
     if operation in WRITE_OPERATIONS and not writable:
         raise HTTPException(403, "Remote settings editing is disabled on this device")
+
+    if operation in {"adapter_install", "adapter_install_state"}:
+        from kollabor.llm.acp_bridge import ACPProfile
+
+        adapter = data.get("adapter")
+        if not isinstance(adapter, str) or adapter not in ACPProfile.BUILTIN_PROFILES:
+            raise HTTPException(400, "Unknown adapter.")
+        current = _adapter_install_states.get(adapter, {"state": "idle", "message": ""})
+        if operation == "adapter_install" and current["state"] != "installing":
+            current = {"state": "installing", "message": ""}
+            _adapter_install_states[adapter] = current
+            task = asyncio.create_task(_install_adapter(adapter))
+            _adapter_install_tasks.add(task)
+            task.add_done_callback(_adapter_install_tasks.discard)
+        return current.copy()
 
     if operation == "session_profile":
         from .routes.sessions import SetProfileRequest
@@ -68,6 +108,10 @@ async def run_operation(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
         return profile.to_dict()
+    if operation == "voice":
+        from .voice_here import answer
+
+        return await answer(data, writable=writable)
     if operation == "resource":
         from .device_settings_resources import call_device_resource
 
@@ -82,8 +126,6 @@ async def run_operation(
         return await agents.list_skills(workspace)
     if operation == "profiles":
         # The Agent Type editor needs only provider/model catalog labels.
-        import asyncio
-
         manager = await asyncio.to_thread(profiles._folder_profile_manager, workspace)
         catalog = await asyncio.to_thread(manager.list_profiles)
         return {

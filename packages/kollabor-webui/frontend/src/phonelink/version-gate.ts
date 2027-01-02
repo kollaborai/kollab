@@ -4,7 +4,6 @@ export const MIN_HOST_API = 1;
 // The first release whose computer sends api_version 1. Raise both together.
 export const MIN_HOST_VERSION = "0.33.0";
 export const APP_STORE_ID = "";
-export const HOST_UPDATE_COMMAND = "/upgrade";
 export const ANDROID_STORE_URL =
   "https://play.google.com/store/apps/details?id=ai.kollabor.kollab";
 export const APP_STORE_SUPPORT_URL = "https://kollabor.ai/support";
@@ -71,7 +70,7 @@ export function hostTooOldMessage(kollabVersion: string): string {
     kollabVersion === "unknown"
       ? "Your computer runs an older version of Kollab."
       : `Your computer runs Kollab ${kollabVersion}.`;
-  return `${runs} Update it to ${MIN_HOST_VERSION} or later to use this app.`;
+  return `${runs} This app needs ${MIN_HOST_VERSION} or later. Open Kollab on your computer and press Update Now, then try again.`;
 }
 
 export function detectStorePlatform(userAgent: string): StorePlatform {

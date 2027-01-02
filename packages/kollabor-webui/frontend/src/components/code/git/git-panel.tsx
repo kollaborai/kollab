@@ -63,16 +63,13 @@ function FileRow({
   onUnstage: (path: string) => void;
   onOpen: (file: GitStatusEntry) => void;
 }) {
-  const [hovered, setHovered] = useState(false);
   const canStage = file.unstaged || file.untracked;
   const canUnstage = file.staged;
   const dir = file.path.includes("/") ? file.path.replace(`/${file.name}`, "") : null;
 
   return (
     <div
-      className="flex cursor-pointer items-center gap-1.5 px-3 py-0.5 transition-colors hover:bg-accent"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      className="group/file flex cursor-pointer items-center gap-1.5 px-3 py-0.5 transition-colors hover:bg-accent"
       onClick={() => onOpen(file)}
     >
       <StatusBadge code={file.statusCode} />
@@ -80,36 +77,35 @@ function FileRow({
         {file.name}
         {dir && <span className="ml-1 text-[9px] text-muted-foreground">{dir}</span>}
       </span>
-      {hovered && (
-        <div className="flex shrink-0 items-center gap-0.5">
-          {canStage && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onStage(file.path);
-              }}
-              title="Stage file"
-              className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-highlight"
-            >
-              <AddFilled className="h-3 w-3" />
-            </button>
-          )}
-          {canUnstage && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onUnstage(file.path);
-              }}
-              title="Unstage file"
-              className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-amber-600"
-            >
-              <MinusFilled className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-      )}
+      {/* Always there on a touch screen: when a row changes under the finger, iOS holds the tap back (#3478). */}
+      <div className="hidden shrink-0 items-center gap-0.5 group-hover/file:flex pointer-coarse:flex">
+        {canStage && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onStage(file.path);
+            }}
+            title="Stage file"
+            className="flex h-5 w-5 pointer-coarse:size-11 items-center justify-center rounded text-muted-foreground transition-colors hover:text-highlight"
+          >
+            <AddFilled className="h-3 w-3" />
+          </button>
+        )}
+        {canUnstage && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUnstage(file.path);
+            }}
+            title="Unstage file"
+            className="flex h-5 w-5 pointer-coarse:size-11 items-center justify-center rounded text-muted-foreground transition-colors hover:text-amber-600"
+          >
+            <MinusFilled className="h-3 w-3" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -242,9 +238,11 @@ export interface GitPanelProps {
   onOpenFile: (absPath: string) => void;
   /** Open a diff tab: the file's absolute path and its HEAD content (null when the file is new). */
   onOpenDiff: (absPath: string, headContent: string | null) => void;
+  /** The person picked a file or a commit; what it shows comes a moment later. */
+  onFileSelect?: () => void;
 }
 
-export function GitPanel({ sessionId, workspace, active = true, daemonNotice, onOpenFile, onOpenDiff }: GitPanelProps) {
+export function GitPanel({ sessionId, workspace, active = true, daemonNotice, onOpenFile, onOpenDiff, onFileSelect }: GitPanelProps) {
   // A commit's patch is a read-only tab with no file on disk behind it, and the diff props
   // cannot open one, so that tab goes to the editor store directly.
   const openVirtualFile = useEditorStore((s) => s.openVirtualFile);
@@ -370,6 +368,7 @@ export function GitPanel({ sessionId, workspace, active = true, daemonNotice, on
   // diff base is null. If HEAD cannot be read, the file opens plain.
   const handleFileOpen = useCallback(
     async (file: GitStatusEntry) => {
+      onFileSelect?.();
       const absPath = absolutePath(workspace, file.path);
       if (file.untracked || file.statusCode.startsWith("A")) {
         onOpenDiff(absPath, null);
@@ -384,7 +383,7 @@ export function GitPanel({ sessionId, workspace, active = true, daemonNotice, on
         if (owner === editorOwner() && epoch === editorOwnerEpoch()) onOpenFile(absPath);
       }
     },
-    [gitPost, onOpenDiff, onOpenFile, workspace],
+    [gitPost, onFileSelect, onOpenDiff, onOpenFile, workspace],
   );
 
   // A commit's full patch opens as a read-only diff tab in the editor.
@@ -397,6 +396,7 @@ export function GitPanel({ sessionId, workspace, active = true, daemonNotice, on
 
       const owner = editorOwner();
       const epoch = editorOwnerEpoch();
+      onFileSelect?.();
       openVirtualFile(activePaneId, virtualPath, name, "diff", "");
       setFileLoading(virtualPath, true);
       const bufferId = useEditorStore.getState().fileCache.get(virtualPath)?.bufferId;
@@ -422,7 +422,7 @@ export function GitPanel({ sessionId, workspace, active = true, daemonNotice, on
         if (isCurrent()) setFileLoading(virtualPath, false);
       }
     },
-    [activePaneId, gitPost, openVirtualFile, setFileLoading],
+    [activePaneId, gitPost, onFileSelect, openVirtualFile, setFileLoading],
   );
 
   if (loading) {

@@ -1,10 +1,8 @@
 // The browser loader fetches and verifies the signed app from the computer.
 // Store builds replace that path at compile time with the app bundled in Tauri.
 import { AppRefused, verifyFile, verifyManifest, type AppManifest } from "../app-verify";
-import { copyText } from "../copy-link";
 import { hostFingerprint, phoneIdentity, PhoneTransport } from "../phone-transport";
 import {
-  HOST_UPDATE_COMMAND,
   appTooOldMessage,
   detectStorePlatform,
   hostTooOldMessage,
@@ -19,7 +17,6 @@ import {
 import { erasePhoneData, OFFLINE_UNPAIR_MESSAGE } from "../erase";
 
 const DB = "kollab-phonelink-app";
-const STORE_OFFLINE_MESSAGE = "Your computer is offline. Reconnect it to start a session.";
 type Stored = { host: string; manifest: AppManifest & { protocol: string }; files: Record<string, Uint8Array> };
 
 const shell = document.getElementById("kollab-phone-shell")!;
@@ -37,16 +34,19 @@ function screen(
     fingerprint?: string;
     retry?: boolean;
     alert?: boolean;
-    command?: string;
     actionUrl?: string;
+    link?: HTMLElement | null;
     unpair?: boolean;
   } = {},
 ) {
+  // The phone tries to connect every few seconds. Only an error or a pairing code closes the question whether to unpair (#3684).
+  if (shell.querySelector("[data-question]") && !extra.alert && !extra.code) return;
   const box = text("main", "", "min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center");
   box.append(text("h1", "Kollab", "font-size:18px;margin:0"));
   const p = text("p", message, "max-width:320px;margin:0;font-size:14px;color:#aab0b8");
   p.setAttribute("role", extra.alert ? "alert" : "status");
   box.append(p);
+  if (extra.link) box.append(extra.link);
   if (extra.code) {
     box.append(text("small", "Pairing Code", "color:#aab0b8"));
     box.append(text("strong", extra.code, "font:600 24px ui-monospace,monospace;letter-spacing:.08em"));
@@ -55,25 +55,6 @@ function screen(
     box.append(text("small", "Your Computer's Fingerprint", "color:#aab0b8"));
     box.append(text("strong", extra.fingerprint, "font:600 15px ui-monospace,monospace;letter-spacing:.05em"));
     box.append(text("small", "Both screens should show the same code and fingerprint.", "color:#aab0b8;max-width:300px"));
-  }
-  if (extra.command) {
-    const command = text(
-      "code",
-      extra.command,
-      "font:14px ui-monospace,monospace;user-select:all;-webkit-user-select:all",
-    );
-    box.append(command);
-    const copy = text(
-      "button",
-      "Copy Command",
-      "min-height:44px;padding:10px 18px;border-radius:8px;border:1px solid #8a9099;background:none;color:inherit;font-size:14px",
-    );
-    copy.onclick = async () => {
-      copy.textContent = (await copyText(navigator.clipboard, extra.command!))
-        ? "Copied"
-        : "Select the command to copy";
-    };
-    box.append(copy);
   }
   if (extra.actionUrl) {
     const action = document.createElement("a");
@@ -111,6 +92,7 @@ function screen(
 // Offline at launch the app stays unmounted (#2147), so unpair (#2156) lives on this screen.
 function confirmOfflineUnpair(back: () => void) {
   const box = text("main", "", "min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center");
+  box.dataset.question = "unpair";
   box.append(text("h1", "Unpair This Phone?", "font-size:18px;margin:0"));
   const note = text("p", OFFLINE_UNPAIR_MESSAGE, "max-width:320px;margin:0;font-size:14px;color:#aab0b8");
   note.setAttribute("role", "alert");
@@ -124,19 +106,36 @@ function confirmOfflineUnpair(back: () => void) {
       screen(error instanceof Error ? error.message : String(error), { retry: true, alert: true, unpair: true });
     }
   };
-  cancel.onclick = back;
+  cancel.onclick = () => {
+    box.remove();
+    back();
+  };
   box.append(note, erase, cancel);
   shell.replaceChildren(box);
 }
 
-function banner(message: string, relink: (() => void) | null = null) {
+// The app ends where the line starts, whatever height the line wraps to. Its height changes when the app's fonts load or the phone rotates.
+const fit = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(([entry]) => {
+  document.documentElement.style.setProperty("--kollab-phone-line", `${entry.target.getBoundingClientRect().height}px`);
+});
+// It is a part of the line, so it applies only while a line shows.
+const fitStyle = document.createElement("style");
+// With the keyboard open iOS scrolls the page up, and the line at its bottom ends right above the keyboard (#3414).
+fitStyle.textContent = `
+  #root > div { height: min(var(--visual-viewport-height, 100dvh), 100dvh - var(--kollab-phone-line, 36px) - var(--visual-viewport-offset-top, 0px)); }
+  [data-sidebar="sidebar"][data-mobile="true"] { bottom: calc(var(--kollab-phone-line, 36px) + 0.5rem); }
+`;
+
+function banner(message: string, relink: (() => void) | null = null, link: HTMLElement | null = null) {
+  fit?.disconnect();
   if (!message) return shell.replaceChildren();
   const bar = text("div", "", "position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;padding:8px 16px max(8px,env(safe-area-inset-bottom));font-size:13px;background:#5a4300;color:#fff;z-index:2147483647;box-sizing:border-box");
   bar.className = "kollab-phone-banner";
   const status = text("span", message, relink ? "" : "text-align:center");
   status.setAttribute("role", "status");
   status.className = "kollab-phone-banner-message";
-  bar.append(status);
+  bar.append(fitStyle, status);
+  if (link) bar.append(link);
   if (relink) {
     const scan = text("button", relink === demoPairAction ? "Pair a Computer" : "Scan QR Code", "flex:none;min-height:44px;padding:8px 16px;border-radius:8px;border:0;background:#fff;color:#101215;font-weight:600;font-size:13px");
     scan.onclick = relink;
@@ -144,6 +143,27 @@ function banner(message: string, relink: (() => void) | null = null) {
     bar.append(scan);
   }
   shell.replaceChildren(bar);
+  fit?.observe(bar);
+}
+
+/** What has no connection: the phone, the relay or the computer (#2173). */
+function connectionText(transport: PhoneTransport | null) {
+  if (transport?.trouble === "pairing") return "This phone's pairing no longer works. Unpair it, then pair it again.";
+  if (transport?.trouble === "expired") return "This QR code expired before approval. Create a new one on your computer.";
+  if (!navigator.onLine) return "No internet on this phone.";
+  if (transport?.trouble === "relay") return `Can't reach ${transport.relayHost}. Trying again…`;
+  if (transport?.trouble === "computer") return "Your computer is offline or asleep.";
+  return "Reconnecting to your computer…"; // it just dropped: the next try tells
+}
+
+/** The page that says whether kollabor.ai works. It does not run on kollabor.ai's servers (#3528). */
+function statusLink(transport: PhoneTransport | null) {
+  if (!navigator.onLine || transport?.trouble !== "relay" || transport.relayHost !== "kollabor.ai") return null;
+  const link = text("a", "See Status", "display:inline-flex;align-items:center;min-height:44px;padding:0 8px;color:#fff;font-size:inherit;text-decoration:underline;text-underline-offset:3px") as HTMLAnchorElement;
+  link.href = "https://kollaborai.github.io/status/";
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
 }
 
 function demoPairAction() {
@@ -202,29 +222,49 @@ async function writeStored(value: Stored) {
   } catch { /* The app still runs this time; it is fetched again next launch. */ }
 }
 
-async function download(transport: PhoneTransport, path: string, limit: number) {
-  const response = await transport.fetch(path);
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error("Your computer could not send the app.");
-  }
-  if (!response.body) return new Uint8Array();
-  const reader = response.body.getReader();
+async function download(transport: PhoneTransport, path: string, limit: number, progress?: (size: number) => void) {
   const bytes = new Uint8Array(limit);
   let offset = 0;
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) return bytes.subarray(0, offset);
-      if (offset + value.byteLength > bytes.byteLength) {
-        await reader.cancel();
-        throw new AppRefused("The app from your computer was refused: it is too large. Nothing was run.");
+  // Cap failures across the whole file, including responses that made progress.
+  let failures = 0;
+  for (;;) {
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    // A new response starts at byte zero. Retain and compare the prefix already received.
+    let replayed = 0;
+    try {
+      const response = await transport.fetch(path);
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error("Your computer could not send the app.");
       }
-      bytes.set(value, offset);
-      offset += value.byteLength;
+      if (!response.body) return bytes.subarray(0, offset);
+      reader = response.body.getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) {
+          if (replayed < offset) throw new Error("Your computer sent an incomplete app.");
+          return bytes.subarray(0, offset);
+        }
+        const skip = Math.min(value.byteLength, offset - replayed);
+        for (let i = 0; i < skip; i++) {
+          if (value[i] !== bytes[replayed + i]) throw new AppRefused("The app from your computer changed during download. Nothing was run.");
+        }
+        replayed += skip;
+        const fresh = value.subarray(skip);
+        if (offset + fresh.byteLength > bytes.byteLength) {
+          await reader.cancel();
+          throw new AppRefused("The app from your computer was refused: it is too large. Nothing was run.");
+        }
+        bytes.set(fresh, offset);
+        offset += fresh.byteLength;
+        replayed += fresh.byteLength;
+        if (fresh.byteLength) progress?.(offset);
+      }
+    } catch (error) {
+      if (error instanceof AppRefused || ++failures > 3) throw error;
+    } finally {
+      reader?.releaseLock();
     }
-  } finally {
-    reader.releaseLock();
   }
 }
 
@@ -260,8 +300,13 @@ async function trustedApp(
   const eager = manifest.files.filter((entry) =>
     entry.name === "phone-app.js.gz" || entry.name === "phone-app.css" || entry.name === "phone-app.css.gz",
   );
+  const total = eager.reduce((sum, entry) => sum + entry.size, 0);
+  let completed = 0;
   for (const entry of eager) {
-    files[entry.name] = await download(transport, "/phone-app/" + entry.name, entry.size);
+    files[entry.name] = await download(transport, "/phone-app/" + entry.name, entry.size, options.background ? undefined : (size) => {
+      screen(`Getting Kollab from your computer… ${total ? Math.floor((completed + size) * 100 / total) : 100}%`);
+    });
+    completed += entry.size;
     await verifyFile(manifest, entry.name, files[entry.name]);
   }
   const next = { host, manifest: manifest as Stored["manifest"], files };
@@ -512,11 +557,24 @@ async function storeMain() {
   const showOffline = () => {
     if (appLoaded) {
       if (root) root.hidden = false;
-      banner(STORE_OFFLINE_MESSAGE);
+      banner(connectionText(transport), null, statusLink(transport));
     } else {
       if (root) root.hidden = true;
-      screen(STORE_OFFLINE_MESSAGE, { retry: true, unpair: true });
+      screen(connectionText(transport), { retry: true, unpair: true, link: statusLink(transport) });
     }
+  };
+  const showConnected = () => {
+    if (root) root.hidden = false;
+    if (connectionState === "temporary")
+      banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
+    else banner("");
+  };
+  // The phone's own internet goes and comes back without a word from the transport.
+  const internetChanged = () => {
+    if (failed) return;
+    if (connectionState === "offline" || connectionState === "connecting") showOffline();
+    else if (appLoaded && navigator.onLine) showConnected();
+    else if (appLoaded) showOffline();
   };
   const loadApp = async () => {
     if (appLoading || appLoaded || failed || !transport) return;
@@ -528,10 +586,7 @@ async function storeMain() {
       await loadBundledPhoneApp(root);
       appLoaded = true;
       if (connectionState === "connected" || connectionState === "temporary") {
-        if (root) root.hidden = false;
-        shell.replaceChildren();
-        if (connectionState === "temporary")
-          banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
+        showConnected();
       } else {
         showOffline();
       }
@@ -557,7 +612,7 @@ async function storeMain() {
         if (root) root.hidden = true;
         if (gate.outcome === "host-too-old") {
           screen(hostTooOldMessage(gate.kollabVersion), {
-            command: HOST_UPDATE_COMMAND,
+            retry: true,
             alert: true,
           });
         } else {
@@ -578,7 +633,7 @@ async function storeMain() {
         return;
       }
       if (state === "connecting") {
-        if (appLoaded) showOffline();
+        if (appLoaded || phoneTransport.trouble) showOffline();
         else showConnecting();
         return;
       }
@@ -587,14 +642,8 @@ async function storeMain() {
         return;
       }
       if (state === "connected" || state === "temporary") {
-        if (appLoaded) {
-          if (root) root.hidden = false;
-          shell.replaceChildren();
-          if (state === "temporary")
-            banner("Connected for this window. Browser storage is unavailable, so this link cannot be remembered.");
-        } else {
-          void loadApp();
-        }
+        if (appLoaded) showConnected();
+        else void loadApp();
       }
     });
     transport = phoneTransport;
@@ -619,8 +668,12 @@ async function storeMain() {
     window.addEventListener("online", () => {
       phoneTransport.reportDiagnostic("online");
       phoneTransport.wake?.();
+      internetChanged();
     });
-    window.addEventListener("offline", () => phoneTransport.reportDiagnostic("offline"));
+    window.addEventListener("offline", () => {
+      phoneTransport.reportDiagnostic("offline");
+      internetChanged();
+    });
     window.addEventListener("error", () => phoneTransport.reportDiagnostic("runtime_error"));
     window.addEventListener("unhandledrejection", () =>
       phoneTransport.reportDiagnostic("unhandled_rejection"),
@@ -647,10 +700,7 @@ async function demoMain() {
   shell.replaceChildren();
   document.documentElement.classList.add("kollab-phone-demo");
   const layout = document.createElement("style");
-  // With the keyboard open iOS scrolls the page up, and the bar at its bottom ends right above the keyboard (#3414).
   layout.textContent = `
-    .kollab-phone-demo #root > div { height: min(var(--visual-viewport-height, 100dvh), 100dvh - var(--kollab-demo-banner, 72px) - var(--visual-viewport-offset-top, 0px)); }
-    .kollab-phone-demo [data-sidebar="sidebar"][data-mobile="true"] { bottom: calc(var(--kollab-demo-banner, 72px) + 0.5rem); }
     .kollab-phone-demo .kollab-phone-banner { padding-left: 16px; padding-right: 16px; }
     .kollab-phone-demo .kollab-phone-banner-message { max-width: 100%; text-align: center; }
     @media (max-width: 520px) {
@@ -661,18 +711,7 @@ async function demoMain() {
 
   try {
     const { DEMO_BANNER_TEXT, DemoTransport } = await import("../demo/transport");
-    // The app ends where the banner starts, whatever height the banner wraps to.
-    // Its height changes when the app's fonts load or the phone rotates.
-    const fit = new ResizeObserver(([entry]) => {
-      const height = entry.target.getBoundingClientRect().height;
-      document.documentElement.style.setProperty("--kollab-demo-banner", `${height}px`);
-    });
-    const showDemoBanner = () => {
-      banner(DEMO_BANNER_TEXT, demoPairAction);
-      fit.disconnect();
-      const bar = document.querySelector(".kollab-phone-banner");
-      if (bar) fit.observe(bar);
-    };
+    const showDemoBanner = () => banner(DEMO_BANNER_TEXT, demoPairAction);
     const transport = new DemoTransport(location.origin, showDemoBanner);
     transport.install(window);
     showDemoBanner();

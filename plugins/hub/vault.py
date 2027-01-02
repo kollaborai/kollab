@@ -556,7 +556,7 @@ class AgentVault:
         """Get crystallized long-term knowledge."""
         try:
             if self._crystal_path.exists():
-                return self._crystal_path.read_text()
+                return self._crystal_path.read_text(encoding="utf-8")
         except Exception:
             pass
         return ""
@@ -565,7 +565,7 @@ class AgentVault:
         """Save crystallized knowledge."""
         try:
             with self._write_lock:
-                with open(self._crystal_path, "w") as f:
+                with open(self._crystal_path, "w", encoding="utf-8") as f:
                     f.write(content)
         except Exception as e:
             logger.error(f"Crystal save error: {e}")
@@ -574,7 +574,7 @@ class AgentVault:
         """Append a new insight to crystallized knowledge."""
         try:
             with self._write_lock:
-                with open(self._crystal_path, "a") as f:
+                with open(self._crystal_path, "a", encoding="utf-8") as f:
                     f.write(f"\n- [{time.strftime('%Y-%m-%d')}] {insight}")
         except Exception as e:
             logger.warning(f"Crystal append error: {e}")

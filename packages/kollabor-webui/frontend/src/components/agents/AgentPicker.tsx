@@ -36,6 +36,7 @@ export function AgentPicker({
   choices,
   value,
   onChange,
+  onOpen,
   folder,
 }: {
   id: string;
@@ -43,6 +44,7 @@ export function AgentPicker({
   /** The `ref` of the pick; empty is "the next free one". */
   value: string;
   onChange: (ref: string) => void;
+  onOpen?: () => void;
   folder: string;
 }) {
   const picked = choices.find((choice) => choice.ref === value);
@@ -73,7 +75,7 @@ export function AgentPicker({
   );
 
   return (
-    <Select value={value} onValueChange={onChange} disabled={!choices.length}>
+    <Select value={value} onValueChange={onChange} onOpenChange={(open) => open && onOpen?.()} disabled={!choices.length}>
       <SelectTrigger id={id} size="sm" className="w-full">
         {/* The name only: the list's "Ran 3d Ago" tag and job title would crowd the field. */}
         <SelectValue placeholder="Next Free Agent">

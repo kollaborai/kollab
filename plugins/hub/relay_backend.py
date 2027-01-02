@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import heapq
 import hmac
 import ipaddress
 import json
@@ -151,6 +152,8 @@ class InMemoryBackend:
         self.enrollment_offers: dict[str, dict[str, Any]] = {}
         self.enrollment_lookup_index: dict[str, str] = {}
         self.enrollment_rate: dict[str, tuple[int, float]] = {}
+        self._rate_expiry: list[tuple[float, str, str]] = []
+        self._rate_counts: Counter[str] = Counter()
         self.enrollment_nonces: dict[str, dict[str, float]] = {}
         self.enrollment_nonce_count = 0
         # route hex -> keys currently registered in any room under it. A
@@ -161,6 +164,8 @@ class InMemoryBackend:
         # key -> (issued_at, the keys it consents to link with, expiry). A
         # link between two keys exists only while each names the other.
         self.link_declarations: dict[str, tuple[int, frozenset[str], float]] = {}
+        self._link_expiry: list[tuple[float, str]] = []
+        self._active_links = 0
         # key -> the room of its latest registration (the Redis presence index)
         self.presence: dict[str, str] = {}
         self.state: Any = None
@@ -255,6 +260,21 @@ class InMemoryBackend:
     async def list_room(self, room_hash: str) -> tuple[list[PeerRecord], bool]:
         return list(self.rooms.get(room_hash, {}).values()), False
 
+    async def get_peer(self, room_hash: str, key: str) -> PeerRecord | None:
+        return self.rooms.get(room_hash, {}).get(key)
+
+    async def linked_online_many(
+        self, keys: list[str]
+    ) -> dict[str, list[tuple[PeerRecord, str]]]:
+        result = {}
+        for key in keys:
+            result[key] = [
+                located
+                for other in await self.linked_keys(key)
+                if (located := await self.locate(other)) is not None
+            ]
+        return result
+
     async def remove_peer(
         self, room_hash: str, member: PeerRecord
     ) -> tuple[bool, list[PeerRecord]]:
@@ -283,48 +303,52 @@ class InMemoryBackend:
         """Keys currently registered under this route (0, 1, or >1 = ambiguous)."""
         return sorted(self.contact_routes.get(route_hex, ()))
 
+    def _prune_links(self, now: float) -> None:
+        while self._link_expiry and self._link_expiry[0][0] <= now:
+            expiry, key = heapq.heappop(self._link_expiry)
+            row = self.link_declarations.get(key)
+            if row is not None and row[2] == expiry:
+                self._active_links -= bool(row[1])
+                del self.link_declarations[key]
+
     def _declared(self, key: str) -> frozenset[str]:
-        now = time.monotonic()
-        for other, (_, _, expires) in list(self.link_declarations.items()):
-            if expires <= now:
-                del self.link_declarations[other]
         row = self.link_declarations.get(key)
         return row[1] if row else frozenset()
 
     async def sync_links(
         self, key: str, peers: list[str], *, issued_at: int, ttl_ms: int
     ) -> tuple[str, list[str]]:
-        """Replace what `key` consents to link with; return the peers that changed.
-
-        A declaration older than the stored one is refused, so a delayed
-        request cannot undo a later withdrawal.
-        """
+        """Replace consent; refuse declarations older than the stored timestamp."""
+        now = time.monotonic()
+        self._prune_links(now)
         before = self._declared(key)
         stored = self.link_declarations.get(key)
         if stored is not None and stored[0] > issued_at:
             return "stale", []
-        if not peers:
-            self.link_declarations[key] = (
-                issued_at,
-                frozenset(),
-                time.monotonic() + LINK_WITHDRAWAL_SECONDS,
-            )
-            return "stored", sorted(before)
-        live = sum(1 for _, declared, _ in self.link_declarations.values() if declared)
-        if not before and live >= MAX_ACTIVE_LINK_DECLARATIONS:
+        if peers and not before and self._active_links >= MAX_ACTIVE_LINK_DECLARATIONS:
             return "capacity", []
-        self.link_declarations[key] = (
-            issued_at,
-            frozenset(peers),
-            time.monotonic() + ttl_ms / 1000,
+        declared = frozenset(peers)
+        expiry = time.monotonic() + (
+            ttl_ms / 1000 if peers else LINK_WITHDRAWAL_SECONDS
         )
-        return "stored", sorted(before ^ frozenset(peers))
+        self.link_declarations[key] = (issued_at, declared, expiry)
+        self._active_links += bool(declared) - bool(before)
+        heapq.heappush(self._link_expiry, (expiry, key))
+        # Bound stale entries from repeated updates without scanning on every update.
+        if len(self._link_expiry) > 2 * len(self.link_declarations) + 64:
+            self._link_expiry = [
+                (row[2], other) for other, row in self.link_declarations.items()
+            ]
+            heapq.heapify(self._link_expiry)
+        return "stored", sorted(before ^ declared)
 
     async def linked_keys(self, key: str) -> list[str]:
         """Keys that mutually consented to link with `key`."""
+        self._prune_links(time.monotonic())
         return sorted(other for other in self._declared(key) if key in self._declared(other))
 
     async def is_linked(self, first: str, second: str) -> bool:
+        self._prune_links(time.monotonic())
         return second in self._declared(first) and first in self._declared(second)
 
     async def locate(self, key: str) -> tuple[PeerRecord, str] | None:
@@ -395,16 +419,22 @@ class InMemoryBackend:
             if not entries:
                 self.enrollment_nonces.pop(principal, None)
 
+    def _prune_enrollment_rate(self, now: float) -> None:
+        while self._rate_expiry and self._rate_expiry[0][0] <= now:
+            expiry, bucket, scope = heapq.heappop(self._rate_expiry)
+            row = self.enrollment_rate.get(bucket)
+            if row is not None and row[1] == expiry:
+                del self.enrollment_rate[bucket]
+                self._rate_counts[scope] -= 1
+                if not self._rate_counts[scope]:
+                    del self._rate_counts[scope]
+
     async def enrollment_admission_usage(self) -> dict[str, int]:
         now = time.monotonic()
-        for key, (_, expires_at) in list(self.enrollment_rate.items()):
-            if expires_at <= now:
-                self.enrollment_rate.pop(key, None)
+        self._prune_enrollment_rate(now)
         self._prune_enrollment_nonces(now)
         return {
-            "rate_sources": sum(
-                key.startswith("enrollment:") for key in self.enrollment_rate
-            ),
+            "rate_sources": self._rate_counts["enrollment"],
             "nonce_records": self.enrollment_nonce_count,
         }
 
@@ -419,19 +449,24 @@ class InMemoryBackend:
         now = time.monotonic()
         slot = int(now * 1000) // window_ms
         bucket = f"{rate_scope}:{source_hash}:{slot}"
-        for key, (_, expires_at) in list(self.enrollment_rate.items()):
-            if expires_at <= now:
-                self.enrollment_rate.pop(key, None)
-        current, _ = self.enrollment_rate.get(bucket, (0, now + window_ms / 1000))
+        self._prune_enrollment_rate(now)
+        row = self.enrollment_rate.get(bucket)
+        current = row[0] if row else 0
         if current >= limit:
             return False
-        if (
-            bucket not in self.enrollment_rate
-            and sum(key.startswith(f"{rate_scope}:") for key in self.enrollment_rate)
-            >= ENROLLMENT_MAX_RATE_SOURCES
-        ):
+        if row is None and self._rate_counts[rate_scope] >= ENROLLMENT_MAX_RATE_SOURCES:
             return False
-        self.enrollment_rate[bucket] = (current + 1, now + window_ms / 1000)
+        if row is None:
+            self._rate_counts[rate_scope] += 1
+        expiry = now + window_ms / 1000
+        self.enrollment_rate[bucket] = (current + 1, expiry)
+        heapq.heappush(self._rate_expiry, (expiry, bucket, rate_scope))
+        if len(self._rate_expiry) > 2 * len(self.enrollment_rate) + 64:
+            self._rate_expiry = [
+                (value[1], key, key.rsplit(":", 2)[0])
+                for key, value in self.enrollment_rate.items()
+            ]
+            heapq.heapify(self._rate_expiry)
         return True
 
     async def consume_enrollment_nonce(
@@ -806,6 +841,14 @@ local roster = redis.call('HGETALL', KEYS[1])
 local result = {'ok', #expired}
 for _, value in ipairs(roster) do table.insert(result, value) end
 return result
+"""
+
+_GET_PEER = """
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local expiry = redis.call('ZSCORE', KEYS[2], ARGV[1])
+if not expiry or tonumber(expiry) <= now then return nil end
+return redis.call('HGET', KEYS[1], ARGV[1])
 """
 
 _LIST_ROOM = """
@@ -1585,6 +1628,24 @@ class RedisRelayBackend:
                 raise
             raise RelayBackendError("shared room roster is unavailable") from exc
 
+    async def get_peer(self, room_hash: str, key: str) -> PeerRecord | None:
+        try:
+            raw = await self._redis.eval(_GET_PEER, 2, *self._room_keys(room_hash), key)
+            return self._single_peer(raw, key)
+        except RelayBackendError:
+            raise
+        except Exception as exc:
+            raise RelayBackendError("shared peer lookup is unavailable") from exc
+
+    @classmethod
+    def _single_peer(cls, raw: Any, key: str) -> PeerRecord | None:
+        if raw is None:
+            return None
+        peer = cls._parse_record(raw)
+        if peer.key != key:
+            raise RelayBackendError("shared room roster key mismatch")
+        return peer
+
     async def remove_peer(
         self, room_hash: str, member: PeerRecord
     ) -> tuple[bool, list[PeerRecord]]:
@@ -1741,9 +1802,52 @@ class RedisRelayBackend:
             raise RelayBackendError("link presence lookup is unavailable") from exc
         if not _is_room_hash(room_hash):
             return None
-        records, _ = await self.list_room(room_hash)
-        record = next((item for item in records if item.key == key), None)
+        record = await self.get_peer(room_hash, key)
         return (record, room_hash) if record is not None else None
+
+    async def linked_online_many(
+        self, keys: list[str]
+    ) -> dict[str, list[tuple[PeerRecord, str]]]:
+        keys = list(dict.fromkeys(keys))
+        result = {key: [] for key in keys}
+        if not keys:
+            return result
+        mine = dict(zip(keys, await self._declared(keys)))
+        candidates = sorted(set().union(*mine.values()))
+        if not candidates:
+            return result
+        theirs = dict(zip(candidates, await self._declared(candidates)))
+        mutual = {
+            key: sorted(other for other in mine[key] if key in theirs[other])
+            for key in keys
+        }
+        targets = sorted({other for values in mutual.values() for other in values})
+        if not targets:
+            return result
+        try:
+            rooms = await self._redis.mget([self._presence_key(key) for key in targets])
+            live = [
+                (key, room) for key, room in zip(targets, rooms) if _is_room_hash(room)
+            ]
+            if not live:
+                return result
+            pipeline = self._redis.pipeline(transaction=False)
+            for key, room in live:
+                pipeline.eval(_GET_PEER, 2, *self._room_keys(room), key)
+            rows = await pipeline.execute()
+            located = {}
+            for (key, room), raw in zip(live, rows):
+                peer = self._single_peer(raw, key)
+                if peer is not None:
+                    located[key] = (peer, room)
+            return {
+                key: [located[other] for other in mutual[key] if other in located]
+                for key in keys
+            }
+        except RelayBackendError:
+            raise
+        except Exception as exc:
+            raise RelayBackendError("linked presence lookup is unavailable") from exc
 
     async def renew(
         self,
@@ -2185,8 +2289,6 @@ class RedisRelayBackend:
 
     async def forward(self, destination: PeerRecord, route: dict[str, str]) -> bool:
         if destination.node_id == self.node_id:
-            if not await self.owner_valid():
-                return False
             return await self._state.deliver_local(
                 {
                     **route,

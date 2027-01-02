@@ -55,6 +55,23 @@ class ProfileActivationError(ValueError):
         super().__init__(message)
 
 
+class AdapterNotFoundError(ValueError):
+    """A built-in adapter needs installation before a profile can start."""
+
+    ERROR_CODE = "adapter_not_found"
+
+    def __init__(self, *, adapter: str, profile: str, restored: bool = True) -> None:
+        self.restored = restored
+        self.adapter = adapter
+        self.profile = profile
+        self.guidance = (
+            f"{profile} needs one download before an agent can use it. Open Settings > Providers, "
+            f"choose {profile}, and press Check Connection, then Install."
+            + ("" if restored else " The previous harness could not be restarted and none is running.")
+        )
+        super().__init__(self.guidance)
+
+
 def offer_failure(result: Any = None) -> dict[str, str]:
     """A failed join-code offer, keeping a refusal ``reason`` a person can act on.
 
@@ -348,6 +365,18 @@ class StateService(Protocol):
 
         Raises:
             ValueError: if the mode name is not recognized.
+        """
+        ...
+
+    async def get_spend_limit(self) -> dict[str, Any]:
+        """This agent's spend limit (#2168): ``limit_usd`` (None: off), ``used_usd``, ``price_known`` and ``paused``."""
+        ...
+
+    async def set_spend_limit(self, limit_usd: int | None) -> dict[str, Any]:
+        """Set the limit in whole dollars from 1 to 1000, or None for no limit. Answers like get_spend_limit.
+
+        Raises:
+            ValueError: for any other value.
         """
         ...
 

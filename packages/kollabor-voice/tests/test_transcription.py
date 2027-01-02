@@ -1,4 +1,4 @@
-"""Selectable transcription: Whisper stays the default and covers a Parakeet gap."""
+"""Selectable transcription: Whisper covers a Parakeet gap."""
 
 import asyncio
 import subprocess
@@ -106,7 +106,7 @@ def test_parakeet_transcribes_once_ready_and_reports_no_language(root, parakeet)
 
 
 def test_progress_is_visible_while_whisper_covers_preparation(root, monkeypatch):
-    save_preferences({"stt_engine": "parakeet"}, root)
+    save_preferences({"stt_engine": "whisper"}, root)
     seen = []
 
     class Slow(FakeParakeet):
@@ -123,6 +123,8 @@ def test_progress_is_visible_while_whisper_covers_preparation(root, monkeypatch)
 
     monkeypatch.setattr(transcription, "ParakeetWorker", Slow)
     engine = TranscriptionEngine(root, Mock(return_value=("whisper", "en")))
+    engine.configure()
+    save_preferences({"stt_engine": "parakeet"}, root)
     engine.configure()
     assert seen[0]["state"] == "downloading" and "25%" in seen[0]["detail"]
     assert "Whisper Base transcribes until it is ready" in seen[0]["detail"]
@@ -292,7 +294,7 @@ async def test_service_switches_engines_from_preferences_without_restart(
     from kollabor_voice.service import VoiceService
 
     class Models:
-        def warmup(self):
+        def prepare(self, name, progress=None):
             pass
 
         def transcribe(self, audio, names=()):
@@ -301,14 +303,12 @@ async def test_service_switches_engines_from_preferences_without_restart(
         def synthesize(self, text):
             return np.zeros(16, np.float32), 24000
 
-    save_preferences({"stt_engine": "whisper"}, root)
-    service = VoiceService(
-        root, load_assets=lambda *args: {}, load_models=lambda _: Models()
-    )
+    save_preferences({"stt_engine": "whisper", "tts_engine": "kokoro"}, root)
+    service = VoiceService(root, load_models=lambda _: Models())
     await service.start()
     try:
         async with asyncio.timeout(5):
-            while service.status()["transcription"].get("state") != "ready":
+            while not service.status()["ready"]:
                 await asyncio.sleep(0.01)
         assert service.status()["transcription"]["engine"] == "whisper"
         assert service.status()["detail"] == "Transcription and speech ready"

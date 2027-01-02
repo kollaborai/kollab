@@ -115,7 +115,7 @@ def _merge_contacts(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [by_key[key] for key in order]
 
 
-def _local_machine_id(root: Path) -> Optional[str]:
+def local_machine_id(root: Path) -> Optional[str]:
     """Read the stable local directory identity without creating one."""
     try:
         if (root / "machine-id").stat().st_size > 64:
@@ -415,7 +415,7 @@ def aggregate_network_snapshot(
     """
     root = _root(home)
     blocks = _membership_blocks(home=root, workspace=workspace)
-    machine_id = _local_machine_id(root)
+    machine_id = local_machine_id(root)
     live = live or {}
     answers = live.get("networks")
     if not isinstance(answers, list):

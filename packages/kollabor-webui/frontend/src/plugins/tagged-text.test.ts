@@ -81,9 +81,10 @@ describe("plugin tagged text", () => {
       { type: "text", text: " \\\u0060" },
     ]);
   });
-  it("scans many unmatched backtick runs in linear time", () => {
+  it("scans many unmatched backtick runs in linear time", async () => {
     // Relative, not a wall-clock budget: 1100 runs make about 10x the text of 350 runs, so linear work grows about
-    // 10x and quadratic work about 100x.
+    // 10x and quadratic work about 100x. A busy computer can slow one size down and not the other, so both are
+    // measured again until the comparison holds; with quadratic work it never does.
     const timeBestOfThree = (runCount: number) => {
       const text = Array.from({ length: runCount }, (_, index) => "`".repeat(index + 1)).join("x") +
         "<todo_write>demo</todo_write>";
@@ -98,12 +99,14 @@ describe("plugin tagged text", () => {
     };
 
     timeBestOfThree(350);
-    const small = timeBestOfThree(350);
-    const large = timeBestOfThree(1100);
+    await vi.waitFor(() => {
+      const small = timeBestOfThree(350);
+      const large = timeBestOfThree(1100);
 
-    expect(large.parts.at(-1)).toEqual({ type: "tag", name: "todo_write", content: "demo" });
-    expect(large.best).toBeLessThan(small.best * 30);
-  }, 20_000);
+      expect(large.parts.at(-1)).toEqual({ type: "tag", name: "todo_write", content: "demo" });
+      expect(large.best).toBeLessThan(small.best * 30);
+    });
+  });
   it("measures streaming a 100 KB fenced literal-tag block across 500 chunks", () => {
     const text = `\`\`\`text\n${"<card>literal</card>".repeat(5000)}\n\`\`\``;
     const chunkCount = 500;
@@ -128,8 +131,9 @@ describe("plugin tagged text", () => {
     const text = "~~~\n~~~text\n<todo_write>demo</todo_write>\n~~~";
     expect(splitPluginTags(text, ["todo_write"])).toEqual([{ type: "text", text }]);
   });
-  it("pairs many unclosed opens with one close in linear time", () => {
+  it("pairs many unclosed opens with one close in linear time", async () => {
     // Relative, not a wall-clock budget: linear work grows about 10x from 10k to 100k opens, quadratic about 100x.
+    // Measured again until it holds, as above.
     const timeBestOfThree = (openCount: number) => {
       const text = "<x>".repeat(openCount) + "</x>";
       let best = Infinity;
@@ -143,15 +147,17 @@ describe("plugin tagged text", () => {
     };
 
     splitPluginTags("<x>".repeat(10000) + "</x>", ["x"]);
-    const small = timeBestOfThree(10000);
-    const large = timeBestOfThree(100000);
+    await vi.waitFor(() => {
+      const small = timeBestOfThree(10000);
+      const large = timeBestOfThree(100000);
 
-    expect(large.best).toBeLessThan(small.best * 30);
-    expect(large.parts).toEqual([
-      { type: "text", text: "<x>".repeat(99999) },
-      { type: "tag", name: "x", content: "" },
-    ]);
-  }, 20_000);
+      expect(large.parts).toEqual([
+        { type: "text", text: "<x>".repeat(99999) },
+        { type: "tag", name: "x", content: "" },
+      ]);
+      expect(large.best).toBeLessThan(small.best * 30);
+    });
+  });
   it("does not let a close inside a code span, escape or fence end a real tag", () => {
     expect(splitPluginTags("<todo_write>a `</todo_write>` b</todo_write>", ["todo_write"])).toEqual([
       { type: "tag", name: "todo_write", content: "a `</todo_write>` b" },

@@ -18,7 +18,7 @@ import subprocess
 import time
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, AsyncIterator, Collection, Dict, List, Optional, Sequence, Tuple
+from typing import Any, AsyncIterator, Collection, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from kollabor_ai.session_naming import session_display_name
 from kollabor_config.config_utils import (
@@ -231,7 +231,7 @@ class HubBridge:
         Results are cached for CACHE_TTL_SECONDS to avoid disk thrash.
         """
         now = time.time()
-        if use_cache and self._cache and (now - self._cache_ts) < CACHE_TTL_SECONDS:
+        if use_cache and self._cache is not None and (now - self._cache_ts) < CACHE_TTL_SECONDS:
             return self._cache
 
         agents = self._read_presence_files()
@@ -242,8 +242,8 @@ class HubBridge:
     def get_agent(
         self, agent_id: str, use_cache: bool = True
     ) -> Optional[Dict[str, Any]]:
-        """Return a single agent's presence data."""
-        for agent in self.get_agents(use_cache=use_cache):
+        """Return a single agent's presence data. An empty cached list answers only a list, not a lookup."""
+        for agent in self.get_agents(use_cache=use_cache and bool(self._cache)):
             if agent.get("agent_id") == agent_id:
                 return agent
         return None
@@ -319,7 +319,7 @@ class HubBridge:
         ``project`` to match only the agent running in that folder.
         """
         folder = os.path.realpath(project) if project else None
-        for agent in self.get_agents(use_cache=use_cache):
+        for agent in self.get_agents(use_cache=use_cache and bool(self._cache)):
             if agent.get("identity") != identity:
                 continue
             if folder and os.path.realpath(str(agent.get("project") or "")) != folder:
@@ -548,6 +548,17 @@ class HubBridge:
         """Force next get_agents() call to re-read disk."""
         self._cache = None
         self._cache_ts = 0.0
+
+
+def off_the_network(chats: Iterable[Any]) -> set[Any]:
+    """What network_daemons skips: a solo chat is off the mesh, an agent on another computer answers for that one."""
+    return {
+        key
+        for chat in chats
+        if getattr(chat, "solo", False) or getattr(chat, "device", "")
+        for key in (chat.session_id, getattr(getattr(chat, "daemon", None), "pid", 0))
+        if key
+    }
 
 
 async def network_daemons(

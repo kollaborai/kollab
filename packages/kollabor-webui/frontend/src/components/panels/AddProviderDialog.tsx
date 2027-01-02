@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CopyFilled, Server, SquareTerminal, TickCircleFilled } from "@aliimam/icons";
-import type { EngineApi, Profile, ProfileUpdate, ProfileWrite } from "@/api";
+import { ApiError, type EngineApi, type Profile, type ProfileUpdate, type ProfileWrite } from "@/api";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { ProviderMark } from "@/components/icons/ProviderMark";
 import { Button } from "@/components/ui/button";
@@ -166,8 +166,83 @@ export function AddProviderDialog({
   const [installCommand, setInstallCommand] = useState("");
   const [installable, setInstallable] = useState("");
   const [showInstallCommand, setShowInstallCommand] = useState(false);
+  const [harnessAvailability, setHarnessAvailability] = useState<Record<string, "available" | "missing" | "unknown">>({});
+  const [installingHarness, setInstallingHarness] = useState("");
+  const [harnessErrors, setHarnessErrors] = useState<Record<string, string>>({});
+  const availabilityGeneration = useRef(0);
+  const [availabilityRefresh, setAvailabilityRefresh] = useState(0);
+  useEffect(() => {
+    if (!open || step !== "provider" || typeof api.listAcpAvailability !== "function") return;
+    const generation = ++availabilityGeneration.current;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    let pending = false;
+    let unresolved = true;
+    setHarnessAvailability({});
+    const poll = async () => {
+      if (controller.signal.aborted || document.hidden || pending || !unresolved || attempts >= 10) return;
+      pending = true;
+      attempts += 1;
+      const request = new AbortController();
+      const cancelRequest = () => request.abort();
+      controller.signal.addEventListener("abort", cancelRequest, { once: true });
+      const requestDeadline = setTimeout(cancelRequest, 5000);
+      try {
+        const result = await api.listAcpAvailability(request.signal);
+        if (controller.signal.aborted || request.signal.aborted || availabilityGeneration.current !== generation) return;
+        const harnesses = result.harnesses ?? {};
+        setHarnessAvailability(harnesses);
+        setHarnessErrors((previous) => {
+          const next = { ...previous };
+          for (const [adapter, availability] of Object.entries(harnesses)) {
+            if (availability === "available") delete next[adapter];
+          }
+          return next;
+        });
+        unresolved = Object.keys(harnesses).length === 0 || Object.values(harnesses).some((value) => value === "unknown");
+        if (unresolved && attempts < 10 && !document.hidden) timer = setTimeout(() => void poll(), 1000);
+      } catch {
+        if (!controller.signal.aborted && availabilityGeneration.current === generation) setHarnessAvailability({});
+        unresolved = false;
+      } finally {
+        clearTimeout(requestDeadline);
+        controller.signal.removeEventListener("abort", cancelRequest);
+        pending = false;
+      }
+    };
+    const visibilityChanged = () => {
+      if (document.hidden) { if (timer) clearTimeout(timer); timer = undefined; }
+      else void poll();
+    };
+    document.addEventListener("visibilitychange", visibilityChanged);
+    void poll();
+    return () => {
+      availabilityGeneration.current += 1;
+      controller.abort();
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibilityChanged);
+    };
+  }, [api, open, step, availabilityRefresh]);
+  const installHarness = async (adapter: string) => {
+    setInstallingHarness(adapter);
+    setHarnessErrors((previous) => ({ ...previous, [adapter]: "" }));
+    try {
+      const result = await api.installAcpAdapter(adapter);
+      if (!result.success) {
+        setHarnessErrors((previous) => ({ ...previous, [adapter]: result.error === "install_timeout" ? "Installation took too long. Try again." : "Installation could not finish. Try again." }));
+      } else {
+        setAvailabilityRefresh((value) => value + 1);
+      }
+    } catch {
+      setHarnessErrors((previous) => ({ ...previous, [adapter]: "Installation failed. Try again." }));
+    } finally {
+      setInstallingHarness((current) => current === adapter ? "" : current);
+    }
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [signInRetrying, setSignInRetrying] = useState(false);
   const [status, setStatus] = useState("");
   const connectionResultRef = useRef<HTMLDivElement | null>(null);
   const commandInputRef = useRef<HTMLInputElement | null>(null);
@@ -231,20 +306,47 @@ export function AddProviderDialog({
     setCheckedConnection(false);
     setCommandError("");
     setInstallCommand("");
+    setHarnessErrors({});
     setError("");
+    setSignInRetrying(false);
     setStatus("");
   }, [open, profile, initialStep]);
 
   useEffect(() => {
     if (!open || !flowId || oauthContext.oauth_status === "signed_in") return;
-    const timer = window.setTimeout(() => {
-      void api.panelAction("", "setup", "oauth_poll", { flow_id: flowId }).then((result) => {
-        const context = (result.panel?.context ?? {}) as Record<string, unknown>;
-        setOauthContext(context);
-        setStatus(String(context.oauth_message ?? context.oauth_status ?? "Waiting for sign-in"));
-      }).catch((reason: unknown) => setError(errorText(reason)));
-    }, 1500);
-    return () => window.clearTimeout(timer);
+    let active = true;
+    let timer: number;
+    const poll = () => {
+      timer = window.setTimeout(() => {
+        void api.panelAction("", "setup", "oauth_poll", { flow_id: flowId }).then((result) => {
+          if (!active) return;
+          setSignInRetrying(false);
+          if (!result.ok && !result.poll) {
+            setFlowId("");
+            setOauthContext({});
+            setStatus("");
+            setError(result.message || "Sign-in failed. Start again.");
+            return;
+          }
+          const context = (result.panel?.context ?? {}) as Record<string, unknown>;
+          setError("");
+          setOauthContext(context);
+          setStatus(String(context.oauth_message ?? context.oauth_status ?? "Waiting for sign-in"));
+        }).catch((reason: unknown) => {
+          if (!active) return;
+          const ended = reason instanceof ApiError && reason.status >= 400 && reason.status < 500;
+          setSignInRetrying(!ended);
+          if (ended) {
+            setError(errorText(reason));
+            setFlowId("");
+            setOauthContext({});
+            setStatus("");
+          } else poll();
+        });
+      }, 1500);
+    };
+    poll();
+    return () => { active = false; window.clearTimeout(timer); };
   }, [api, flowId, oauthContext, open]);
 
   const userCode = String(oauthContext.user_code ?? "");
@@ -261,10 +363,10 @@ export function AddProviderDialog({
   };
 
   useEffect(() => {
-    if (status || error || installCommand || modelCount !== null) {
+    if (status || error || signInRetrying || installCommand || modelCount !== null) {
       connectionResultRef.current?.scrollIntoView({ block: "nearest" });
     }
-  }, [status, error, installCommand, modelCount]);
+  }, [status, error, signInRetrying, installCommand, modelCount]);
 
   useEffect(() => {
     if (modelCount === 0 && (choice.kind === "key" || choice.kind === "custom")) {
@@ -280,7 +382,7 @@ export function AddProviderDialog({
     onOpenChange(next);
   };
   const startSignIn = async () => {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setSignInRetrying(false);
     try {
       const result = await api.panelAction("", "setup", "oauth_start", {
         values: { provider: CHATGPT_SETUP_PROVIDER }, step: "oauth_sign_in",
@@ -318,6 +420,7 @@ export function AddProviderDialog({
         name: name.trim(), provider: choice.provider,
         ...(description.trim() ? { description: description.trim() } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") ? { model: model.trim() || discoveredModels[0] || "" } : {}),
+        ...(choice.kind === "harness" && discoveredModels[0] ? { model: discoveredModels[0] } : {}),
         ...((choice.kind === "key" || choice.kind === "custom") && keptHidden.length ? { hidden_models: keptHidden } : {}),
         ...((choice.id === "anthropic" || choice.id === "azure") && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
         ...(choice.kind === "harness" ? { command: commandParts, env: environmentValues } : {}),
@@ -359,18 +462,25 @@ export function AddProviderDialog({
       const waitsForFirstHarnessProfile = createsFirstProfile && choice.kind === "harness";
       try {
         let discoveryMore = false;
+        const catalogWaitDeadline = Date.now() + 10_000;
+        let missingCheckedModels = false;
+        let refresh = true;
         do {
-          const choices = await api.listModelChoices("", true);
+          const choices = await api.listModelChoices("", refresh);
+          refresh = false;
           models = choices.choices.filter((item) => item.profile === saved);
           discoveryMore = Boolean(choices.discovery?.[saved]?.more);
-          if (!models.length && discoveryMore && waitsForFirstHarnessProfile) {
+          missingCheckedModels = discoveredModels.some((discovered) =>
+            !models.some((item) => item.model === discovered),
+          );
+          if (waitsForFirstHarnessProfile && (discoveryMore || missingCheckedModels)) {
+            if (Date.now() >= catalogWaitDeadline) break;
             setStatus("Provider saved. Waiting for its model catalog...");
             await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
           }
         } while (
-          !models.length
-          && discoveryMore
-          && waitsForFirstHarnessProfile
+          waitsForFirstHarnessProfile
+          && (discoveryMore || missingCheckedModels)
         );
       } catch {
         setStatus("Provider saved. Model discovery is unavailable; using the selected model.");
@@ -379,7 +489,7 @@ export function AddProviderDialog({
       if (createsFirstProfile) {
         const firstModel = models.find((item) => item.model === String(body.model ?? ""))
           ?? models[0]
-          ?? (choice.kind === "harness" || !body.model ? undefined : { model: String(body.model) });
+          ?? (!body.model ? undefined : { model: String(body.model) });
         if (firstModel?.model) {
           const defaultProfile = firstModel.model;
           let created: { name?: string } | null = null;
@@ -452,7 +562,7 @@ export function AddProviderDialog({
   };
 
   return <Dialog open={open} onOpenChange={close}>
-    <DialogContent data-step={step} className="data-[step=connect]:h-[760px] flex h-[640px] max-h-[min(85vh,calc(100dvh-2*var(--safe-top)))] w-[min(760px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[760px]">
+    <DialogContent data-step={step} className="data-[step=connect]:h-[760px] flex h-[640px] max-h-[min(85vh,calc(100dvh-2*var(--safe-top)))] w-[min(760px,var(--dialog-room))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[760px]">
       <DialogHeader className="shrink-0 px-6 pt-6 pb-3 text-left">
         <DialogTitle>{editing ? "Edit Provider" : "Add Provider"}</DialogTitle>
         <DialogDescription className="sr-only">Choose a provider, name it when available, and connect.</DialogDescription>
@@ -462,15 +572,26 @@ export function AddProviderDialog({
             return <li key={item} data-step-complete={complete || undefined} aria-current={step === item ? "step" : undefined} className={`flex items-center gap-1 ${step === item ? "border-b-2 border-highlight pb-2 font-semibold text-foreground" : "pb-2"}`}>{complete ? <TickCircleFilled aria-hidden="true" className="size-3 text-highlight" /> : `${index + 1} `}{item[0].toUpperCase() + item.slice(1)}</li>;
           })}
         </ol>
+        {step === "connect" ? <div className="pt-3"><h3 className="truncate font-semibold">{name || choice.label}</h3><p className="text-xs text-muted-foreground">{choice.connectionDescription}</p></div> : null}
       </DialogHeader>
       <div data-dialog-scroll-viewport className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
         {step === "provider" ? <div className="space-y-5">
-          <section><h3 className="text-sm font-semibold">Harnesses</h3><p className="text-muted-foreground mt-1 text-xs">An agent app you already use. Kollab starts it and talks to it over ACP; it keeps its own tools and sign-in.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{HARNESS_CHOICES.map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id} onClick={() => { dropMorePick(); setMoreSearch(""); setChoiceId(item.id); setCommand(item.adapter ?? ""); setArgs(item.args ?? ""); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>{tileContent(item.id, item.label, item.subtitle, item.id === "acp" ? "acp" : undefined)}{choiceId === item.id ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button>)}</div></section>
+          <section><h3 className="text-sm font-semibold">Harnesses</h3><p className="text-muted-foreground mt-1 text-xs">An agent app you already use. Kollab starts it and talks to it over ACP; it keeps its own tools and sign-in.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{HARNESS_CHOICES.map((item) => {
+            const adapter = item.id === "codex" ? "codex-cli" : item.id;
+            const missing = ["claude-code", "codex-cli", "opencode"].includes(adapter) && harnessAvailability[adapter] === "missing";
+            return <div key={item.id} className="relative min-w-0">
+              <button type="button" aria-pressed={choiceId === item.id} onClick={() => { dropMorePick(); setMoreSearch(""); setChoiceId(item.id); setCommand(item.adapter ?? ""); setArgs(item.args ?? ""); }} className={`relative h-full w-full rounded-lg p-3 text-left transition-colors ${missing ? "pr-24" : "pr-9"} ${choiceId === item.id ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>
+                {tileContent(item.id, item.label, item.subtitle, item.id === "acp" ? "acp" : undefined)}
+                {choiceId === item.id ? <TickCircleFilled aria-hidden="true" className={`absolute right-3 size-4 text-highlight ${missing ? "bottom-3" : "top-3"}`} /> : null}
+              </button>
+              {missing ? <Button type="button" size="sm" variant="secondary" aria-label={installingHarness === adapter ? `Installing ${item.label}` : `Install ${item.label}`} aria-busy={installingHarness === adapter || undefined} className="absolute top-2 right-2 pointer-coarse:min-h-11" disabled={Boolean(installingHarness)} onClick={() => void installHarness(adapter)}>{installingHarness === adapter ? "Installing…" : "Install"}</Button> : null}
+              {harnessErrors[adapter] ? <p role="alert" className="px-3 pt-1 text-xs text-destructive">{harnessErrors[adapter]}</p> : null}
+            </div>;
+          })}</div></section>
           <section><h3 className="text-sm font-semibold">Direct Connections</h3><p className="text-muted-foreground mt-1 text-xs">Kollab runs the model itself on its own engine, with its own tools, hooks and agents.</p><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{CHOICES.filter((item) => item.kind !== "harness").map((item) => <button type="button" key={item.id} aria-pressed={choiceId === item.id && !morePick} onClick={() => { dropMorePick(); setMoreSearch(""); setChoiceId(item.id); }} className={`relative rounded-lg p-3 pr-9 text-left transition-colors ${choiceId === item.id && !morePick ? "bg-muted" : "bg-muted/50 hover:bg-muted"}`}>{tileContent(item.id, item.label, item.subtitle, item.id === "custom" ? "custom" : undefined)}{choiceId === item.id && !morePick ? <TickCircleFilled aria-hidden="true" className="absolute top-3 right-3 size-4 text-highlight" /> : null}</button>)}</div><div ref={moreRef} className="mt-2 space-y-1"><div className="relative"><Input aria-label="More API providers" className="pr-9 pointer-coarse:min-h-11" placeholder="More API providers: Groq, DeepSeek, Mistral, xAI, Together..." value={moreSearch} onChange={(event) => { dropMorePick(); setMoreSearch(event.target.value); }} />{morePick ? <TickCircleFilled aria-hidden="true" className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-highlight" /> : null}</div>{moreSearch.trim() && !morePick ? (moreMatches.length ? <div className="flex flex-col gap-1">{moreMatches.map((item) => <button type="button" key={item.label} onClick={() => pickMore(item)} className="flex w-full min-w-0 items-center justify-between gap-3 rounded-lg bg-muted/50 px-3 py-2 text-left transition-colors hover:bg-muted pointer-coarse:min-h-11"><span className="shrink-0 text-sm font-medium">{item.label}</span><span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{new URL(item.baseUrl).host}</span></button>)}</div> : <p className="px-1 text-xs text-muted-foreground">No provider matches. Custom Endpoint takes any other OpenAI format API.</p>) : null}</div></section>
         </div> : null}
         {step === "name" ? <div className="w-full max-w-[520px] space-y-3"><div className="mb-3 flex w-full items-center justify-between gap-3 rounded-lg bg-muted/50 p-3 text-sm"><div className="flex min-w-0 flex-col"><span className="font-medium">{morePick || choice.label}</span><span className="text-muted-foreground">{morePick ? "Custom Endpoint" : choice.kind === "harness" ? "Harness" : "Direct Connection"}</span></div><Button className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11" size="xs" variant="ghost" onClick={() => setStep("provider")}>Change</Button></div><div className="w-full max-w-[520px] space-y-1"><Label htmlFor="provider-name">Name</Label><Input id="provider-name" aria-label="Name" className="pointer-coarse:min-h-11" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" /><p className="text-xs text-muted-foreground">Shown in the provider list and every model picker.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-id">ID</Label><Input id="provider-id" aria-label="ID" className="font-mono text-muted-foreground" value={name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")} readOnly /><p className="text-xs text-muted-foreground">Made from the name. Config files and the terminal use it.</p></div><div className="w-full space-y-1"><Label htmlFor="provider-description">Description</Label><Input id="provider-description" aria-label="Description" className="pointer-coarse:min-h-11" placeholder="Optional" value={description} onChange={(event) => setDescription(event.target.value)} /></div></div> : null}
         {step === "connect" ? <div className="w-full space-y-4">
-          <div><h3 className="font-semibold">{name || choice.label}</h3><p className="text-xs text-muted-foreground">{choice.connectionDescription}</p></div>
           {choice.kind === "harness" ? <>
             <div className="grid gap-3 sm:grid-cols-2"><div className="space-y-1"><Label htmlFor="provider-command">Command</Label><Input ref={commandInputRef} id="provider-command" aria-label="Command" aria-invalid={Boolean(commandError)} className="pointer-coarse:min-h-11" value={command} onChange={(event) => { setCommand(event.target.value); setCommandError(""); }} />{commandError ? <p role="alert" className="text-sm text-destructive">{commandError}</p> : null}</div><div className="space-y-1"><Label htmlFor="provider-arguments">Arguments</Label><Input id="provider-arguments" aria-label="Arguments" disabled={command.trim() === "••••••••"} className="pointer-coarse:min-h-11" value={args} onChange={(event) => setArgs(event.target.value)} placeholder="None" /></div></div>
             {profile?.provider === "acp" ? <p className="text-xs text-muted-foreground">Saved command and arguments stay private. Leave Command unchanged to keep them. Replace the command and all arguments to change them.</p> : null}
@@ -489,6 +610,7 @@ export function AddProviderDialog({
           <div ref={connectionResultRef} data-recovery-group className="space-y-3">
             {modelCount !== null && !error ? <p role="status" className="flex items-center gap-1 text-sm text-highlight"><TickCircleFilled aria-hidden="true" className="size-4" />Connected · {modelCount} model{modelCount === 1 ? "" : "s"} found</p> : null}
             {status && modelCount === null && choice.kind !== "signin" ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
+            {signInRetrying && flowId && choice.kind === "signin" ? <p role="status" className="text-sm text-muted-foreground">Connection interrupted. Retrying…</p> : null}
             {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
             {installable ? <AdapterInstall api={api} adapter={installable} disabled={busy} onInstalled={checkConnection}>
               {installCommand ? <div className="space-y-2"><button type="button" aria-expanded={showInstallCommand} className="text-xs text-muted-foreground underline" onClick={() => setShowInstallCommand((shown) => !shown)}>Show Command</button>{showInstallCommand ? <div className="flex min-w-0 items-start gap-2"><code className="min-w-0 flex-1 break-all font-mono text-xs">{installCommand}</code><Button type="button" variant="secondary" className="pointer-coarse:min-h-11" onClick={() => { void navigator.clipboard.writeText(installCommand).catch((reason: unknown) => setError(errorText(reason))); }}>Copy</Button></div> : null}</div> : null}

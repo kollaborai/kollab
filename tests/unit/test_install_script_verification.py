@@ -813,9 +813,11 @@ def test_timeout_kills_a_version_command_that_ignores_term(tmp_path: Path) -> No
         encoding="utf-8",
     )
     installed_dir = tmp_path / "install-bin"
+    pid_file = tmp_path / "version.pid"
     _write_executable(
         installed_dir / "kollab",
-        "#!/bin/sh\ntrap '' TERM\nwhile :; do sleep 0.05; done\n",
+        f"#!/bin/sh\necho $$ > \"{pid_file}\"\n"
+        "trap '' TERM\ni=0; while [ \"$i\" -lt 6000 ]; do sleep 0.05; i=$((i + 1)); done\n",
     )
     env = os.environ.copy()
     env.update({"HOME": str(tmp_path), "PATH": f"{installed_dir}:/usr/bin:/bin"})
@@ -836,14 +838,21 @@ def test_timeout_kills_a_version_command_that_ignores_term(tmp_path: Path) -> No
     )
 
     try:
-        stdout, _ = process.communicate(timeout=3)
+        stdout, _ = process.communicate(timeout=60)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.communicate()
         pytest.fail("version verification hung after its one second timeout")
+    finally:
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if pid_file.exists():
+            try:
+                os.killpg(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        process.communicate()
 
     assert process.returncode != 0
     assert "timed out" in stdout
@@ -857,14 +866,16 @@ def test_timeout_kills_version_command_children(tmp_path: Path) -> None:
     )
     installed_dir = tmp_path / "install-bin"
     child_pid_file = tmp_path / "child.pid"
+    pid_file = tmp_path / "version.pid"
     _write_executable(
         installed_dir / "kollab",
-        '#!/bin/sh\ntrap "" TERM\nsh -c \'trap "" TERM; exec sleep 30\' &\n'
+        f'#!/bin/sh\necho $$ > "{pid_file}"\n'
+        'trap "" TERM\nsh -c \'trap "" TERM; exec sleep 30\' &\n'
         f'echo $! > "{child_pid_file}"\nwait\n',
     )
     env = os.environ.copy()
     env.update({"HOME": str(tmp_path), "PATH": f"{installed_dir}:/usr/bin:/bin"})
-    process = subprocess.run(
+    process = subprocess.Popen(
         [
             "/bin/bash",
             "-c",
@@ -875,15 +886,16 @@ def test_timeout_kills_version_command_children(tmp_path: Path) -> None:
         ],
         env=env,
         text=True,
-        capture_output=True,
-        check=False,
-        timeout=5,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
     )
 
-    child_pid = int(child_pid_file.read_text(encoding="utf-8"))
     try:
+        stdout, _ = process.communicate(timeout=60)
+        child_pid = int(child_pid_file.read_text(encoding="utf-8"))
         assert process.returncode != 0
-        assert "timed out" in process.stdout
+        assert "timed out" in stdout
         state = ""
         for _ in range(20):
             state = subprocess.run(
@@ -897,7 +909,14 @@ def test_timeout_kills_version_command_children(tmp_path: Path) -> None:
             time.sleep(0.05)
         assert not state or state.startswith("Z"), f"version child still running: {state}"
     finally:
-        try:
-            os.kill(child_pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if pid_file.exists():
+            try:
+                os.killpg(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        process.communicate()

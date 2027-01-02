@@ -73,6 +73,7 @@ async def main():
     relay=RelayClient.__new__(RelayClient)
     relay.public_key=local.verify_key.encode().hex()
     relay._store=SimpleNamespace(key=local)
+    relay._curve_private_key=local.to_curve25519_private_key(); relay._peer_boxes={}
     relay._session_id="local-session"; relay._peers={peer:"peer-session"}; relay.state=SimpleNamespace(approvals={peer})
     relay._state="online"; relay._binding=lambda _:"room-binding"
     async def send_frame(*args, **kwargs): pass
@@ -206,6 +207,8 @@ async def test_relay_captures_production_plaintext_before_encryption(monkeypatch
     peer = remote.verify_key.encode().hex()
     client.public_key = local.verify_key.encode().hex()
     client._store = SimpleNamespace(key=local)
+    client._curve_private_key = local.to_curve25519_private_key()
+    client._peer_boxes = {}
     client._session_id = "local-session"
     client._peers = {peer: "peer-session"}
     client.state = SimpleNamespace(approvals={peer})

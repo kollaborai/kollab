@@ -53,7 +53,7 @@ async def _forward(request: Request, owner: dict | None) -> JSONResponse | None:
     )
     url = f"http://127.0.0.1:{owner['port']}{request.url.path}"
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(timeout=15, trust_env=False) as client:
             response = await client.request(
                 request.method,
                 url,
@@ -100,6 +100,21 @@ async def status(request: Request):
 @router.get("/events")
 async def events(request: Request):
     return await _call(request, "event_history")
+
+
+@router.get("/notifications")
+async def notifications(request: Request):
+    return await _call(request, "notifications")
+
+
+@router.put("/notifications")
+async def turn_on_notifications(request: Request, body: dict = Body()):
+    return await _call(request, "set_notifications", body)
+
+
+@router.delete("/notifications")
+async def turn_off_notifications(request: Request):
+    return await _call(request, "set_notifications", None)
 
 
 @router.post("/refresh")

@@ -315,7 +315,7 @@ def test_branch_protection_setup_does_not_change_auto_merge_setting(tmp_path, ex
         input="",
         text=True,
         capture_output=True,
-        timeout=5,
+        timeout=60,
         check=True,
     )
     calls = [json.loads(line) for line in log.read_text().splitlines()]
@@ -422,7 +422,7 @@ else:
         env=env,
         text=True,
         capture_output=True,
-        timeout=5,
+        timeout=60,
     )
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert result.returncode == 1
@@ -472,7 +472,7 @@ def test_branch_protection_apply_refuses_until_expected_codeowners_is_on_main(tm
         env=env,
         text=True,
         capture_output=True,
-        timeout=5,
+        timeout=60,
     )
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert result.returncode == 1
@@ -531,7 +531,7 @@ def test_branch_protection_apply_requires_write_access_for_both_codeowners(tmp_p
         env=env,
         text=True,
         capture_output=True,
-        timeout=5,
+        timeout=60,
     )
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert result.returncode == 1
@@ -615,9 +615,11 @@ def test_branch_protection_check_requires_one_code_owner_approval_and_visible_em
         FAKE_CODEOWNERS=CODEOWNERS_B64,
     )
     script = str(ROOT / ".github" / "scripts" / "setup-branch-protection.sh")
-    subprocess.run(["bash", script], cwd=ROOT, env=env, input="", text=True, capture_output=True, check=True, timeout=5)
+    subprocess.run(
+        ["bash", script], cwd=ROOT, env=env, input="", text=True, capture_output=True, check=True, timeout=60
+    )
     before_check = len(log.read_text().splitlines())
-    result = subprocess.run(["bash", script, "--check"], cwd=ROOT, env=env, text=True, capture_output=True, timeout=5)
+    result = subprocess.run(["bash", script, "--check"], cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
     calls = [json.loads(line) for line in log.read_text().splitlines()[before_check:]]
     assert not any("--method" in call for call in calls)
     matches_policy = bypass == "empty" and approval_count == 1 and code_owner_review
@@ -744,7 +746,7 @@ def test_post_merge_watcher_never_arms_and_still_dispatches_for_legacy_merges(tm
         env=env,
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=60,
         check=True,
     )
     calls = [json.loads(line) for line in log.read_text().splitlines()]

@@ -297,7 +297,7 @@ async def test_one_request_crosses_the_whole_chain_to_409() -> None:
     )
 
     # open_turn: the actual send path the route's VoiceControl drives
-    async def open_turn(voice_session_id, snapshot, *, kind="speech", talk_over=False):
+    async def open_turn(voice_session_id, snapshot, **_how):
         return await session.send_message(
             snapshot.display_text,
             request_id=f"voice-{snapshot.turn_id}",

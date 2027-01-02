@@ -29,7 +29,7 @@ this page holds the reference for one area. Read it before you change that area.
 - `session_manager.py` - Session lifecycle
 - `status_service.py` - LLM status reporting
 - `acp_discovery.py` - Model and effort discovery for ACP harnesses behind the Web UI's model picker: a bounded, isolated probe per Profile, learned once in the background when the engine starts (`warm_in_background`) and kept in memory (`known_outcomes`), so the model choices request never waits for a harness; `KOLLAB_PICKER_WARM=0` brings back probing on request (#953). See `docs/features/providers.md`.
-- `voice_aside.py` - Words said while a turn runs get a Quick Model answer at once, on its own provider; the turn keeps going, and a spoken stop ends it (#388)
+- `voice_mode.py` - Whether the user listens to this agent right now, and what it is told about it: the note when voice goes on or off, what the user talked over, and the reminders to use the speak tool (#3506). The engine renews it (`state.voice_mode`) while a voice room lives; it ends by itself after 60 s. Native agents get the notes on the newest message (`QueueProcessor._attach_context`), agent CLIs with their next words (`LLMService._acp_voice_notes`). See `docs/specs/issue-3506-talk-to-the-agent.md`
 - `permissions/` - Tool permission system
   - `hook.py` - Event bus integration at SECURITY priority (approval modes, risk assessment, response handling)
   - `README.md` - Permission system docs

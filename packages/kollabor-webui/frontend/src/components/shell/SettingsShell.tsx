@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 
 export type SettingsArea<T extends string> = { id: T; label: string; icon?: ElementType<{ className?: string }> };
 
-export function SettingsShell<T extends string>({ areas, selected, onSelect, title, scope, caption, jump, children }: {
+export function SettingsShell<T extends string>({ areas, selected, onSelect, title, scope, caption, jump, page, children }: {
   areas: readonly SettingsArea<T>[];
   selected: T;
   onSelect: (area: T) => void;
@@ -16,6 +16,8 @@ export function SettingsShell<T extends string>({ areas, selected, onSelect, tit
   caption?: ReactNode;
   /** Bumped when a command or button opens a named screen; on a phone it then skips the menu (#2671). */
   jump?: number;
+  /** A page inside the area: its name takes the place of the area's, with the way back. */
+  page?: { title: string; onBack: () => void } | null;
   children: ReactNode;
 }) {
   const mobile = useIsMobile();
@@ -36,20 +38,28 @@ export function SettingsShell<T extends string>({ areas, selected, onSelect, tit
       })}
     </nav>
   );
+  const back = (label: string, onBack: () => void) => (
+    <Button type="button" variant="ghost" size="icon-sm" aria-label={label} onClick={onBack} className={mobile ? undefined : "-my-2 -ml-2"}><ArrowLeft3Filled className="size-4" /></Button>
+  );
+  const backToArea = page && back(`Back to ${current?.label}`, page.onBack);
+  const name = page ? page.title : <><CurrentIcon area={current} />{current?.label}</>;
   const head = <div className="flex flex-col gap-3 px-2.5 pb-3">{title}{scope}{caption}</div>;
   if (mobile) return view === "menu" ? <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-5 pb-6">{head}{menu}</div> : (
     <section className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="sr-only">{title}</div>
       <header className="flex shrink-0 items-center gap-1 px-2 pt-3 pb-1">
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Back to settings areas" onClick={() => setView("menu")}><ArrowLeft3Filled className="size-4" /></Button>
-        <h2 className="flex items-center gap-2 text-[15px] font-semibold"><CurrentIcon area={current} />{current?.label}</h2>
+        {backToArea ?? back("Back to settings areas", () => setView("menu"))}
+        <h2 className="flex items-center gap-2 text-[15px] font-semibold">{name}</h2>
       </header>{children}
     </section>
   );
   return <div className="grid min-h-0 flex-1 grid-cols-[15rem_minmax(0,1fr)] overflow-hidden">
     <aside className="flex min-h-0 flex-col overflow-y-auto bg-sidebar px-2.5 pt-5 pb-4">{head}{menu}</aside>
     <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden">
-      <h2 className="flex shrink-0 items-center gap-2 px-4 pt-5 pb-2 pr-24 text-[15px] leading-none font-semibold sm:px-6"><CurrentIcon area={current} />{current?.label}</h2>{children}
+      <header className="flex shrink-0 items-center gap-1 px-4 pt-5 pb-2 pr-24 sm:px-6">
+        {backToArea}
+        <h2 className="flex items-center gap-2 text-[15px] leading-none font-semibold">{name}</h2>
+      </header>{children}
     </section>
   </div>;
 }

@@ -22,8 +22,7 @@ import json
 import logging
 import os
 import re
-from contextlib import asynccontextmanager, nullcontext
-from copy import deepcopy
+from contextlib import asynccontextmanager, nullcontext, suppress
 from datetime import datetime
 from typing import Any, Callable, List
 
@@ -33,7 +32,6 @@ from kollabor.user_input_source import (
 )
 from kollabor_agent.runtime import get_agent_tool_scope
 from kollabor_agent.voice_admission import validate_voice_admission_context
-from kollabor_agent.yes_approval import YesApprovals
 from kollabor_ai.message_content import contains_image_content, content_to_text
 from kollabor_ai.model_registry import supports_vision
 from kollabor_ai.profile_manager import redact_profile_endpoint
@@ -43,6 +41,7 @@ from .context_registry import ContextRegistry
 from .interface import (
     ACP_CONVERSATION_BUSY,
     ACP_HARNESS_UNAVAILABLE,
+    AdapterNotFoundError,
     ProfileActivationError,
     StateService,
     enrollment_result,
@@ -270,59 +269,6 @@ def _web_command_output(result: Any, command_name: str) -> str:
     if footer and not rendered_session_list_rows:
         lines.extend(["", f"_{footer}_"])
     return "\n".join(lines)
-
-
-_MIN_MATCH = 3  # words a later reply's start must share with the played text
-
-
-def _played_cut(played: str, replies: list[str]) -> tuple[int, str] | None:
-    """Where playback of a voice turn's replies stopped: (reply index, its heard part).
-
-    `played` is what reached the speaker, the turn's replies in order, up to the
-    talk-over. A later reply is found by its first words, at least _MIN_MATCH
-    of them (all of a shorter one), so a common word at the very end of the
-    played text never starts one. None when nothing was heard.
-    """
-    spans = list(re.finditer(r"\w+", played.lower()))
-    heard = [m.group() for m in spans]
-    cut: tuple[int, int] | None = None  # (reply index, played word it starts at)
-    after = 0  # the first played word past the last reply found
-    for index, reply in enumerate(replies):
-        words = re.findall(r"\w+", reply.lower())
-        if not words or not heard:
-            continue  # a tool call with no prose says nothing
-        start = 0  # playback starts with the first reply that speaks
-        if cut is not None:
-
-            def starts_at(i: int) -> bool:
-                size = min(4, len(words), len(heard) - i)
-                return heard[i : i + size] == words[:size]
-
-            need = min(_MIN_MATCH, len(words))
-            start = next((i for i in range(after, len(heard) - need + 1) if starts_at(i)), None)
-            if start is None:
-                break
-        cut = (index, start)
-        # The next reply starts past the words of this one that were heard, so a
-        # repeated phrase or a short reply never matches inside it.
-        said = 0
-        while said < len(words) and start + said < len(heard) and heard[start + said] == words[said]:
-            said += 1
-        after = start + max(1, said)
-    return None if cut is None else (cut[0], played[spans[cut[1]].start() :])
-
-
-def _reply_text(message: Any) -> str:
-    """What a reply shows and says: an XML tool reply keeps its tags in content."""
-    shown = (message.metadata or {}).get("display_content")
-    return shown if isinstance(shown, str) else content_to_text(message.content)
-
-
-def _set_reply_text(message: Any, text: str) -> None:
-    if "display_content" in (message.metadata or {}):
-        message.metadata["display_content"] = text  # the tags stay for the model
-    else:
-        message.content = text
 
 
 class LocalStateService(StateService):
@@ -1918,6 +1864,8 @@ class LocalStateService(StateService):
         reload_profile: bool = False,
         model: str | None = None,
         effort: str | None = None,
+        loadout: Any = None,
+        remember: bool = True,
     ) -> ProfileSnapshot:
         """Keep ACP profile activation and rollback with one lifecycle owner."""
         bus = getattr(self, "_event_bus", None)
@@ -1933,21 +1881,150 @@ class LocalStateService(StateService):
             current = pm.get_active_profile() if pm is not None else None
             target = pm.get_profile(name) if pm is not None else None
 
-            def is_acp(profile: Any) -> bool:
-                provider = (profile.get_provider() if hasattr(profile, "get_provider")
-                            else getattr(profile, "provider", ""))
-                return str(provider).lower() == "acp"
-
-            if is_acp(current) or is_acp(target) or (target is None and reload_profile):
+            # Without a usable provider the target is taken as it is saved now, and that can be a harness.
+            as_saved = reload_profile if target is None else self._waits_for_a_provider()
+            if self._is_acp(current) or self._is_acp(target) or as_saved:
                 with transition():
                     return await self._set_active_profile_owned(
                         name, persist=persist, persist_local=persist_local,
-                        reload_profile=reload_profile, model=model, effort=effort,
+                        reload_profile=reload_profile, model=model, effort=effort, loadout=loadout, remember=remember,
                     )
         return await self._set_active_profile_owned(
             name, persist=persist, persist_local=persist_local,
-            reload_profile=reload_profile, model=model, effort=effort,
+            reload_profile=reload_profile, model=model, effort=effort, loadout=loadout, remember=remember,
         )
+
+    @staticmethod
+    def _is_acp(profile: Any) -> bool:
+        """The profile runs on a harness, also when the environment names it."""
+        provider = (profile.get_provider() if hasattr(profile, "get_provider")
+                    else getattr(profile, "provider", ""))
+        return str(provider).lower() == "acp"
+
+    def _waits_for_a_provider(self) -> bool:
+        """No turn can run: the active provider is not usable. An ACP harness runs its own turns."""
+        api_service = getattr(self._llm_service, "api_service", None)
+        available = getattr(api_service, "is_provider_available", None)
+        if not callable(available) or available() is not False:
+            return False
+        return not self._is_acp(self._profile_manager.get_active_profile())
+
+    async def use_ready_provider(self) -> None:
+        """Before a message is handed over: when no turn can run, take a provider that was fixed or added since (#3353).
+
+        The agent's own provider comes first, as it is saved now. When that one still cannot answer, the turn says so,
+        and only from the next message on does the agent take the Default Profile or else the saved provider, as a new
+        one in its folder: the person was told by then. Nobody picked it, so nothing is saved. When none of them can
+        answer, the agent stays where it is.
+        """
+        profiles = self._profile_manager
+        transition = getattr(self._llm_service, "provider_transition", None)
+        async with transition() if callable(transition) else nullcontext():
+            if profiles is None or not self._waits_for_a_provider():
+                return
+            from kollabor_ai.jobs import resolve
+            from kollabor_config.provisioned_state import ProvisionedStateError, ProvisionedStateFile
+
+            # When these cannot be read, nobody knows what is saved now. The config is read again once a second, and
+            # this message may be faster.
+            read_config_again = getattr(profiles.config, "reload", None)
+            if callable(read_config_again) and read_config_again() is False:
+                return
+            try:
+                ProvisionedStateFile().read()  # the providers that came with a network
+            except ProvisionedStateError:
+                return
+            saved, own = profiles.as_saved(), profiles.active_profile_name
+            if saved.get_profile(own) is not None and await self._takes(own):
+                return
+            if not self._llm_service.api_service.refused_without_provider:
+                return  # nobody was told yet, or somebody picked one meanwhile
+            default = None
+            with suppress(Exception):  # what is saved can be of a wrong kind
+                default = resolve(profiles.config, saved, "default")
+            for loadout in [None] if default is None else [default, None]:
+                applied = loadout is None
+                with suppress(Exception):
+                    applied = applied or self._apply_loadout(profiles.as_saved(), loadout)
+                if not applied:
+                    continue
+                name = loadout.provider_profile if loadout is not None else saved.active_profile_name
+                added = saved.get_profile(name)
+                if added is None or (name == own and loadout is None):
+                    continue
+                if profiles.get_profile(name) is None:
+                    profiles.hold_profile(added)
+                if await self._takes(name, loadout) and loadout is not None:
+                    profiles.active_loadout_name = loadout.name
+                if not self._waits_for_a_provider():
+                    return
+
+    async def _takes(self, name: str, loadout: Any = None) -> bool:
+        """Switch to a provider, unless it cannot be used. The agent keeps what it ran then."""
+        try:
+            await self._set_active_profile_serialized(name, loadout=loadout, remember=False)
+        except Exception as exc:
+            logger.info("provider %r cannot be used yet (%s)", name, type(exc).__name__)
+            return False
+        return True
+
+    def _apply_loadout(self, profiles: Any, loadout: Any) -> bool:
+        """Put a Profile's model and settings on its provider, in memory only. False when it does not take them.
+
+        A harness gets them when it starts.
+        """
+        if self._is_acp(profiles.get_profile(loadout.provider_profile)):
+            return loadout.temperature is None and loadout.max_tokens is None  # it has no such settings
+        layer: dict[str, Any] = {"save_to_config": False, "model": loadout.model}
+        if loadout.temperature is not None:
+            layer["temperature"] = loadout.temperature
+        from kollabor_ai.loadout_manager import loadout_sendable_effort
+
+        layer_effort = loadout_sendable_effort(profiles, loadout)
+        if layer_effort:
+            layer["effort"] = layer_effort
+        if loadout.max_tokens is not None:
+            layer["max_tokens"] = loadout.max_tokens
+        try:
+            return bool(profiles.update_profile(loadout.provider_profile, **layer))
+        except Exception as e:
+            logger.warning("Failed to apply loadout %r (%s)", loadout.name, type(e).__name__)
+            return False
+
+    def _drop_refused(self, name: str, settings: dict[str, Any]) -> None:
+        """Leave out each setting with which the provider does not start, when it does without it."""
+        from kollabor_ai.providers.registry import create_config_from_profile
+
+        def starts(**setting: Any) -> bool:
+            try:
+                create_config_from_profile({**self._profile_manager.get_profile(name).to_dict(), **setting})
+            except Exception:  # what is saved can be of a wrong kind; the start itself tells the person
+                return False
+            return True
+
+        if settings and starts():
+            for key in [key for key, value in settings.items() if not starts(**{key: value})]:
+                logger.warning("provider %r does not take this session's %s", name, key)
+                del settings[key]
+
+    def _override_profile(self, name: str, overrides: dict[str, Any]) -> None:
+        """Change a profile for this session only. What cannot be applied is logged, and the profile stays."""
+        if not overrides:
+            return
+        try:
+            if not self._profile_manager.update_profile(name, **overrides, save_to_config=False):
+                logger.warning("failed to apply overrides to profile %r: %s", name, overrides)
+        except Exception as e:
+            logger.warning("Failed to apply overrides to profile %r (%s)", name, type(e).__name__)
+
+    def _take_over(self, name: str, choices: dict[str, Any]) -> None:
+        """Use what the session chose before. It stays the session's own, also where the same is saved by now."""
+        if not choices:
+            return
+        self._override_profile(name, choices)
+        now = self._profile_manager.get_profile(name)
+        if all(getattr(now, key) == value for key, value in choices.items()):
+            now.session_choice = {**choices, **now.session_choice}
 
     async def _set_active_profile_owned(
         self,
@@ -1958,6 +2035,8 @@ class LocalStateService(StateService):
         reload_profile: bool = False,
         model: str | None = None,
         effort: str | None = None,
+        loadout: Any = None,
+        remember: bool = True,
     ) -> ProfileSnapshot:
         """Switch the active LLM profile and trigger a provider reinitialize.
 
@@ -1977,33 +2056,61 @@ class LocalStateService(StateService):
             model: Optional model id from `--model`, applied to the profile
                 before activation.
             effort: Optional reasoning effort from `--effort`, same.
+            loadout: The preset to run on ``name``, when the caller has it. Else
+                ``name`` itself may be the name of one.
+            remember: Whether this activation may save the selection when
+                persistence is requested.
 
         Raises ValueError if the profile name is not registered.
         Returns a ProfileSnapshot of the new active profile on success.
         """
         if self._profile_manager is None:
             raise ValueError("profile manager not available")
+
+        def select(profile_name: str, *, save: bool = persist and remember) -> Any:
+            return self._profile_manager.set_active_profile(profile_name, persist=save)
+
+        def refresh_profile() -> None:
+            manager = self._profile_manager
+            if hasattr(manager, "as_saved") and hasattr(manager, "hold_profile"):
+                saved = manager.as_saved().get_profile(name)
+                if saved is not None:
+                    manager.hold_profile(saved)
+            else:
+                manager.reload()
+
+        # Without a usable provider the target is read again below. What was
+        # chosen for this session only outlives that (#3353).
+        chosen: dict[str, Any] = {}
+        ran_model = None
+        waited = self._waits_for_a_provider()
+        if loadout is None and not reload_profile and waited:
+            held = self._profile_manager.get_profile(name)
+            chosen = dict(getattr(held, "session_choice", {}))
+            ran_model = held.get_model() if chosen else None  # the environment can name another one
         # A client may have created or edited this profile in config while the
-        # daemon's registry was already running. Reload before activation when
+        # daemon's registry was already running. Refresh that entry before activation when
         # the caller explicitly asks for a hot reload (setup/model updates).
         reloaded = False
         if reload_profile and hasattr(self._profile_manager, "reload"):
             try:
-                self._profile_manager.reload()
+                refresh_profile()
                 reloaded = True
             except Exception as e:
                 logger.debug("profile reload before activation failed: %s", e)
 
         # OAuth tokens can be refreshed/replaced while the daemon is already
         # running. Reload that registry entry before activation so an existing
-        # ``openai-oauth`` profile also picks up the new token and model.
+        # ``openai-oauth`` profile also picks up the new token and model. While
+        # no turn can run, only that profile is read again, further down.
         if (
             name == "openai-oauth"
             and not reloaded
+            and not self._waits_for_a_provider()
             and hasattr(self._profile_manager, "reload")
         ):
             try:
-                self._profile_manager.reload()
+                refresh_profile()
                 reloaded = True
             except Exception as e:
                 logger.debug("OAuth profile reload before activation failed: %s", e)
@@ -2017,21 +2124,17 @@ class LocalStateService(StateService):
             # this way). Reload once before deciding the name is absent --
             # and before any orchestrator teardown below.
             try:
-                self._profile_manager.reload()
+                refresh_profile()
                 reloaded = True
             except Exception as e:
                 logger.debug("profile reload before activation failed: %s", e)
             target_profile = self._profile_manager.get_profile(name)
-        loadout = None
         if target_profile is None:
             # ``--llm`` may name a loadout (a preset of provider profile +
             # model + params) rather than a profile. Resolve it here, before
             # any orchestrator teardown: an unresolvable name must fail with
             # its own error while a running ACP harness stays untouched.
-            from kollabor_ai.loadout_manager import (
-                LoadoutManager,
-                acp_loadout_model,
-            )
+            from kollabor_ai.loadout_manager import LoadoutManager
 
             loadout, _suggestions = LoadoutManager(
                 self._profile_manager
@@ -2051,6 +2154,15 @@ class LocalStateService(StateService):
                 f"profile not found: {name!r}"
                 + (f" (available: {', '.join(available)})" if available else "")
             )
+        # While no turn can run, this switch may be for a fix saved since, so it
+        # takes the target as it is saved now (#3353). A reload of everything
+        # would also drop what the session runs on, and a switch that is refused
+        # or fails has to leave that alone.
+        held_profile = None
+        if not reloaded and self._waits_for_a_provider():
+            saved_profile = self._profile_manager.as_saved().get_profile(name)
+            if saved_profile is not None:
+                held_profile, target_profile = target_profile, saved_profile
         target_provider = (
             target_profile.get_provider()
             if hasattr(target_profile, "get_provider")
@@ -2118,8 +2230,10 @@ class LocalStateService(StateService):
                 active_profile = self._profile_manager.get_active_profile()
                 if getattr(active_profile, "name", None) != name:
                     return False
-                restored_active = self._profile_manager.set_active_profile(
-                    previous_profile_name
+                if held_profile is not None:
+                    self._profile_manager.hold_profile(held_profile)
+                restored_active = select(
+                    previous_profile_name, save=persist and remember
                 )
                 if restored_active is False:
                     return False
@@ -2147,6 +2261,10 @@ class LocalStateService(StateService):
 
                 api_service = getattr(self._llm_service, "api_service", None)
                 reinitialize = getattr(api_service, "reinitialize_provider", None)
+                if waited:
+                    # Nothing ran before, and the person may have changed or deleted this one since: only show it again.
+                    api_service.update_from_profile(current_profile)
+                    return True
                 if callable(reinitialize):
                     return await reinitialize(current_profile) is not False
                 return True
@@ -2156,37 +2274,21 @@ class LocalStateService(StateService):
                     type(restore_error).__name__,
                 )
                 return False
+        if held_profile is not None and str(target_provider).lower() != "acp":
+            self._profile_manager.hold_profile(target_profile)
         if loadout is not None and str(target_provider).lower() != "acp":
             # Layer the loadout preset onto the provider profile in memory
             # only: an attach/launch switch must never rewrite the user's
             # saved config fields. Explicit --model/--effort flags are
             # applied on top further down, mirroring the fresh-start path.
-            layer: dict[str, Any] = {
-                "save_to_config": False,
-                "model": loadout.model,
-            }
-            if loadout.temperature is not None:
-                layer["temperature"] = loadout.temperature
-            from kollabor_ai.loadout_manager import loadout_sendable_effort
-
-            layer_effort = loadout_sendable_effort(self._profile_manager, loadout)
-            if layer_effort:
-                layer["effort"] = layer_effort
-            if loadout.max_tokens is not None:
-                layer["max_tokens"] = loadout.max_tokens
-            try:
-                self._profile_manager.update_profile(name, **layer)
-            except Exception as e:
-                logger.warning(
-                    "Failed to apply loadout %r (%s)",
-                    loadout.name,
-                    type(e).__name__,
-                )
+            self._apply_loadout(self._profile_manager, loadout)
         if str(target_provider).lower() == "acp":
             if model:
                 raise ValueError("ACP profile owns model settings")
             if orchestrator is None:
                 raise ValueError("ACP profile unavailable: orchestrator is not running")
+            from kollabor_ai.loadout_manager import acp_loadout_model
+
             loadout_model = (
                 acp_loadout_model(loadout, target_profile)
                 if loadout is not None else None
@@ -2264,6 +2366,8 @@ class LocalStateService(StateService):
                         name,
                         type(exc).__name__,
                     )
+                    if getattr(exc, "error_class", None) == AdapterNotFoundError.ERROR_CODE:
+                        raise AdapterNotFoundError(adapter=exc.adapter, profile=name, restored=restored) from None
                     detail = str(exc) or type(exc).__name__
                     raise ValueError(
                         f"ACP profile {name!r} could not be activated ({detail}); verify its "
@@ -2307,12 +2411,14 @@ class LocalStateService(StateService):
                         if not await restore_previous() and isinstance(exc, Exception):
                             raise ValueError(f"{exc}{not_restarted}") from None
                         raise
-                ok = bool(self._profile_manager.set_active_profile(name))
+                if held_profile is not None:  # the harness runs, so nothing refuses it anymore
+                    self._profile_manager.hold_profile(target_profile)
+                ok = bool(select(name))
         else:
             if str(current_provider).lower() == "acp" and orchestrator is not None:
                 await orchestrator.close()
                 closed_harness = orchestrator
-            ok = bool(self._profile_manager.set_active_profile(name))
+            ok = bool(select(name))
         if not ok and hasattr(self._profile_manager, "reload"):
             # OAuth login stores tokens before it asks the daemon to activate
             # ``openai-oauth``.  In attach mode the daemon's ProfileManager
@@ -2322,8 +2428,8 @@ class LocalStateService(StateService):
             # on the daemon-owned state path without persisting a default.
             try:
                 if not reloaded:
-                    self._profile_manager.reload()
-                ok = bool(self._profile_manager.set_active_profile(name))
+                    refresh_profile()
+                ok = bool(select(name))
             except Exception as e:
                 logger.debug("profile reload before activation failed: %s", e)
         if not ok:
@@ -2347,24 +2453,20 @@ class LocalStateService(StateService):
         # before the provider reinitialize below so the next turn uses them,
         # and never written to config -- a launch flag must not rewrite the
         # user's saved profile (spec R3 / invariant I5).
-        if (model or effort) and str(target_provider).lower() != "acp":
-            overrides: dict[str, Any] = {"save_to_config": False}
-            if model:
-                overrides["model"] = model
-            if effort is not None:
-                # "" is the model's own default: it clears an earlier pick.
-                overrides["effort"] = effort
-            try:
-                if not self._profile_manager.update_profile(name, **overrides):
-                    logger.warning(
-                        "failed to apply overrides to profile %r: %s", name, overrides
-                    )
-            except Exception as e:
-                logger.warning(
-                    "Failed to apply overrides to profile %r (%s)",
-                    name,
-                    type(e).__name__,
-                )
+        picked = {key: chosen.pop(key) for key in ("model", "effort") if key in chosen}
+        if picked and "model" not in picked and self._profile_manager.get_profile(name).get_model() != ran_model:
+            picked = {}  # a level goes with the model it was chosen for
+        if str(target_provider).lower() != "acp":
+            # One after the other: a level that the provider refuses takes its model along, not the other settings.
+            self._take_over(name, picked)
+            if chosen and self._profile_manager.get_profile(name).get_model() != ran_model:
+                chosen.pop("max_tokens", None)  # another model may not take a limit that high
+            if model or effort:
+                # On top of what the session had, as on a provider that works. "" is the model's own default: it
+                # clears an earlier pick.
+                self._override_profile(name, {"model": model or None, "effort": effort})
+            self._drop_refused(name, chosen)
+            self._take_over(name, chosen)
 
         profile = self._profile_manager.get_active_profile()
 
@@ -2448,7 +2550,32 @@ class LocalStateService(StateService):
         )
         from kollabor_tui.display_tap import publish_semantic
         publish_semantic(self._event_bus, "profile_changed", profile=snapshot.to_dict())
+        self._publish_spend_limit()
         return snapshot
+
+    async def get_spend_limit(self) -> dict[str, Any]:
+        return self._spend_limit().state()
+
+    async def set_spend_limit(self, limit_usd: int | None) -> dict[str, Any]:
+        limit = self._spend_limit()
+        limit.set(limit_usd)
+        self._publish_spend_limit()
+        if not limit.paused:
+            self._llm_service.go_on_after_limit()
+        return limit.state()
+
+    def _spend_limit(self) -> Any:
+        limit = getattr(self._llm_service, "spend_limit", None)
+        if limit is None:
+            raise ValueError("this agent has no spend limit")
+        return limit
+
+    def _publish_spend_limit(self) -> None:
+        """Tell open windows how much of its limit this agent used."""
+        limit = getattr(self._llm_service, "spend_limit", None)
+        if limit is not None:
+            from kollabor_tui.display_tap import publish_semantic
+            publish_semantic(self._event_bus, "spend_limit", state=limit.state())
 
     async def set_approval_mode(
         self, mode: str, persist: bool = True
@@ -3332,12 +3459,21 @@ class LocalStateService(StateService):
         llm = self._llm_service
         if llm is None:
             raise ValueError("llm service not available")
+        revoke = getattr(llm, "_revoke_granted_tools_for_reset", None)
+        if callable(revoke):
+            import inspect
+
+            result = revoke()
+            if inspect.isawaitable(result):
+                await result
+
         # Best-effort: save current conversation before clearing.
         conv_mgr = getattr(llm, "conversation_manager", None)
         if conv_mgr is not None:
             mark_changed()
             try:
                 conv_mgr.clear_conversation()
+                self._move_history_to(conv_mgr.current_session_id)
             except Exception as e:
                 if uses_acp:
                     raise ValueError(f"could not clear conversation: {e}") from e
@@ -3360,6 +3496,12 @@ class LocalStateService(StateService):
                 if uses_acp:
                     raise ValueError(f"could not initialize conversation: {e}") from e
                 logger.warning(f"restart_session: _initialize_conversation failed: {e}")
+            conv_logger = getattr(conv_mgr, "conversation_logger", None)
+            if conv_logger is not None:
+                try:
+                    await conv_logger.log_conversation_start()
+                except Exception as e:
+                    logger.warning(f"restart_session: conversation start not written to history: {e}")
 
         # Return a fresh conversation snapshot.
         if uses_acp:
@@ -3367,6 +3509,25 @@ class LocalStateService(StateService):
         snapshot = await self.get_conversation()
         self._publish_chat_stream_reset()
         return snapshot
+
+    def _move_history_to(self, session_id: str) -> None:
+        """Point the history file and the model connection at the chat that is open now.
+
+        The conversation manager, the file writer and the model connection each keep the
+        id. When they differ, messages go to another chat's file (#26, #3592).
+        """
+        llm = self._llm_service
+        conv_mgr = getattr(llm, "conversation_manager", None)
+        conv_logger = getattr(conv_mgr, "conversation_logger", None) or getattr(
+            llm, "conversation_logger", None
+        )
+        if conv_logger is not None and hasattr(conv_logger, "reset_session"):
+            conv_logger.reset_session(session_id)
+        api_service = getattr(llm, "api_service", None) or getattr(
+            llm, "api_communication_service", None
+        )
+        if api_service is not None and hasattr(api_service, "set_session_id"):
+            api_service.set_session_id(session_id)
 
     def _publish_chat_stream_reset(self) -> None:
         """Tell connected clients to fetch a snapshot after the conversation changes."""
@@ -3379,6 +3540,7 @@ class LocalStateService(StateService):
             and conversation_uid
         ):
             publish_reset()
+        self._publish_spend_limit()  # the limit counts one chat
 
     # === MCP writes (phase 4.5 step 7) ===
 
@@ -3403,10 +3565,13 @@ class LocalStateService(StateService):
                 raise ValueError(err)
         else:
             integration = getattr(self._llm_service, "mcp_integration", None)
-            server = getattr(integration, "mcp_servers", {}).get(name)
-            if not isinstance(server, dict):
+            # The agent can have left it out when it read its servers: its program was
+            # missing, or it was added since. Starting it says what is wrong.
+            known = integration is not None and name in integration.mcp_servers
+            if integration is None or not (known or integration.configured_server(name) is not None):
                 raise ValueError(f"MCP server {name!r} is not configured")
-            integration.session_servers[name] = {**server, "enabled": True}
+            # Only that it is on: what it runs is read again at each start, since it can be edited meanwhile.
+            integration.session_servers[name] = {**integration.session_servers.get(name, {}), "enabled": True}
         logger.info("MCP server %r enabled via state_service (persist=%s)", name, persist)
         return await self.get_mcp_state()
 
@@ -3904,7 +4069,7 @@ class LocalStateService(StateService):
                 env = {item["name"]: item["value"] for item in env}
             integration.session_servers[name] = {"type": "stdio", "command": command,
                 "args": list(server.get("args") or []), "env": dict(env), "enabled": True}
-        integration.mcp_servers.update(integration.session_servers)
+        integration.apply_session_servers()
         config = getattr(self._event_bus, "config", None)
         if isinstance(config, dict):
             config.setdefault("plugins", {}).setdefault("mcp", {})["enabled"] = True
@@ -4882,171 +5047,29 @@ class LocalStateService(StateService):
             )
             return {"success": False, "message": message}
 
-    async def cancel_current_request(self, voice_turn_id: str | None = None) -> dict[str, Any]:
+    async def set_voice_mode(self, on: bool | None, style: str = "") -> dict[str, Any]:
+        """The user listens to this agent now (`on`, renewed while the room lives), or
+        reads it again. None changes nothing: the caller asks if this agent can do it."""
+        voice_mode = self._llm_service.voice_mode
+        if on is True:
+            voice_mode.turn_on(style)
+        elif on is False:
+            voice_mode.turn_off()
+        return {"on": voice_mode.on}
+
+    async def cancel_current_request(self) -> dict[str, Any]:
         """Cancel the currently processing LLM request.
 
         Delegates to LLMCoordinator.cancel_current_request(). Safe to
         call when nothing is processing -- it's a no-op in that case.
-        With `voice_turn_id`, only that voice turn: a typed turn or a hub
-        wake that started after it is not the voice turn's to stop.
         """
         llm = self._llm_service
         if llm is None:
             return {"cancelled": False, "reason": "no llm service"}
-        if voice_turn_id is not None:
-            bus = self._event_bus
-            acp = bus.get_service("acp_orchestrator") if bus is not None else None
-            if acp is not None and acp.active:
-                if acp.runner.cancel_queued(voice_turn_id):  # it never started: nothing runs for it
-                    return {"cancelled": True, "queued": True}
-                running = getattr(getattr(acp.runner, "_active_context", None), "request_id", None)
-            else:
-                running = getattr(getattr(llm, "_queue_processor", None), "open_voice_turn", None)
-            if running != voice_turn_id:
-                return {"cancelled": False}
         was_processing = getattr(llm, "is_processing", False)
         if hasattr(llm, "cancel_current_request"):
             llm.cancel_current_request()
         return {"cancelled": was_processing}
-
-    async def record_interrupted_voice_reply(
-        self, turn_id: str, text: str
-    ) -> dict[str, Any]:
-        """Keep the part of a voice reply that was played before a talk-over.
-
-        The worker posts what reached the speaker, possibly nothing. Once the
-        talked-over turn has finished unwinding, the history holds what the
-        listener heard, once per voice turn: the reply playback stopped in is cut
-        to it and marked interrupted, and the prose after it goes (a later tool
-        call stays, its tools ran). The conversation log gets the same cut.
-
-        Never waits on the turn: RPCs answer in order, so a Stop or an approval
-        answer sent after this one would wait too. The cut is queued on the turn
-        ({"recorded": False, "pending": True}) and lands once no round of it is
-        left, before any later round; open windows hear `voice_reply_cut`.
-        """
-        llm = self._llm_service
-        text = (text or "").strip()
-        if llm is None or not turn_id:
-            return {"recorded": False}
-        approvals = getattr(getattr(llm, "tool_executor", None), "yes_approvals", None)
-        if isinstance(approvals, YesApprovals):
-            approvals.reply_cut(turn_id)  # its ask was never heard whole: no yes answers it
-        # Capture lineage and ticket at RPC admission, before an after_turn
-        # callback or logger await can observe a different conversation cursor.
-        turn_serial = getattr(llm, "_continue_serial", None)
-        admitted_parent_uuid = llm.current_parent_uuid
-        queue = getattr(llm, "_queue_processor", None)
-        if queue is None:
-            return await self._cut_voice_reply(
-                llm,
-                turn_id,
-                text,
-                admitted_parent_uuid=admitted_parent_uuid,
-                turn_serial=turn_serial,
-            )
-
-        def conversation():  # the live one: /resume and a new session change it
-            return getattr(getattr(llm, "conversation_logger", None), "session_id", None)
-
-        session = conversation()
-
-        async def cut() -> None:
-            if conversation() != session:
-                return  # the talked-over turn is not in this conversation
-            if (
-                await self._cut_voice_reply(
-                    llm,
-                    turn_id,
-                    text,
-                    admitted_parent_uuid=admitted_parent_uuid,
-                    turn_serial=turn_serial,
-                )
-            ).get("recorded"):
-                from kollabor_tui.display_tap import publish_semantic
-
-                publish_semantic(self._event_bus, "voice_reply_cut", turn_id=turn_id)
-
-        # Under the turn lock, so the cut never lands between a tool call and its result.
-        queue.after_turn(turn_id, cut)
-        return {"recorded": False, "pending": True}
-
-    async def _cut_voice_reply(
-        self,
-        llm: Any,
-        turn_id: str,
-        text: str,
-        *,
-        admitted_parent_uuid: str | None,
-        turn_serial: int | None,
-    ) -> dict[str, Any]:
-        from kollabor_events.data_models import ConversationMessage
-
-        history = llm.conversation_history
-        if any(
-            m.role == "assistant" and (m.metadata or {}).get("turn_id") == turn_id
-            for m in history
-        ):
-            return {"recorded": False, "duplicate": True}
-        said = [
-            m
-            for m in history
-            if m.role == "assistant" and (m.metadata or {}).get("voice_turn_id") == turn_id
-        ]
-        if said:
-            cut = _played_cut(text, [_reply_text(m) for m in said])
-            edits: dict[int, str | None] = {}  # reply position: its new text, None drops it
-            for position, message in enumerate(said):
-                metadata = message.metadata or {}
-                if cut is not None and position < cut[0]:
-                    continue  # heard whole
-                if cut is not None and position == cut[0]:
-                    _set_reply_text(message, cut[1])
-                    message.metadata = {**metadata, "interrupted": True, "turn_id": turn_id}
-                    edits[position] = cut[1]
-                elif metadata.get("tool_calls") or metadata.get("xml_tool_calls"):
-                    _set_reply_text(message, "")  # never heard, but its tools ran
-                    edits[position] = ""
-                else:
-                    history.remove(message)  # never heard
-                    edits[position] = None
-            rewrite = getattr(llm.conversation_logger, "rewrite_voice_turn", None)
-            if edits and callable(rewrite):
-                try:  # /resume and the engine's disk-seeded history read the log
-                    dropped = await rewrite(turn_id, len(said), edits) or {}
-                except Exception:
-                    logger.warning("could not log a voice talk-over cut", exc_info=True)
-                    dropped = {}
-                # The next record threads under what is left, never a dropped one.
-                # Keep the admission ticket across the await so an older cut
-                # cannot overwrite a cursor published by a newer turn.
-                while llm.current_parent_uuid in dropped:
-                    next_parent_uuid = dropped[llm.current_parent_uuid]
-                    if not llm.publish_cursor(next_parent_uuid, turn_serial):
-                        break
-            return {"recorded": bool(edits), "replaced": bool(edits)}
-        if not text:
-            return {"recorded": False}
-        llm._add_conversation_message(
-            ConversationMessage(
-                role="assistant",
-                content=text,
-                metadata={"interrupted": True, "source": "voice", "turn_id": turn_id},
-            ),
-            parent_uuid=admitted_parent_uuid,
-        )
-        try:  # the JSONL feeds /resume and the engine's disk-seeded history
-            logged_uuid = await llm.conversation_logger.log_assistant_message(
-                text,
-                parent_uuid=admitted_parent_uuid,
-                model=getattr(getattr(llm, "api_service", None), "model", None),
-            )
-            llm.publish_cursor(logged_uuid, turn_serial)
-        except Exception:
-            logger.warning("could not log an interrupted voice reply", exc_info=True)
-        return {"recorded": True}
-
-    # === Resume (phase 4.5 step 7) ===
 
     async def resume_conversation(self, session_id: str) -> dict[str, Any]:
         async with self._conversation_ownership("resume") as (acp, uses_acp, mark_changed):
@@ -5061,6 +5084,8 @@ class LocalStateService(StateService):
             raise ValueError("branch_index must be an integer")
         if branch_index < 0:
             raise ValueError("branch_index must be non-negative")
+        if bool(getattr(self._llm_service, "is_processing", False)):
+            raise ValueError("Cannot branch while a conversation turn is running.")
 
         async with self._conversation_ownership("branch") as (
             acp,
@@ -5164,11 +5189,7 @@ class LocalStateService(StateService):
             conv_mgr.current_session_id = new_session_id
             raw_messages = getattr(conv_mgr, "messages", None) or []
 
-            if conv_logger is not None and hasattr(conv_logger, "reset_session"):
-                conv_logger.reset_session(new_session_id)
-
-            if api_service is not None and hasattr(api_service, "set_session_id"):
-                api_service.set_session_id(new_session_id)
+            self._move_history_to(new_session_id)
         except Exception as e:
             for name, value in previous_state.items():
                 if hasattr(conv_mgr, name):
@@ -5188,42 +5209,16 @@ class LocalStateService(StateService):
                 raise
             raise ValueError(f"failed to name branch session: {e}") from e
 
+        from kollabor_ai.conversation_manager import saved_row_to_live_message
         from kollabor_ai.response_channels import turn_display_texts
-        from kollabor_events.data_models import ConversationMessage
 
         loaded_messages: list[Any] = []
         display_messages: list[dict[str, Any]] = []
         raw_messages = [msg for msg in raw_messages if isinstance(msg, dict)]
         for msg, shown in zip(raw_messages, turn_display_texts(raw_messages)):
-            role = str(msg.get("role", "user"))
-            content = deepcopy(msg.get("content") or "")
-            metadata = deepcopy(msg.get("metadata") or {})
-            if msg.get("tool_uses") and not metadata.get("tool_calls") and not metadata.get("xml_tool_calls"):
-                metadata["xml_tool_calls"] = [
-                    {
-                        "id": tool.get("id"),
-                        "name": tool.get("name"),
-                        "input": deepcopy(tool.get("input", {})),
-                    }
-                    for tool in msg["tool_uses"]
-                    if isinstance(tool, dict)
-                ]
-            timestamp = msg.get("timestamp")
-            if isinstance(timestamp, str):
-                try:
-                    timestamp = datetime.fromisoformat(timestamp)
-                except ValueError:
-                    timestamp = None
-            timestamp_args = {"timestamp": timestamp} if isinstance(timestamp, datetime) else {}
-            loaded_messages.append(
-                ConversationMessage(
-                    role=role,
-                    content=content,
-                    metadata=metadata,
-                    thinking=msg.get("thinking"),
-                    **timestamp_args,
-                )
-            )
+            message = saved_row_to_live_message(msg)
+            loaded_messages.append(message)
+            role, content, metadata = message.role, message.content, message.metadata
             if role in ("user", "assistant") and shown != "" and not metadata.get("tool_output_batch"):
                 visible = content if shown is None else shown
                 display_messages.append({"role": role, "content": visible})
@@ -5239,6 +5234,11 @@ class LocalStateService(StateService):
                 "branch: conversation_history is not mutable; direct assignment loses list identity"
             )
             llm.conversation_history = loaded_messages
+
+        if loaded_messages and loaded_messages[0].metadata.get("system_initialization"):
+            rebuild = getattr(llm, "rebuild_system_prompt", None)
+            if callable(rebuild):
+                rebuild()
 
         if hasattr(llm, "session_stats"):
             try:
@@ -5345,60 +5345,20 @@ class LocalStateService(StateService):
 
             new_session_id = generate_session_name()
             conv_mgr.current_session_id = new_session_id
-
-            conv_logger = getattr(conv_mgr, "conversation_logger", None) or getattr(
-                llm, "conversation_logger", None
-            )
-            if conv_logger is not None and hasattr(conv_logger, "reset_session"):
-                conv_logger.reset_session(new_session_id)
-
-            api_service = getattr(llm, "api_service", None) or getattr(
-                llm, "api_communication_service", None
-            )
-            if api_service is not None and hasattr(api_service, "set_session_id"):
-                api_service.set_session_id(new_session_id)
+            self._move_history_to(new_session_id)
         except Exception as e:
             raise ValueError(f"failed to name resumed session: {e}") from e
 
-        # Convert raw dicts to ConversationMessage objects.
-        try:
-            from kollabor_events.data_models import ConversationMessage
-        except Exception as e:
-            raise ValueError(f"ConversationMessage import failed: {e}")
-
+        from kollabor_ai.conversation_manager import saved_row_to_live_message
         from kollabor_ai.response_channels import turn_display_texts
 
         loaded_messages: list[Any] = []
         display_messages: list[dict[str, Any]] = []
         raw_messages = [msg for msg in raw_messages if isinstance(msg, dict)]
         for msg, shown in zip(raw_messages, turn_display_texts(raw_messages)):
-            role = str(msg.get("role", "user"))
-            content = deepcopy(msg.get("content") or "")
-            metadata = deepcopy(msg.get("metadata") or {})
-            if msg.get("tool_uses") and not metadata.get("tool_calls") and not metadata.get("xml_tool_calls"):
-                # JSONL loads text-only model history. Keep its logged calls
-                # for cards without fabricating provider-native tool calls.
-                metadata["xml_tool_calls"] = [
-                    {"id": tool.get("id"), "name": tool.get("name"),
-                     "input": deepcopy(tool.get("input", {}))}
-                    for tool in msg["tool_uses"] if isinstance(tool, dict)
-                ]
-            timestamp = msg.get("timestamp")
-            if isinstance(timestamp, str):
-                try:
-                    timestamp = datetime.fromisoformat(timestamp)
-                except ValueError:
-                    timestamp = None
-            timestamp_args = {"timestamp": timestamp} if isinstance(timestamp, datetime) else {}
-            loaded_messages.append(
-                ConversationMessage(
-                    role=role,
-                    content=content,
-                    metadata=metadata,
-                    thinking=msg.get("thinking"),
-                    **timestamp_args,
-                )
-            )
+            message = saved_row_to_live_message(msg)
+            loaded_messages.append(message)
+            role, content, metadata = message.role, message.content, message.metadata
             if role in ("user", "assistant") and shown != "" and not metadata.get("tool_output_batch"):
                 visible = content if shown is None else shown
                 display_messages.append({"role": role, "content": visible})
@@ -5416,6 +5376,11 @@ class LocalStateService(StateService):
                 "resume: conversation_history is not a mutable list; direct assignment (list identity lost)"
             )
             llm.conversation_history = loaded_messages  # type: ignore[misc]
+
+        if loaded_messages and loaded_messages[0].metadata.get("system_initialization"):
+            rebuild = getattr(llm, "rebuild_system_prompt", None)
+            if callable(rebuild):
+                rebuild()
 
         # Update session_stats so widgets reading it see the new count.
         if hasattr(llm, "session_stats"):

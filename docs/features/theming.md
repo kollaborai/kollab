@@ -238,7 +238,10 @@ Plugins can contribute to three status areas:
 | B | Top-center | LLM provider, model |
 | C | Top-right | Tool status, thinking indicator |
 
-Status items are simple strings with optional color codes.
+Status items are simple strings with optional color codes. Script widgets refresh at
+their configured interval or in response to their configured events. Their scheduler
+waits while idle or while the status display is paused, and refreshes overdue widgets
+when the display resumes. A failed timed refresh is retried at its next interval.
 
 ## Color Fallback
 

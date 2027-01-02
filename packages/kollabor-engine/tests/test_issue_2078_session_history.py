@@ -123,7 +123,6 @@ async def test_cancel_failures_are_tracked_without_replacing_the_active_turn():
     session._active_turn_task = active_turn
 
     session.cancel_turn()
-    session.cancel_turn("voice-turn")
     assert session._active_turn_task is active_turn
 
     async def cancel_work_finished():

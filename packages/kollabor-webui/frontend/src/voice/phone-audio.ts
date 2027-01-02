@@ -11,7 +11,10 @@
 //   synchronously inside start() before any network await
 
 import type { CallPacket, PhoneTransport } from "../phonelink/phone-transport";
+import { microphoneWish, onMicrophonePick } from "./device-microphone";
+import { loudness } from "./microphone";
 import workletSource from "./phone-audio-worklet.js?raw";
+import workletFile from "./phone-audio-worklet.js?url";
 
 export const MIC_RATE = 16_000;
 export const OUT_RATE = 24_000;
@@ -82,6 +85,21 @@ export function phoneCallTransport(t: Pick<PhoneTransport, "callPacket">): Phone
   };
 }
 
+// The policy of the web UI and of the store app refuses blob: scripts, so there the worklet is a file
+// (scripts/build-store.mjs ships the store's). The page that PhoneLink serves has no files beside it, and takes a blob.
+const WORKLET_FILE = __KOLLAB_STORE_BUILD__ ? "/dist/phonelink/app/phone-audio-worklet.js"
+  : import.meta.env.MODE === "phone-app" ? undefined : workletFile;
+
+/** Load the worklet that hears and plays. */
+export async function addPhoneWorklet(ctx: AudioContext, url = WORKLET_FILE): Promise<void> {
+  const own = url ?? URL.createObjectURL(new Blob([workletSource], { type: "text/javascript" }));
+  try {
+    await ctx.audioWorklet.addModule(own);
+  } finally {
+    if (!url) URL.revokeObjectURL(own);
+  }
+}
+
 /**
  * Linear-interpolation resampler with continuous phase across pushes; the
  * fractional read position carries over so no drift accumulates.
@@ -97,19 +115,21 @@ export function createResampler(fromRate: number, toRate: number) {
       merged.set(buf);
       merged.set(input, buf.length);
       buf = merged;
-      const out: number[] = [];
+      const capacity = Math.max(0, Math.ceil((buf.length - 1 - pos) / step) + 1);
+      const out = new Float32Array(capacity);
+      let written = 0;
       // Interpolate while both pos and pos+1 are valid indices.
       while (Math.floor(pos) + 1 < buf.length) {
         const i = Math.floor(pos);
         const frac = pos - i;
-        out.push(buf[i] + (buf[i + 1] - buf[i]) * frac);
+        out[written++] = buf[i] + (buf[i + 1] - buf[i]) * frac;
         pos += step;
       }
       // Keep exactly the one sample pos points at (if any) for next push.
       const keepFrom = Math.min(Math.floor(pos), buf.length);
       buf = buf.slice(keepFrom);
       pos -= keepFrom;
-      return Float32Array.from(out);
+      return out.subarray(0, written);
     },
     get pending(): number {
       return buf.length;
@@ -118,7 +138,7 @@ export function createResampler(fromRate: number, toRate: number) {
 }
 
 /** Float32 [-1,1] -> PCM16 little-endian bytes, clamped and rounded. */
-export function packPcm16le(samples: Float32Array): Uint8Array {
+export function packPcm16le(samples: Float32Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(samples.length * 2);
   const view = new DataView(out.buffer);
   for (let i = 0; i < samples.length; i++) {
@@ -150,22 +170,26 @@ export function unpackPcm16le(bytes: Uint8Array): Float32Array {
 
 /** Emits exact 3200-sample mic frames, carrying the remainder across pushes. */
 export function createFrameAssembler() {
-  let rest = new Float32Array(0);
+  const rest = new Float32Array(MIC_SAMPLES);
+  let length = 0;
   return {
     push(samples: Float32Array): Uint8Array[] {
-      const all = new Float32Array(rest.length + samples.length);
-      all.set(rest);
-      all.set(samples, rest.length);
       const frames: Uint8Array[] = [];
       let off = 0;
-      for (; off + MIC_SAMPLES <= all.length; off += MIC_SAMPLES) {
-        frames.push(packPcm16le(all.subarray(off, off + MIC_SAMPLES)));
+      while (off < samples.length) {
+        const count = Math.min(MIC_SAMPLES - length, samples.length - off);
+        rest.set(samples.subarray(off, off + count), length);
+        length += count;
+        off += count;
+        if (length === MIC_SAMPLES) {
+          frames.push(packPcm16le(rest));
+          length = 0;
+        }
       }
-      rest = all.slice(off);
       return frames;
     },
     get remainder(): number {
-      return rest.length;
+      return length;
     },
   };
 }
@@ -226,7 +250,7 @@ export interface PhoneAudioDeps {
   transport: PhoneCallTransport;
   /** Reject before requesting the microphone when the phone loader lacks call support. */
   checkAvailable?: () => void;
-  /** Defaults to the Vite-emitted worklet URL; tests inject a stub module. */
+  /** Tests inject a stub module. */
   workletUrl?: string;
   audioContextFactory?: () => AudioContext;
   workletNodeFactory?: (ctx: AudioContext) => AudioWorkletNode;
@@ -239,6 +263,8 @@ export interface PhoneAudio {
   setMuted(muted: boolean): Promise<void>;
   stop(): Promise<void>;
   onError(cb: (error: Error) => void): void;
+  /** How loud the person is right now, 0 to 1. */
+  readonly level: number;
   /** Cumulative response-audio bytes the bounded play queue dropped. */
   readonly droppedBytes: number;
   /** Response-audio bytes currently buffered for playback. */
@@ -265,7 +291,8 @@ const MAX_MEDIA_IN_FLIGHT = 3;
 
 export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
   const transport = deps.transport;
-  let workletBlobUrl: string | null = null;
+  const getUserMedia = (audio: MediaTrackConstraints) =>
+    (deps.getUserMedia ?? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices))({ audio });
   const errorCbs: ((e: Error) => void)[] = [];
   let ctx: AudioContext | null = null;
   let stream: MediaStream | null = null;
@@ -307,7 +334,9 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
   let playPending: { id: number; phase: string; resolve: () => void; reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout> } | null = null;
   let muteTimer: ReturnType<typeof setInterval> | null = null;
+  let leavePick = () => {};
   let micFramesDropped = 0;
+  let level = 0;
 
   const fail = (e: Error) => {
     for (const cb of errorCbs) {
@@ -470,6 +499,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
     if (msg.type !== "mic" || !msg.pcm) return;
     if (muted) return;
     const chunk = new Float32Array(msg.pcm);
+    level = Math.max(loudness(chunk), level * 0.98); // a chunk is 3 ms: fall slowly, or the glow flickers
     const resampled =
       ctx.sampleRate === MIC_RATE ? chunk : micResampler.push(chunk);
     for (const frame of assembler.push(resampled)) {
@@ -482,7 +512,33 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
     pumpMic();
   };
 
+  /** Open the picked microphone in place of the one that is open now. False: a stop, a mute or another pick came first. */
+  const openMicrophone = async (): Promise<boolean> => {
+    const activeEpoch = epoch;
+    const revision = ++muteRevision;
+    const next = await getUserMedia(microphoneWish());
+    const drop = (media: MediaStream | null) => media?.getTracks().forEach((track) => track.stop());
+    if (activeEpoch !== epoch || revision !== muteRevision || !callId || !ctx || !node) {
+      drop(next);
+      return false;
+    }
+    try {
+      const nextSource = ctx.createMediaStreamSource(next);
+      node.port.postMessage({ type: "reset_mic" });
+      nextSource.connect(node);
+      source?.disconnect();
+      drop(stream);
+      source = nextSource;
+      stream = next;
+    } catch (error) {
+      drop(next);
+      throw error;
+    }
+    return true;
+  };
+
   const unwindLocal = (): void => {
+    leavePick();
     if (muteTimer) clearInterval(muteTimer);
     muteTimer = null;
     pendingMic = [];
@@ -497,6 +553,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
     }
     queuedSamples = 0;
     pendingSamples = 0;
+    level = 0;
     if (node) {
       node.port.onmessage = null;
       node.onprocessorerror = null;
@@ -521,13 +578,8 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       deps.checkAvailable?.();
       ctx = deps.audioContextFactory ? deps.audioContextFactory() : new AudioContext();
       void ctx.resume().catch(() => undefined);
-      const gUM =
-        deps.getUserMedia ??
-        navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       const preparingEpoch = epoch;
-      micPromise = gUM({
-        audio: { echoCancellation: true, noiseSuppression: true },
-      }).then((media) => {
+      micPromise = getUserMedia(microphoneWish()).then((media) => {
         if (preparingEpoch !== epoch) {
           for (const track of media.getTracks()) track.stop();
           throw new Error("Voice start was cancelled.");
@@ -549,9 +601,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       let opened = false;
       try {
         const activeCtx = ctx!;
-        const url = deps.workletUrl ?? (workletBlobUrl = URL.createObjectURL(new Blob([workletSource], { type: "text/javascript" })));
-        await activeCtx.audioWorklet.addModule(url);
-        if (workletBlobUrl) { URL.revokeObjectURL(workletBlobUrl); workletBlobUrl = null; }
+        await addPhoneWorklet(activeCtx, deps.workletUrl);
         if (startingEpoch !== epoch) throw new Error("Voice start was cancelled.");
         node = deps.workletNodeFactory
           ? deps.workletNodeFactory(activeCtx)
@@ -596,6 +646,9 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
         nextCommitN = 0;
         mediaWindow.clear();
         readyResponses.clear();
+        leavePick = onMicrophonePick(() => {
+          if (!muted) void openMicrophone().catch(() => undefined); // the one that is open goes on
+        });
         pumpMic(); // frames captured while call_open was pending already have FIFO bounds
       } catch (e) {
         // A confirmed call must close even if its rates or local start fail.
@@ -606,7 +659,6 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
         epoch++;
         callId = null;
         unwindLocal();
-        if (workletBlobUrl) { URL.revokeObjectURL(workletBlobUrl); workletBlobUrl = null; }
         micPromise = null;
         if (opened) await transport.callClose({ op: "call_close", id }).catch(() => undefined);
         const err = e instanceof Error ? e : new Error(String(e));
@@ -617,9 +669,8 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
 
     async setMuted(nextMuted) {
       if (muted === nextMuted || !callId || !ctx || !node) return;
-      const activeEpoch = epoch;
-      const revision = ++muteRevision;
       if (nextMuted) {
+        muteRevision++;
         muted = true;
         const unsent = [...mediaWindow.entries()].filter(([, request]) => !request.sent);
         if (unsent.length) {
@@ -636,6 +687,7 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
         muteBarrier = awaitingResponses.length ? new Set(awaitingResponses) : null;
       }
       pendingMic = [];
+      node.port.postMessage({ type: "reset_mic" });
       assembler = createFrameAssembler();
       micResampler = createResampler(ctx.sampleRate, MIC_RATE);
       const activeSource = source;
@@ -654,27 +706,12 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
         return;
       }
 
-      const nextStream = await (deps.getUserMedia ?? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices))({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      if (activeEpoch !== epoch || revision !== muteRevision || !callId || !ctx || !node) {
-        for (const track of nextStream.getTracks()) track.stop();
-        return;
-      }
-      try {
-        const nextSource = ctx.createMediaStreamSource(nextStream);
-        nextSource.connect(node);
-        stream = nextStream;
-        source = nextSource;
-        if (muteTimer) clearInterval(muteTimer);
-        muteTimer = null;
-        muted = false;
-        for (const request of mediaWindow.values()) {
-          if (!request.inFlight) sendTick(request);
-        }
-      } catch (error) {
-        for (const track of nextStream.getTracks()) track.stop();
-        throw error;
+      if (!(await openMicrophone())) return;
+      if (muteTimer) clearInterval(muteTimer);
+      muteTimer = null;
+      muted = false;
+      for (const request of mediaWindow.values()) {
+        if (!request.inFlight) sendTick(request);
       }
     },
 
@@ -693,7 +730,6 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       // Flush queued audio: on stop we close rather than play stale speech.
       if (node) node.port.postMessage({ type: "flush" });
       unwindLocal();
-      if (workletBlobUrl) { URL.revokeObjectURL(workletBlobUrl); workletBlobUrl = null; }
       micPromise = null;
       const id = callId;
       callId = null;
@@ -711,6 +747,9 @@ export function createPhoneAudio(deps: PhoneAudioDeps): PhoneAudio {
       errorCbs.push(cb);
     },
 
+    get level() {
+      return level;
+    },
     get droppedBytes() {
       return dropped + remoteDropped;
     },

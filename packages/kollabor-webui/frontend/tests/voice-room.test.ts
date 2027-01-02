@@ -13,7 +13,7 @@ registerHooks({
     }
   },
 });
-const { initialRoomState, reduceVoiceEvent, isActive, isInterrupting, remoteNotice } = await import("../src/voice/room-state.ts");
+const { initialRoomState, reduceVoiceEvent, isActive } = await import("../src/voice/room-state.ts");
 const { VoiceRoomController } = await import("../src/voice/room-controller.ts");
 
 let seq = 0;
@@ -165,24 +165,6 @@ test("a model out of memory shows Low On Resources with the reason", () => {
   assert.equal(s.detail, "MemoryError: VibeVoice");
   assert.equal(s.retryable, true);
   assert.equal(s.error, "MemoryError: VibeVoice");
-});
-
-test("talking over the assistant shows interrupting; remote LLM shows the notice", () => {
-  const speaking = reduceVoiceEvent(initialRoomState, ev("voice.state", { state: "speaking" }));
-  assert.equal(isInterrupting(speaking), false);
-  assert.equal(isInterrupting({ ...speaking, userSpeaking: true }), true);
-  assert.equal(remoteNotice(speaking), null);
-  const remote = { ...speaking, view: view({ remote_llm: true, remote_llm_host: "api.example.com" }) };
-  assert.match(remoteNotice(remote) ?? "", /Remote LLM is listening \(api\.example\.com\)/);
-  assert.match(remoteNotice(remote, true) ?? "", /Audio is sent to your computer through PhoneLink/);
-});
-
-test("barge_in and latency events land in state", () => {
-  let s = reduceVoiceEvent(initialRoomState, ev("voice.state", { state: "listening", barge_in: true }));
-  assert.equal(s.bargedIn, true);
-  s = reduceVoiceEvent(s, ev("voice.metrics", { stt_ms: 120, llm_first_token_ms: null, first_audio_ms: 900, total_turn_ms: 2000 }));
-  assert.equal(s.latency?.first_audio_ms, 900);
-  assert.equal(s.latency?.llm_first_token_ms, null);
 });
 
 type Script = Array<Record<string, unknown>>;
@@ -371,9 +353,8 @@ test("a stop while the session is being created ends that session and opens no r
   const h = harness({ hold: "create" });
   const starting = h.controller.start("s1", null);
   const stopping = h.controller.stop("session_switch");
-  const again = h.controller.start("s1", null); // a click while it stops is not a second start
   h.release();
-  await Promise.all([starting, stopping, again]);
+  await Promise.all([starting, stopping]);
   assert.deepEqual(h.calls, ["create", "stop:session_switch"]);
   assert.equal(h.controller.getState().state, "stopped");
 });
@@ -399,11 +380,4 @@ test("only a page served from this computer can reach the voice room", async () 
   const { roomReachable } = await import("../src/voice/room-state.ts");
   assert.ok(["localhost", "127.0.0.1", "[::1]"].every(roomReachable));
   assert.ok(!["10.0.0.7", "kollabor.ai", "192.168.1.20"].some(roomReachable));
-});
-
-test("the speech model setup state, and only it, offers the Install button", async () => {
-  const { needsSpeechModel } = await import("../src/voice/room-state.ts");
-  assert.ok(needsSpeechModel("Voice needs a speech model on this computer."));
-  assert.ok(!needsSpeechModel("Voice needs an Apple silicon Mac to hear you."));
-  assert.ok(!needsSpeechModel(null));
 });

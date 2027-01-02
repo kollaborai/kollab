@@ -180,14 +180,12 @@ def provider_removal_prompt(
 
 def default_max_tokens(model: str) -> int:
     info = model_registry_info(model)
-    value = info.get("default_output") or info.get("max_output")
-    if isinstance(value, int) and value > 0:
-        # The registry value is a model hint/ceiling. Kollab's provider config
-        # intentionally reserves 16K by default so a large output allowance
-        # does not consume the context budget on every turn. Users can still
-        # enter the registry ceiling explicitly for long generation.
-        return min(value, 16384)
-    return 16384
+    # The registry values are a model hint and its ceiling. Kollab's provider config
+    # intentionally reserves 16K by default so a large output allowance
+    # does not consume the context budget on every turn. Users can still
+    # enter the registry ceiling explicitly for long generation.
+    limits = (info.get("default_output"), info.get("max_output"), 16384)
+    return min(value for value in limits if isinstance(value, int) and value > 0)
 
 
 def suggest_name(model: str, existing: set, style: str) -> str:

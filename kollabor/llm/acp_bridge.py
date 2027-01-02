@@ -6,14 +6,14 @@ import contextlib
 import hashlib
 import inspect
 import json
+import logging
 import os
 import re
 import secrets
-import shlex
 import shutil
 import signal
 import socket
-import subprocess
+import subprocess  # noqa: F401 - retained for existing resolution fixtures
 import sys
 import time
 from dataclasses import dataclass, field
@@ -34,9 +34,13 @@ from acp.schema import (
 
 from kollabor.version import __version__
 
+from . import executable_resolution
 from .acp_state import ACPBinding
+from .acp_v2 import V2Connection
 from .adapter_cli import installed_cli_env
 from .node_runtime import find_node
+
+logger = logging.getLogger(__name__)
 
 _ACP_OWNER_TOKEN_ENV = "KOLLAB_ACP_OWNER_TOKEN"
 
@@ -56,10 +60,12 @@ class ACPError(RuntimeError):
         code: int | None = None,
         error_class: str | None = None,
         cause: str | None = None,
+        adapter: str | None = None,
     ):
         super().__init__(message)
         self.code = code
         self.error_class = error_class
+        self.adapter = adapter
         # Safe cause floor: the original exception's TYPE NAME only, never
         # its message (#720 — the same floor as StructuredErrorInfo.cause).
         self.cause = cause
@@ -87,10 +93,12 @@ class ACPProfile:
     BUILTIN_PROFILES: ClassVar[dict[str, dict[str, Any]]] = {
         "claude-code": {
             "command": ["claude-agent-acp"],
-            "managed_dir": "claude-0.89.0",
+            "managed_dir": "claude-0.119.2",
+            # Existing device-local installs may still only have this adapter.
+            "previous_managed_dirs": ("claude-0.89.0",),
             "install": (
-                "npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.89.0 --no-save "
-                "@agentclientprotocol/claude-agent-acp@0.89.0"
+                "npm install --prefix ~/.local/share/kollab/acp-adapters/claude-0.119.2 --no-save "
+                "@agentclientprotocol/claude-agent-acp@0.119.2"
             ),
         },
         "codex-cli": {
@@ -103,6 +111,17 @@ class ACPProfile:
                 "@agentclientprotocol/codex-acp@2.5.0"
             ),
         },
+    }
+    # Releases that may take over a session saved by a previous managed pin.
+    _RESUMABLE_ADAPTERS: ClassVar[dict[str, tuple[tuple[str, str], ...]]] = {
+        "claude-code": (
+            ("@agentclientprotocol/claude-agent-acp", "0.89.0"),
+            ("@agentclientprotocol/claude-agent-acp", "0.119.2"),
+        ),
+        "codex-cli": (
+            ("@agentclientprotocol/codex-acp", "2.1.1"),
+            ("@agentclientprotocol/codex-acp", "2.5.0"),
+        ),
     }
     _PROVIDER_KEYS: ClassVar[frozenset[str]] = frozenset({
         "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY",
@@ -177,15 +196,7 @@ class ACPProfile:
         return path
 
     def _login_shell_path(self) -> str:
-        shell = os.environ.get("SHELL") or "/bin/sh"
-        try:
-            result = subprocess.run(
-                [shell, "-lc", f"command -v {shlex.quote(self.command[0])}"],
-                check=False, capture_output=True, text=True, timeout=3,
-            )
-            return result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
-        except (OSError, subprocess.SubprocessError):
-            return ""
+        return executable_resolution.which(self.command[0])
 
     @staticmethod
     def _is_executable_file(path: str) -> bool:
@@ -217,8 +228,8 @@ class ACPProfile:
     def _retargets_previous_binding(
         self, binding: ACPBinding, cwd: str, command: tuple[str, ...]
     ) -> bool:
-        """Identify an old managed Codex binding whose executable changed."""
-        if (self._builtin_name() != "codex-cli" or binding.profile != self.name
+        """Identify an old managed binding whose executable changed."""
+        if (binding.profile != self.name
                 or binding.workspace != os.path.realpath(cwd)
                 or not binding.command or not command):
             return False
@@ -235,26 +246,52 @@ class ACPProfile:
     def _matches_managed_upgrade(
         self, binding: ACPBinding, cwd: str, command: tuple[str, ...]
     ) -> bool:
-        """Allow only identified Codex adapters to try the old session."""
+        """Allow only identified adapters to try the old session."""
         return (self._retargets_previous_binding(binding, cwd, command)
                 and binding.command[1:] == command[1:]
-                and _adapter_package_identity(command[0]) in {
-                    ("@agentclientprotocol/codex-acp", "2.1.1"),
-                    ("@agentclientprotocol/codex-acp", "2.5.0"),
-                })
+                and _adapter_package_identity(command[0]) in
+                self._RESUMABLE_ADAPTERS.get(self._builtin_name(), ()))
 
-    def resolve(
-        self, *, persist_cache: bool = True
-    ) -> tuple[tuple[str, ...], dict[str, str], str]:
-        """Resolve the executable and environment, optionally without writing local state."""
-        cache_path = self._cache_path(create_parent=persist_cache)
-        cache: dict[str, Any] = {}
+    def can_launch(self) -> bool:
+        """Whether ``resolve`` finds the program, its Node and the folder. It runs no harness.
+
+        Every list of providers asks this, and the login shell can take seconds. With Node here any program will do,
+        so the usual places are enough. Without it, the one that ``resolve`` takes has to be known.
+        """
+        folder = self.cwd or self.workspace
+        if folder and not Path(folder).expanduser().is_dir():
+            return False
+        node, usual = find_node(), (shutil.which(self.command[0]) or "", self._managed_adapter_path())
+        if node and any(map(self._is_executable_file, usual)):
+            return True
+        program = self._find_program(self._read_cache())
+        return bool(program) and (not self._needs_node(program) or bool(node or self._find_node()))
+
+    @staticmethod
+    def _needs_node(executable: str) -> bool:
+        """Whether the program is a script that Node runs."""
         try:
-            cache = json.loads(cache_path.read_text())
+            with Path(executable).open("rb") as executable_file:
+                first_line = executable_file.readline(4096).decode(errors="ignore")
+        except OSError:
+            return False
+        return first_line.startswith("#!") and "env node" in first_line
+
+    def _find_node(self) -> str:
+        """The login shell's Node, else one that Kollab finds: with nvm the shell can name a function."""
+        node = self._login_shell_node()
+        return node if self._is_executable_file(node) else find_node()
+
+    def _read_cache(self) -> dict[str, Any]:
+        """The programs that earlier starts found, by profile name."""
+        try:
+            cache = json.loads(self._cache_path(create_parent=False).read_text())
         except (OSError, ValueError):
-            pass
-        if not isinstance(cache, dict):
-            cache = {}
+            return {}
+        return cache if isinstance(cache, dict) else {}
+
+    def _find_program(self, cache: dict[str, Any]) -> str:
+        """The program that a start runs, or "" when it is in none of the places."""
         cached = cache.get(self.name)
         executable = str(cached.get("path", "")) if isinstance(cached, dict) else ""
         cached_command = cached.get("command") if isinstance(cached, dict) else None
@@ -271,6 +308,15 @@ class ACPProfile:
             path for path in previous_managed
             if path.lower().endswith(".cmd") == _on_windows()
         )
+        # A managed fallback selected while the interactive PATH was pending
+        # must not hide the user's shell-selected adapter after it arrives.
+        if (cached_command == self.command[0] and preferred_managed and executable
+                and os.path.normcase(os.path.abspath(executable))
+                == os.path.normcase(os.path.abspath(preferred_managed))
+                and executable_resolution.capture_complete()):
+            shell_choice = self._login_shell_path()
+            if self._is_executable_file(shell_choice):
+                executable = shell_choice
         # A cached path to the formerly managed pin is not an explicit custom
         # command. Adopt the new pin when present, but honor a shell/PATH
         # selection first. Paths cached outside our managed directory stay put.
@@ -304,27 +350,35 @@ class ACPProfile:
                     ),
                     "",
                 )
+        return executable
+
+    def resolve(
+        self, *, persist_cache: bool = True
+    ) -> tuple[tuple[str, ...], dict[str, str], str]:
+        """Resolve the executable and environment, optionally without writing local state."""
+        cache_path = self._cache_path(create_parent=persist_cache)
+        cache = self._read_cache()
+        executable = self._find_program(cache)
         if not executable:
-            raise ACPError(f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}")
+            adapter = self.builtin_key("", self.command)
+            install = self.BUILTIN_PROFILES.get(adapter, {}).get("install")
+            raise ACPError(
+                f"ACP adapter executable not found: {self.command[0]}. {self.install_guidance}",
+                error_class="adapter_not_found" if install else None,
+                adapter=adapter if install else None,
+            )
         executable = os.path.abspath(executable)
         cwd = str(Path(self.cwd or self.workspace or os.getcwd()).expanduser().resolve())
         if not Path(cwd).is_dir():
             raise ACPError(f"ACP working directory does not exist: {cwd}")
         resolved_dir = os.path.dirname(executable)
         node_path = ""
-        try:
-            with Path(executable).open("rb") as executable_file:
-                first_line = executable_file.readline(4096).decode(errors="ignore")
-            if first_line.startswith("#!") and "env node" in first_line:
-                node_path = self._login_shell_node() or find_node()
-                node_file = Path(node_path)
-                if not node_path or not node_file.is_file() or not os.access(node_file, os.X_OK):
-                    raise ACPError(
-                        f"Node executable for ACP adapter is unavailable: {node_path or 'node'}. "
-                        f"{self.install_guidance}"
-                    )
-        except (OSError, IndexError):
-            pass
+        if self._needs_node(executable):
+            node_path = self._find_node()
+            if not node_path:
+                raise ACPError(
+                    f"Node executable for ACP adapter is unavailable: node. {self.install_guidance}"
+                )
         cache[self.name] = {
             "command": self.command[0],
             "path": executable,
@@ -339,7 +393,7 @@ class ACPProfile:
         path_prefix = [resolved_dir]
         if node_path:
             path_prefix.append(os.path.dirname(node_path))
-        original_path = os.environ.get("PATH", "")
+        original_path = executable_resolution.search_path()
         safe_env = {
             key: value for key, value in os.environ.items()
             if key not in self._PROVIDER_KEYS or key in self.pass_env
@@ -348,20 +402,19 @@ class ACPProfile:
         safe_env["PATH"] = os.pathsep.join(path_prefix + ([original_path] if original_path else []))
         if node_path:
             safe_env.setdefault("ACP_NODE", node_path)
-        for key, value in installed_cli_env(executable).items():
+        cli_env = installed_cli_env(executable)
+        marker = Path(executable).parent.parent.parent / ".kollab-cli-required"
+        if marker.is_file() and not cli_env:
+            raise ACPError(
+                "The installed CLI is missing or out of date. Install the full adapter and try again.",
+                error_class="cli_missing", adapter=self.builtin_key("", self.command),
+            )
+        for key, value in cli_env.items():
             safe_env.setdefault(key, value)
         return (executable, *self.command[1:]), safe_env, cwd
 
     def _login_shell_node(self) -> str:
-        shell = os.environ.get("SHELL") or "/bin/sh"
-        try:
-            result = subprocess.run(
-                [shell, "-lc", "command -v node"],
-                check=False, capture_output=True, text=True, timeout=3,
-            )
-            return result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
-        except (OSError, subprocess.SubprocessError):
-            return ""
+        return executable_resolution.which("node")
 
     def sdk_mcp_servers(self) -> list[Any]:
         servers = []
@@ -389,6 +442,7 @@ class ACPPermissionRequest:
     options: tuple[dict[str, Any], ...]
     kind: str = ""
     display: dict[str, Any] | None = None
+    audit: dict[str, str] = field(default_factory=dict, compare=False)
 
 
 class ACPPermissionBridge:
@@ -413,6 +467,8 @@ class ACPPermissionBridge:
                 pending.set_result(None)
 
     async def request(self, request: ACPPermissionRequest) -> str | None:
+        audit = getattr(request, "audit", {})
+        audit["path"] = "cancelled"
         if self._cancelled or request.session_id != self._session_id or request.generation != self._generation:
             return None
         offered: dict[str, dict[str, Any]] = {}
@@ -425,9 +481,14 @@ class ACPPermissionBridge:
                     "allow_once", "reject_once", "allow_always", "reject_always",
                 }
             ):
+                audit["path"] = "refused-malformed"
                 return None
             offered[option_id] = option
-        if not offered or self._decide is None:
+        if not offered:
+            audit["path"] = "refused-malformed"
+            return None
+        if self._decide is None:
+            audit["path"] = "no-callback"
             return None
         decision = asyncio.get_running_loop().create_future()
         self._pending.add(decision)
@@ -447,8 +508,11 @@ class ACPPermissionBridge:
                 # A timeout selects the first offered one-shot rejection.
                 # Without one, the owning runner cancels the turn.
                 selected = reject_once[0] if reject_once else None
+                audit["path"] = "timeout"
             else:
                 selected = decision.result() if decision in done else task.result()
+                if decision in done:
+                    audit["path"] = "cancelled"
         except (asyncio.CancelledError, Exception):
             if task is not None:
                 task.cancel()
@@ -459,6 +523,7 @@ class ACPPermissionBridge:
             if task is not None and not task.done():
                 task.cancel()
         if self._cancelled or request.session_id != self._session_id or request.generation != self._generation:
+            audit["path"] = "cancelled"
             return None
         if not isinstance(selected, str) or selected not in offered:
             return None
@@ -496,6 +561,10 @@ class _ACPQueueHandoffBatch:
     active_admission: ACPAdmission | None
     active_task: asyncio.Task[ACPResult] | None
     reserved_slots: int
+    prioritize: bool = True
+    steering_active: bool = False
+    accepted_request_ids: list[str] = field(default_factory=list)
+    pending_steering_request_id: str | None = None
     inserted: list[ACPAdmission] = field(default_factory=list)
     in_doubt: bool = False
     closed: bool = False
@@ -640,6 +709,7 @@ def _known_prompt_usage(executable: str) -> bool:
     return _adapter_package_identity(executable) in {
         ("@agentclientprotocol/codex-acp", "2.5.0"),
         ("@agentclientprotocol/claude-agent-acp", "0.89.0"),
+        ("@agentclientprotocol/claude-agent-acp", "0.119.2"),
     }
 
 
@@ -760,6 +830,7 @@ class ACPRunner:
         self.permission_bridge = permission_bridge or ACPPermissionBridge()
         self.update_callback = update_callback
         self.lifecycle_callback = lifecycle_callback
+        self.before_prompt: Callable[[], Awaitable[None]] | None = None
         self.remember_options = remember_options
         self.operation_timeout = operation_timeout
         self.startup_timeout = startup_timeout
@@ -800,6 +871,7 @@ class ACPRunner:
         self.session_modes: dict[str, Any] = {}
         self.session_mode: str | None = None
         self.session_mode_callback: Callable[["ACPRunner"], Awaitable[None]] | None = None
+        self.session_mode_lock = asyncio.Lock()
         self._connection: Any = None
         self._process: Any = None
         self._group_anchor: socket.socket | None = None
@@ -823,6 +895,7 @@ class ACPRunner:
         self.state = "stopped"
         self.capabilities: dict[str, Any] = {}
         self.initialize_metadata: dict[str, Any] = {}
+        self.protocol_version: int | None = None
         # ACP session configuration options advertised by the harness. Keep
         # the wire-shaped dictionaries so callers can render and validate
         # options without coupling UI code to the ACP schema classes.
@@ -904,38 +977,10 @@ class ACPRunner:
         self.config_options = self._wire_config_options(result)
         return self.advertised_config_options()
 
-    async def _start_process(self) -> str:
-        identity = self._worker_identity
-
-        def check_identity() -> None:
-            if identity is not self._worker_identity:
-                raise asyncio.CancelledError
-
-        self._recover_session_processes()
-        if self._live_owned_processes() or self._owned_process_group_exists():
-            raise ACPError("previous ACP process group still requires cleanup")
-        self._owned_processes.clear()
-        self._checked_process_owner_markers.clear()
-        self.state = "starting"
-        if self.lifecycle_callback is not None:
-            await self.lifecycle_callback("starting", self)
-        check_identity()
-        command, env, cwd = self.profile.resolve(
-            persist_cache=getattr(self, "persist_profile_resolution", True)
-        )
-        self.resolved_command = tuple(command)
-        self._prompt_usage_supported = _known_prompt_usage(command[0])
-        self.workspace = cwd
-        binding = self._resume_binding
-        managed_upgrade = bool(binding and self.profile._matches_managed_upgrade(binding, cwd, tuple(command)))
-        if (binding is not None and not managed_upgrade
-                and self.profile._retargets_previous_binding(binding, cwd, tuple(command))):
-            # Do not execute an unidentified replacement merely to discover
-            # whether an existing managed session could be resumed.
-            raise ACPError(
-                "The selected Codex adapter could not be identified for this saved session. "
-                "The existing binding was kept; select the previous adapter or start a new session."
-            )
+    async def _launch_adapter(
+        self, command: list[str], env: dict[str, str], cwd: str, check_identity: Callable[[], None]
+    ) -> None:
+        """Start one adapter process under this runner's ownership."""
         self._process_username = psutil.Process(os.getpid()).username()
         owner_token = secrets.token_urlsafe(32)
         self._process_owner_token = owner_token
@@ -1026,22 +1071,112 @@ class ACPRunner:
         self._refresh_process_tree()
         self._process_tracker = asyncio.create_task(self._track_process_tree())
         self._stderr_task = asyncio.create_task(self._drain_stderr())
+
+    def _startup_wait(self) -> float:
+        return (
+            getattr(self, "startup_timeout", None)
+            or getattr(self, "operation_timeout", None)
+            or 30
+        )
+
+    async def _negotiate(
+        self, command: list[str], env: dict[str, str], cwd: str, check_identity: Callable[[], None]
+    ) -> None:
+        """Offer ACP v2; restart on v1 only when the adapter answers with 1.
+
+        Runs before any session or prompt. A timeout, refusal or malformed
+        answer is an error, never a reason to downgrade.
+        """
+        await self._launch_adapter(command, env, cwd, check_identity)
+        answers: list[Any] = []
+
+        def observe(event: Any) -> None:
+            if "method" not in event.message:
+                answers.append(event.message.get("result"))
+
+        connection = V2Connection(self, self._process.stdin, self._process.stdout, observers=[observe])
+        self._connection = connection
+        try:
+            handshake = await asyncio.wait_for(
+                connection.initialize("kollab", __version__), timeout=self._startup_wait()
+            )
+        except (asyncio.TimeoutError, acp.RequestError):
+            raise
+        except Exception as exc:
+            answer = answers[0] if answers else None
+            version = answer.get("protocolVersion") if isinstance(answer, dict) else None
+            if type(version) is not int or version != 1:
+                raise ACPError(
+                    f"{self.profile.name}: ACP protocol negotiation failed ({type(exc).__name__})"
+                ) from exc
+        else:
+            check_identity()
+            self.protocol_version = 2
+            self.capabilities = handshake["capabilities"]
+            self.initialize_metadata = handshake["meta"]
+            return
+        check_identity()
+        # Close and reap the v2 attempt before a fresh process speaks v1.
+        await self._terminate_process()
+        check_identity()
+        await self._launch_adapter(command, env, cwd, check_identity)
         self._connection = acp.connect_to_agent(self._client, self._process.stdin, self._process.stdout)
         initialized = await asyncio.wait_for(
             self._connection.initialize(
                 protocol_version=1, client_info=Implementation(name="kollab", version=__version__)
-            ), timeout=(
-                getattr(self, "startup_timeout", None)
-                or getattr(self, "operation_timeout", None)
-                or 30
-            ),
+            ), timeout=self._startup_wait(),
         )
         check_identity()
         wire = initialized.model_dump(by_alias=True) if hasattr(initialized, "model_dump") else {}
         if int(wire.get("protocolVersion", 1)) != 1:
-            raise ACPError("adapter did not negotiate ACP protocol version 1")
+            raise ACPError(f"{self.profile.name}: ACP protocol negotiation failed")
+        self.protocol_version = 1
         self.capabilities = dict(wire.get("agentCapabilities") or {})
         self.initialize_metadata = dict(wire.get("_meta") or {})
+
+    @property
+    def protocol_status(self) -> str:
+        """The version this process negotiated, never a guess."""
+        return {2: "ACP protocol: v2", 1: "ACP protocol: v1 (transition)"}.get(
+            self.protocol_version, "ACP protocol: unknown"
+        )
+
+    async def _start_process(self) -> str:
+        identity = self._worker_identity
+
+        def check_identity() -> None:
+            if identity is not self._worker_identity:
+                raise asyncio.CancelledError
+
+        self._recover_session_processes()
+        if self._live_owned_processes() or self._owned_process_group_exists():
+            raise ACPError("previous ACP process group still requires cleanup")
+        self._owned_processes.clear()
+        self._checked_process_owner_markers.clear()
+        self.state = "starting"
+        if self.lifecycle_callback is not None:
+            await self.lifecycle_callback("starting", self)
+        check_identity()
+        command, env, cwd = self.profile.resolve(
+            persist_cache=getattr(self, "persist_profile_resolution", True)
+        )
+        self.resolved_command = tuple(command)
+        self._prompt_usage_supported = _known_prompt_usage(command[0])
+        self.workspace = cwd
+        binding = self._resume_binding
+        managed_upgrade = bool(binding and self.profile._matches_managed_upgrade(binding, cwd, tuple(command)))
+        if (binding is not None and not managed_upgrade
+                and self.profile._retargets_previous_binding(binding, cwd, tuple(command))):
+            # Do not execute an unidentified replacement merely to discover
+            # whether an existing managed session could be resumed.
+            raise ACPError(
+                "The selected adapter could not be identified for this saved session. "
+                "The existing binding was kept; select the previous adapter or start a new session."
+            )
+        self.protocol_version = None
+        self.capabilities = {}
+        self.initialize_metadata = {}
+        await self._negotiate(command, env, cwd, check_identity)
         self.state = "opening"
         self.config_options = []
         self.available_commands = []
@@ -1078,7 +1213,7 @@ class ACPRunner:
                     result = loaded
                     self.resume_mode = "loaded"
                 elif managed_upgrade:
-                    raise ACPError("the updated Codex adapter does not offer session resume or load")
+                    raise ACPError("the updated adapter does not offer session resume or load")
             except BaseException as exc:
                 if identity is not self._worker_identity:
                     raise asyncio.CancelledError from exc
@@ -1089,7 +1224,7 @@ class ACPRunner:
                     if not isinstance(exc, Exception):
                         raise
                     raise ACPError(
-                        "The updated Codex adapter could not resume the saved session. "
+                        "The updated adapter could not resume the saved session. "
                         "The existing binding was kept; select the previous adapter or start a new session."
                     ) from exc
                 if not isinstance(exc, Exception):
@@ -1433,7 +1568,9 @@ class ACPRunner:
         origin: dict[str, Any] | None = None,
         images: tuple[dict[str, str], ...] = (),
         queue_handoff_batch: object | None = None,
+        first: bool = False,
     ) -> ACPAdmission:
+        """Queue a prompt. ``first``: it finishes a turn that was cut, so it goes in front, also into a full queue."""
         # While the harness restarts (after a failed or cancelled prompt) its
         # connection is briefly gone; a request then waits in the queue like one
         # admitted before the failure, and the worker settles it.
@@ -1455,8 +1592,9 @@ class ACPRunner:
                 or batch.in_doubt
                 or batch.session_id != self.session_id
                 or batch.generation != self.generation
-                or len(batch.inserted) >= len(batch.request_ids)
-                or request_id != batch.request_ids[len(batch.inserted)]
+                or batch.pending_steering_request_id is not None
+                or len(batch.accepted_request_ids) >= len(batch.request_ids)
+                or request_id != batch.request_ids[len(batch.accepted_request_ids)]
                 or batch.reserved_slots <= 0
             ):
                 raise ACPError("invalid forced queue batch", error_class="queue_batch")
@@ -1474,31 +1612,46 @@ class ACPRunner:
         admission = ACPAdmission(
             request_id, source, thread_id, generation, turn_id, text, future, dict(origin or {}), images
         )
-        try:
-            self._queue.put_nowait(admission)
-        except asyncio.QueueFull as exc:
-            raise ACPError(
-                "ACP prompt queue is full", error_class="queue_full",
-                cause=type(exc).__name__,
-            ) from exc
+        if first:
+            self._queue._queue.appendleft(admission)
+            self._queue._unfinished_tasks += 1
+            self._queue._finished.clear()
+            self._queue._wakeup_next(self._queue._getters)
+        else:
+            try:
+                self._queue.put_nowait(admission)
+            except asyncio.QueueFull as exc:
+                raise ACPError(
+                    "ACP prompt queue is full", error_class="queue_full",
+                    cause=type(exc).__name__,
+                ) from exc
         self._queue_changed.set()
         if batch is not None and queue_handoff_batch is batch:
-            # Put the whole accepted prefix ahead of every older queued ACP
-            # admission while the runner's dequeue gate is still held.
-            tail = self._queue._queue.pop()
-            self._queue._queue.insert(len(batch.inserted), tail)
+            if batch.prioritize:
+                # Put the whole accepted prefix ahead of every older queued ACP
+                # admission while the runner's dequeue gate is still held.
+                tail = self._queue._queue.pop()
+                self._queue._queue.insert(len(batch.inserted), tail)
             batch.inserted.append(admission)
+            batch.accepted_request_ids.append(request_id)
             batch.reserved_slots -= 1
         self._next_turn_id = turn_id
         return admission
 
     async def begin_queue_handoff_batch(
-        self, request_ids: tuple[str, ...]
+        self,
+        request_ids: tuple[str, ...],
+        *,
+        prioritize: bool = True,
+        allow_steering: bool = True,
     ) -> object | None:
-        """Reserve capacity, stop the active owner and hold dequeue.
+        """Reserve capacity and hold dequeue for one claimed queue prefix.
 
-        Per-input Send Now uses this same gate with a one-item request tuple.
+        Send Now uses a priority prefix. Ordinary WebUI inputs keep their FIFO
+        placement and may steer the active owner when the adapter supports it.
         """
+        if not isinstance(prioritize, bool) or not isinstance(allow_steering, bool):
+            return None
         async with self._queue_gate_lock:
             if (
                 not isinstance(request_ids, tuple)
@@ -1527,6 +1680,9 @@ class ACPRunner:
             if active_task is not None and active_task.done():
                 active_task = None
             active_admission = self._active_context if active_task is not None else None
+            steering_active = bool(
+                active_task is not None and allow_steering and self.supports_steering
+            )
             token = _ACPQueueHandoffBatch(
                 owner=self,
                 request_ids=request_ids,
@@ -1535,100 +1691,217 @@ class ACPRunner:
                 active_admission=active_admission,
                 active_task=active_task,
                 reserved_slots=len(request_ids),
+                prioritize=prioritize,
+                steering_active=steering_active,
             )
             self._queue_handoff_batch = token
             self._queue_release.clear()
             self._dequeue_waiting_for_input.clear()
-        cancellation_attempted = False
-        try:
-            if active_task is not None and not active_task.done():
-                if not self.prepare_cancel(
-                    expected_session_id=token.session_id,
-                    expected_generation=token.generation,
-                ):
-                    # The active task may have completed between the snapshot
-                    # and this call. It is safe to proceed only if that exact
-                    # owner has settled and no successor could have dequeued.
+
+        if active_task is not None:
+            if steering_active:
+                if active_task.done() or self._active_rpc_task is not active_task:
                     await self._active_done.wait()
                     if self._active_context is not None:
                         self._abort_queue_handoff_batch(token)
                         return None
-                else:
-                    cancellation_attempted = True
-                    await self.cancel(
-                        expected_session_id=token.session_id,
-                        expected_generation=token.generation,
-                    )
-                    await self._active_done.wait()
-                if (
-                    not active_task.done()
-                    or not self._active_done.is_set()
-                    or self._active_context is not None
-                    or active_task is not token.active_task
-                ):
-                    token.in_doubt = cancellation_attempted
-                    if token.in_doubt:
-                        raise ACPError(
-                            "ACP queue handoff cancellation did not settle its owner",
-                            error_class="queue_batch_in_doubt",
-                        )
-                    self._abort_queue_handoff_batch(token)
-                    return None
+                    token.active_admission = None
+                    token.active_task = None
+                    token.steering_active = False
+                    token.generation = self.generation
+            else:
                 try:
-                    active_task.result()
-                except BaseException as exc:
-                    if cancellation_attempted:
-                        token.in_doubt = True
-                        raise ACPError(
-                            "ACP queue handoff cancellation outcome is uncertain",
-                            error_class="queue_batch_in_doubt",
-                            cause=type(exc).__name__,
-                        ) from exc
+                    stopped = await self.stop_queue_handoff_active(token)
+                except asyncio.CancelledError:
+                    self.mark_queue_handoff_in_doubt(token)
+                    raise
+                except ACPError:
+                    raise
+                except Exception as exc:
+                    token.in_doubt = True
+                    raise ACPError(
+                        "ACP queue handoff cancellation outcome is uncertain",
+                        error_class="queue_batch_in_doubt",
+                        cause=type(exc).__name__,
+                    ) from exc
+                if not stopped:
                     self._abort_queue_handoff_batch(token)
                     return None
-                if (
-                    self.session_id != token.session_id
-                    or self._active_rpc_task is not None
-                    or self._active_context is not None
-                    or self._restarting
-                    or self._restart_before_next
-                    or self._closing
-                ):
-                    token.in_doubt = cancellation_attempted
-                    if token.in_doubt:
-                        raise ACPError(
-                            "ACP queue handoff owner changed before admission",
-                            error_class="queue_batch_in_doubt",
-                        )
-                    self._abort_queue_handoff_batch(token)
-                    return None
-                token.generation = self.generation
 
+        if (
+            self._queue_handoff_batch is not token
+            or token.closed
+            or self.session_id != token.session_id
+            or (not token.steering_active and self._active_rpc_task is not None)
+        ):
+            self._abort_queue_handoff_batch(token)
+            return None
+        return token
+
+    def prepare_queue_handoff_steering(
+        self, token: object, request_id: str
+    ) -> ACPAdmission | None:
+        """Reserve the next batch slot against the exact active ACP owner."""
+        batch = self._queue_handoff_batch
+        if batch is not None and token is batch:
+            self._refresh_queue_handoff_owner(batch)
+        if (
+            batch is None
+            or token is not batch
+            or batch.owner is not self
+            or batch.closed
+            or batch.in_doubt
+            or not batch.steering_active
+            or batch.pending_steering_request_id is not None
+            or batch.inserted
+            or batch.session_id != self.session_id
+            or batch.generation != self.generation
+            or batch.active_admission is None
+            or batch.active_task is None
+            or batch.active_task.done()
+            or self._active_rpc_task is not batch.active_task
+            or self._active_context is not batch.active_admission
+            or batch.reserved_slots <= 0
+            or len(batch.accepted_request_ids) >= len(batch.request_ids)
+            or request_id != batch.request_ids[len(batch.accepted_request_ids)]
+        ):
+            return None
+        batch.pending_steering_request_id = request_id
+        return batch.active_admission
+
+    def settle_queue_handoff_steering(
+        self, token: object, request_id: str, *, accepted: bool
+    ) -> bool:
+        """Settle a confirmed steer or release its reservation for fallback."""
+        batch = self._queue_handoff_batch
+        if (
+            batch is None
+            or token is not batch
+            or batch.owner is not self
+            or batch.closed
+            or batch.in_doubt
+            or batch.pending_steering_request_id != request_id
+            or not isinstance(accepted, bool)
+        ):
+            return False
+        if accepted:
             if (
-                self._queue_handoff_batch is not token
-                or token.closed
-                or self.session_id != token.session_id
+                not batch.steering_active
+                or batch.active_admission is None
+                or batch.active_task is None
+                or batch.active_task.done()
+                or self._active_rpc_task is not batch.active_task
+                or self._active_context is not batch.active_admission
+                or batch.generation != self.generation
+            ):
+                return False
+            batch.accepted_request_ids.append(request_id)
+            batch.reserved_slots -= 1
+        batch.pending_steering_request_id = None
+        return True
+
+    async def stop_queue_handoff_active(self, token: object) -> bool:
+        """Stop only the owner captured by this held batch, as the Stop button does."""
+        batch = self._queue_handoff_batch
+        if (
+            batch is None
+            or token is not batch
+            or batch.owner is not self
+            or batch.closed
+            or batch.in_doubt
+            or batch.pending_steering_request_id is not None
+            or batch.session_id != self.session_id
+        ):
+            return False
+        active_task = batch.active_task
+        if active_task is None:
+            batch.steering_active = False
+            return self._active_rpc_task is None and self._active_context is None
+        if active_task.done():
+            await self._active_done.wait()
+            if self._active_context is not None or self._active_rpc_task is not None:
+                return False
+            batch.active_admission = None
+            batch.active_task = None
+            batch.steering_active = False
+            batch.generation = self.generation
+            return True
+        if (
+            self._active_rpc_task is not active_task
+            or self._active_context is not batch.active_admission
+        ):
+            return False
+
+        cancellation_attempted = False
+        try:
+            if not self.prepare_cancel(
+                expected_session_id=batch.session_id,
+                expected_generation=batch.generation,
+            ):
+                await self._active_done.wait()
+            else:
+                cancellation_attempted = True
+                await self.cancel(
+                    expected_session_id=batch.session_id,
+                    expected_generation=batch.generation,
+                )
+                await self._active_done.wait()
+            if (
+                not active_task.done()
+                or not self._active_done.is_set()
+                or self._active_context is not None
                 or self._active_rpc_task is not None
             ):
-                self._abort_queue_handoff_batch(token)
-                return None
-            return token
+                if cancellation_attempted:
+                    batch.in_doubt = True
+                    raise ACPError(
+                        "ACP queue handoff cancellation did not settle its owner",
+                        error_class="queue_batch_in_doubt",
+                    )
+                return False
+            try:
+                active_task.result()
+            except BaseException as exc:
+                if cancellation_attempted:
+                    batch.in_doubt = True
+                    raise ACPError(
+                        "ACP queue handoff cancellation outcome is uncertain",
+                        error_class="queue_batch_in_doubt",
+                        cause=type(exc).__name__,
+                    ) from exc
+                return False
+            if (
+                self.session_id != batch.session_id
+                or self._restarting
+                or self._closing
+            ):
+                if cancellation_attempted:
+                    batch.in_doubt = True
+                    raise ACPError(
+                        "ACP queue handoff owner changed before admission",
+                        error_class="queue_batch_in_doubt",
+                    )
+                return False
+            batch.generation = self.generation
+            batch.active_admission = None
+            batch.active_task = None
+            batch.steering_active = False
+            return True
         except asyncio.CancelledError:
             if cancellation_attempted:
-                token.in_doubt = True
-            else:
-                self._abort_queue_handoff_batch(token)
+                batch.in_doubt = True
+            raise
+        except ACPError:
             raise
         except Exception as exc:
             if cancellation_attempted:
-                token.in_doubt = True
+                batch.in_doubt = True
                 raise ACPError(
                     "ACP queue handoff cancellation outcome is uncertain",
                     error_class="queue_batch_in_doubt",
                     cause=type(exc).__name__,
                 ) from exc
-            self._abort_queue_handoff_batch(token)
-            return None
+            return False
 
     def finish_queue_handoff_batch(
         self,
@@ -1645,16 +1918,31 @@ class ACPRunner:
             or batch.owner is not self
             or batch.closed
             or batch.session_id != self.session_id
-            or batch.generation != self.generation
             or type(accepted_count) is not int
             or accepted_count < 0
             or not isinstance(uncertain, bool)
         ):
             return False
+        if uncertain and not batch.prioritize:
+            # A plain send never stopped the active turn, so only its own item
+            # is in doubt. Later turns must not wait for it.
+            batch.reserved_slots = 0
+            batch.closed = True
+            self._queue_handoff_batch = None
+            self._queue_release.set()
+            self._queue_changed.set()
+            return True
+        self._refresh_queue_handoff_owner(batch)
+        if batch.generation != self.generation:
+            return False
         if uncertain:
             batch.in_doubt = True
             return False
-        if batch.in_doubt or accepted_count != len(batch.inserted):
+        if (
+            batch.in_doubt
+            or batch.pending_steering_request_id is not None
+            or accepted_count != len(batch.accepted_request_ids)
+        ):
             return False
         batch.reserved_slots = 0
         batch.closed = True
@@ -1668,6 +1956,8 @@ class ACPRunner:
     ) -> bool:
         """Prove this runner still owns the next slot of the exact batch."""
         batch = self._queue_handoff_batch
+        if batch is not None and token is batch:
+            self._refresh_queue_handoff_owner(batch)
         return bool(
             batch is not None
             and token is batch
@@ -1677,12 +1967,28 @@ class ACPRunner:
             and batch.session_id == self.session_id
             and batch.generation == self.generation
             and batch.reserved_slots > 0
-            and len(batch.inserted) < len(batch.request_ids)
+            and batch.pending_steering_request_id is None
+            and len(batch.accepted_request_ids) < len(batch.request_ids)
             and (
                 request_id is None
-                or request_id == batch.request_ids[len(batch.inserted)]
+                or request_id == batch.request_ids[len(batch.accepted_request_ids)]
             )
         )
+
+    def _refresh_queue_handoff_owner(self, batch: _ACPQueueHandoffBatch) -> None:
+        """Move a naturally completed active owner to its next queue boundary."""
+        if (
+            batch.steering_active
+            and batch.pending_steering_request_id is None
+            and batch.active_task is not None
+            and batch.active_task.done()
+            and self._active_context is None
+            and self._active_rpc_task is None
+        ):
+            batch.active_admission = None
+            batch.active_task = None
+            batch.steering_active = False
+            batch.generation = self.generation
 
     def mark_queue_handoff_in_doubt(self, token: object) -> bool:
         batch = self._queue_handoff_batch
@@ -1706,12 +2012,15 @@ class ACPRunner:
             or not batch.inserted
             or batch.inserted[-1] is not admission
             or self._active_context is admission
+            or not batch.accepted_request_ids
+            or batch.accepted_request_ids[-1] != admission.request_id
         ):
             return False
         if not self.cancel_queued(admission.request_id, admission):
             batch.in_doubt = True
             return False
         batch.inserted.pop()
+        batch.accepted_request_ids.pop()
         batch.reserved_slots += 1
         self._queue_changed.set()
         return True
@@ -1720,6 +2029,8 @@ class ACPRunner:
         self, token: object, admission: ACPAdmission
     ) -> bool:
         batch = self._queue_handoff_batch
+        if batch is not None and token is batch:
+            self._refresh_queue_handoff_owner(batch)
         return bool(
             batch is not None
             and token is batch
@@ -1732,7 +2043,12 @@ class ACPRunner:
         )
 
     def _abort_queue_handoff_batch(self, token: _ACPQueueHandoffBatch) -> bool:
-        if self._queue_handoff_batch is not token or token.inserted:
+        if (
+            self._queue_handoff_batch is not token
+            or token.inserted
+            or token.accepted_request_ids
+            or token.pending_steering_request_id is not None
+        ):
             return False
         token.reserved_slots = 0
         token.closed = True
@@ -1750,6 +2066,8 @@ class ACPRunner:
             identity = self._worker_identity
         while identity is self._worker_identity:
             await self._queue_release.wait()
+            if self.before_prompt is not None:
+                await self.before_prompt()
             if identity is not self._worker_identity:
                 return
             waiting_for_input = False
@@ -1918,7 +2236,7 @@ class ACPRunner:
             await asyncio.sleep(0)
             if identity is not self._worker_identity:
                 raise asyncio.CancelledError
-            stop_reason = str(response.stopReason) if response else None
+            stop_reason = str(response.stopReason) if response and response.stopReason else None
             turn_usage = (_turn_usage_payload(getattr(response, "usage", None))
                           if self._prompt_usage_supported else None)
             answer = self._select_answer(self._updates)
@@ -1996,6 +2314,7 @@ class ACPRunner:
 
     @property
     def supports_steering(self) -> bool:
+        # The active connection's own initialize answer decides, on v1 and v2 alike.
         return bool((self.initialize_metadata.get("steering") or {}).get("supported"))
 
     @property
@@ -2129,6 +2448,10 @@ class ACPRunner:
             self.available_commands = [
                 dict(command) for command in payload.get("availableCommands") or [] if isinstance(command, dict)
             ]
+        if (kind == "current_mode_update" and self.session_id == session_id
+                and not self._replaying and payload.get("currentModeId")):
+            # The adapter switched by itself (between turns too); narrow from here.
+            self.session_mode = str(payload["currentModeId"])
         if self._replaying or session_id != self.session_id or self._active_generation != self.generation:
             return
         if (kind in {"agent_message_chunk", "agent_thought_chunk"}
@@ -2136,6 +2459,13 @@ class ACPRunner:
             # Prose flushed after the cancel was accepted was never shown
             # and is not part of the reply that stays. Tool and plan
             # updates still land: they are the state the turn stopped in.
+            return
+        if kind == "agent_message_replace":
+            message_id = str(payload.get("messageId"))
+            self._updates = [item for item in self._updates
+                             if item.get("kind") != "text" or item.get("message_id") != message_id]
+            self._updates.append({"kind": "text", "text": str(payload.get("text", "")),
+                                  "message_id": message_id})
             return
         if kind == "config_option_update":
             self.config_options = self._wire_config_options(payload)
@@ -2246,8 +2576,6 @@ class ACPRunner:
         return display
 
     async def _request_permission(self, session_id: str, tool_call: Any, options: list[Any]) -> Any:
-        if session_id != self.session_id or not self._active_generation:
-            return acp.RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
         generation = self._active_generation
         turn_id = self._active_turn_id
         active = getattr(self, "_active_context", None)
@@ -2285,6 +2613,21 @@ class ACPRunner:
             kind=str(raw_tool.get("kind") or "").lower(),
             display=display,
         )
+        started = time.monotonic()
+        decider_owner = getattr(getattr(self.permission_bridge, "_decide", None), "__self__", None)
+        manager = getattr(decider_owner, "permission_manager", None)
+        mode = getattr(getattr(manager, "approval_mode", None), "name", "unknown")
+        kinds = {"allow_once", "allow_always", "reject_once", "reject_always"}
+        option_kinds = ",".join(str(option.get("kind")) if option.get("kind") in kinds else "unknown"
+                                for option in option_data)
+        tool_kinds = {"read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"}
+        tool_kind = request.kind if request.kind in tool_kinds else "other"
+        logger.info("ACP permission arrived id=%s profile=%s kind=%s options=%s mode=%s",
+                    request.request_id, request.profile, tool_kind, option_kinds, mode)
+        if session_id != self.session_id or not generation:
+            logger.info("ACP permission settled id=%s path=cancelled option=none waited_ms=%d",
+                        request.request_id, int((time.monotonic() - started) * 1000))
+            return acp.RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
         self.state = "awaiting"
         if self.update_callback is not None:
             self.update_callback({
@@ -2310,6 +2653,19 @@ class ACPRunner:
         except (asyncio.CancelledError, Exception):
             selected = None
         if session_id != self.session_id or generation != self._active_generation or generation != self.generation:
+            selected = None
+            request.audit["path"] = "cancelled"
+            stale = True
+        else:
+            stale = False
+        chosen_kind = next(
+            (option["kind"] for option in option_data if selected is not None
+             and option.get("optionId") == selected and option.get("kind") in kinds), "none"
+        )
+        logger.info("ACP permission settled id=%s path=%s option=%s waited_ms=%d",
+                    request.request_id, request.audit.get("path", "person"), chosen_kind,
+                    int((time.monotonic() - started) * 1000))
+        if stale:
             return acp.RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
         if selected is None:
             self._schedule_permission_cancel(session_id, generation)
@@ -2639,6 +2995,11 @@ class ACPRunner:
             if worker is not None:
                 try:
                     await asyncio.wait_for(asyncio.shield(worker), timeout=2)
+                except asyncio.CancelledError:
+                    # A turn that settled after close began ends its worker
+                    # by cancelling it; only our own cancellation propagates.
+                    if not worker.cancelled():
+                        raise
                 except asyncio.TimeoutError:
                     await self._terminate_process()
                     worker.cancel()

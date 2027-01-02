@@ -2,7 +2,8 @@
 
 The web UI's session panel has three views beside Chat, Trajectory and Gallery. The first three show for a chat that has a folder; the Gallery shows for every chat. An attached remote session gets its workspace from the remote daemon. While that fact is being read, the panel explains that Code Editor, Git and Terminal are unavailable; they appear after the remote daemon reports its working directory.
 
-- **Code Editor**: file tree, Monaco editor with tabs and split panes, quick open, search. Markdown preview links to workspace `.md` and `.mdx` files open those files in the editor.
+- **Code Editor**: file tree, Monaco editor with tabs and split panes, quick open, search. Markdown preview links to workspace `.md` and `.mdx` files open those files in the editor. A file an agent names in chat, as inline code or as a Markdown link, is a link that opens it here, at the line when the message gives one (`src/app.ts:42`). Only files that exist in the agent's folder are links.
+  The web UI security policy permits the editor’s background workers while retaining its script restrictions.
 - **Git**: status, stage, commit, branches, stash, log, diff. It sits beside the same editor panes.
 - **Terminal**: a real shell in the session's folder.
 - **Gallery**: the images sent to this agent and the tool outputs its work spilled to disk. See below.
@@ -10,7 +11,8 @@ The web UI's session panel has three views beside Chat, Trajectory and Gallery. 
 The daemon of the session serves all three. A session opened from another computer shows that computer's files, its git
 repository and its shell, the same ones its user gets. Design and wire contract: `docs/specs/floating-code-shell.md`.
 Terminal output is pushed over the attached daemon stream, so an idle terminal makes no polling RPCs. Engine terminal links
-are owned by the app lifecycle and end promptly when their request, session, or app closes.
+are owned by the app lifecycle and end promptly when their request, session, or app closes. On macOS, background
+process discovery runs at most once per second per terminal; closing a terminal checks more frequently while reaping jobs.
 Direct terminal WebSocket connections complete their handshake before the socket's auth message is checked.
 
 The Git and Code views stay mounted so open files and shells survive switching back to Chat, but their background Git
@@ -64,10 +66,10 @@ The views have on and off switches and limits. Defaults are safe and nothing is 
 | `terminal.idle_reap_minutes` | 10 | minutes a shell with no viewer lives; 0 = never |
 | `terminal.scrollback_kb` | 256 | output kept for a reconnecting viewer |
 | `files.max_file_kb` | 2048 | largest file the editor opens or saves |
-| `files.show_hidden` | false | list dot-files and the skipped folders (`node_modules`, `dist`, ...) in the tree; `.git` itself is never listed |
+| `files.show_hidden` | false | list dot-files and the skipped folders (`node_modules`, `dist`, ...) in the tree; `.git` is never listed and its contents cannot be opened, even through a symlink |
 | `files.search_max_files` | 20000 | files one search scans |
 | `files.extra_roots` | [] | extra absolute folders the editor may reach besides the daemon's folder (`~` is expanded; a relative entry is dropped) |
-| `files.follow_symlinks` | false | true: a symlink inside the folder is read and listed even if it points outside |
+| `files.follow_symlinks` | false | false: file reads and writes through symlinks are refused; true: symlinks are read and listed even if they point outside |
 | `git.allow_outside_workspace` | false | true: commit even when files outside the folder are staged |
 | `git.read_only` | false | true: git writes refused, reads work |
 
@@ -162,3 +164,5 @@ the same daemon would refuse the request again.
 ## Worktrees
 
 The Code and Git views list the agent computer's linked Git worktrees in the folder selector, which can also browse any readable folder on that computer. A single delivered assignment that names an available linked worktree opens it initially. When no unique assignment is available, the daemon's folder opens first. Selecting a folder changes the editor and Git view; terminal shells still start in the daemon's folder.
+
+On a phone, Git opens with the list of changes. A tap on a file or a commit opens it and closes the list; the button beside the word **Git** shows the list again. The buttons that stage and unstage a file always show on a touch screen.

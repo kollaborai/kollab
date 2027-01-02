@@ -16,7 +16,7 @@ Visual direction and review rules: [Web UI design guide](https://github.com/koll
 | `src/kollabor_webui/server.py` | FastAPI config endpoint, Vite assets, and SPA fallback |
 | `frontend/src/` | assistant-ui React/TypeScript source |
 | `frontend/dist/` | local Vite output served by source checkouts (ignored) |
-| `src/kollabor_webui/static/` | legacy static fallback and packaged assistant-ui output |
+| wheel: `kollabor_webui/static/assistant/` | packaged assistant-ui output |
 
 Frontend modules share one `EngineApi` instance, keeping the engine URL and
 rotating token in sync. Concurrent 401 responses share one configuration
@@ -26,8 +26,8 @@ The checked-in frontend source is the source of truth. `hatch_build.py` runs
 `npm ci` and `npm run build` into an isolated temporary directory, then
 force-includes those assets in a wheel under `kollabor_webui/static/assistant`.
 The output stays available until Hatch finishes packaging. Missing npm or a
-failed compilation fails the build; an old dist or legacy UI cannot silently
-substitute. Source distributions contain frontend source, the lockfile and the
+failed compilation fails the build; an old dist cannot silently substitute.
+Source distributions contain frontend source, the lockfile and the
 canonical changelog input, and compile only when their wheel is built. The
 monorepo keeps using `kollabor/updates/CHANGELOG.md`; Hatch includes that same
 file as `frontend/CHANGELOG.md` for standalone source builds. A source checkout

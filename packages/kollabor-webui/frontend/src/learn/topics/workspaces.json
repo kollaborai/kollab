@@ -133,6 +133,39 @@
           "action": "Open Hidden Agents and restore the row; hiding never deletes or stops the agent."
         }
       ]
+    },
+    {
+      "id": "open-a-file-from-chat",
+      "label": "Open a file an agent names",
+      "summary": "File names in an agent's messages are links to the Code Editor when the file is in the agent's folder.",
+      "entry": {
+        "ui": [
+          "Chat",
+          "File name in a message"
+        ]
+      },
+      "steps": [
+        {
+          "action": "Click an underlined file name in the agent's message."
+        },
+        {
+          "action": "Read or edit the file in the Code Editor. A name with a line number, such as src/app.ts:42, opens at that line."
+        },
+        {
+          "action": "Choose Chat in Session Controls to go back to the conversation."
+        }
+      ],
+      "success": "The Code Editor shows the file in its own tab.",
+      "recovery": [
+        {
+          "symptom": "A file name is not underlined",
+          "action": "The file is not in the agent's folder, or the short name fits more than one file. Ask the agent for the full path."
+        },
+        {
+          "symptom": "The editor says the file could not be opened",
+          "action": "The file was moved or deleted after the message. Ask the agent where it is now."
+        }
+      ]
     }
   ]
 }

@@ -1,6 +1,6 @@
 // Runs after `npm run build:store` through `npm run test:store-proof`.
 // The store app runs at /index.html, not at PhoneLink's address, under a policy that refuses blob: scripts.
-// This opens the packaged app there and uses every part that only the phone app has (#3334).
+// This opens the packaged app there and uses every part that only the phone app has (#3334, #3667).
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
@@ -115,6 +115,47 @@ try {
       await shot(page, "security");
     });
 
+    if (width === 390) {
+      await check(context, "390: cancelled Face ID keeps the phone lock on", async (page) => {
+        const settings = page.getByRole("button", { name: "Settings", exact: true }).first();
+        if (!(await settings.isVisible())) await page.getByRole("button", { name: "Toggle Sidebar" }).first().click();
+        await settings.click();
+        const dialog = page.getByRole("dialog", { name: "Settings" });
+        await dialog.waitFor();
+        await page.evaluate(() => {
+          window.__KOLLAB_BIOMETRIC_CALLS__ = [];
+          const internals = window.__TAURI_INTERNALS__ ?? {};
+          internals.invoke = async (command, args) => {
+            if (command === "plugin:biometric|status") return { isAvailable: true, biometryType: 2 };
+            if (command === "plugin:biometric|authenticate") {
+              window.__KOLLAB_BIOMETRIC_CALLS__.push({ command, args });
+              throw Object.assign(new Error("Authentication cancelled"), { code: "userCancel" });
+            }
+            return undefined;
+          };
+          window.__TAURI_INTERNALS__ = internals;
+          localStorage.setItem("kollab.phone.security.1", JSON.stringify({
+            requireAppUnlock: true,
+            requireCommandApproval: true,
+          }));
+        });
+        await dialog.getByRole("button", { name: "Security", exact: true }).click();
+        const appLock = dialog.getByRole("switch", { name: "Require Face ID", exact: true });
+        await appLock.waitFor();
+        assert.equal(await appLock.getAttribute("aria-checked"), "true", "the app lock starts enabled");
+        await appLock.tap();
+        const status = dialog.getByRole("status");
+        await status.waitFor();
+        assert.equal((await status.textContent())?.trim(), "Face ID is needed to turn this off.");
+        assert.equal(await appLock.getAttribute("aria-checked"), "true", "a cancelled prompt keeps the app lock enabled");
+        const prompts = await page.evaluate(() => window.__KOLLAB_BIOMETRIC_CALLS__);
+        assert.equal(prompts.length, 1, "the switch requested native authentication");
+        assert.equal(prompts[0].args.reason, "Turn off this protection");
+        assert.equal(prompts[0].args.allowDeviceCredential, true);
+        await shot(page, "cancelled-face-id");
+      });
+    }
+
     await check(context, `${width}: a paired phone can be unpaired from Settings`, async (page) => {
       // The loader sets this bridge when it pairs. The demo has no computer, so stand in for it.
       await page.evaluate(() => {
@@ -168,19 +209,19 @@ try {
     });
   });
   await check(context, "the microphone button sends this phone's sound to the computer", async (page) => {
-    await page.getByRole("button", { name: "Start voice mode" }).click();
+    await page.getByRole("button", { name: "Talk", exact: true }).click();
     await page.waitForFunction(
       () => window.__calls.some((call) => call.op === "call_tick" && call.micBytes === 6400), null,
     ).catch(async (error) => {
       const alert = await page.getByRole("alert").allInnerTexts();
       throw new Error(`calls ${JSON.stringify(await page.evaluate(() => window.__calls))}, on screen ${JSON.stringify(alert)}; ${error.message}`);
     });
-    const edges = await page.locator('[data-slot="aui_voice-room-state"]').evaluate((state) => ({
-      state: state.getBoundingClientRect().right,
-      bar: state.closest('[data-slot="aui_voice-room"]').getBoundingClientRect().right,
+    const edges = await page.getByRole("button", { name: "Mute", exact: true }).evaluate((mic) => ({
+      mic: mic.getBoundingClientRect().right,
+      box: mic.closest('[data-slot="aui_composer-shell"]').getBoundingClientRect().right,
     }));
     await page.screenshot({ path: path.join(screenshotDir, "store-is-phone-voice-390.png"), animations: "disabled" });
-    assert.ok(edges.state <= edges.bar, `the voice state runs past the message box: ${JSON.stringify(edges)}`);
+    assert.ok(edges.mic <= edges.box, `the microphone runs past the message box: ${JSON.stringify(edges)}`);
   });
   await context.close();
 } finally {

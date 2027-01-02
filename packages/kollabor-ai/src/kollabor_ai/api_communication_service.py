@@ -188,6 +188,8 @@ class APICommunicationService:
         self._provider_error: Optional[str] = (
             None  # Error message if provider init failed
         )
+        # A request was refused since a provider last worked: the chat has said that none is available.
+        self.refused_without_provider = False
         self._use_provider = True  # Always use provider system (no legacy fallback)
         self._initialized = False
 
@@ -635,6 +637,7 @@ class APICommunicationService:
             if callable(set_resolver):
                 set_resolver(self._media_resolver)
             self._configure_generated_image_store()
+            self.refused_without_provider = False
 
             logger.info(
                 f"Provider initialized: {provider.provider_name} (model={provider.model})"
@@ -795,7 +798,8 @@ class APICommunicationService:
             # Don't raise - we want cleanup to complete even if there are errors
 
     def _provider_unavailable_error(self) -> ProviderError:
-        """Build a safe, profile-specific error for a missing stream provider."""
+        """Build a safe, profile-specific error for a missing stream provider, and note that it was needed."""
+        self.refused_without_provider = True
         profile = getattr(self, "_profile", None)
         profile_name = getattr(profile, "name", None) or "active profile"
         provider = str(
@@ -854,6 +858,7 @@ class APICommunicationService:
         on_rate_limit=None,
         turn_id: Optional[str] = None,
         parent_turn_id: Optional[str] = None,
+        may_be_empty: bool = False,
         **provider_kwargs: Any,
     ) -> str:
         """Make API call to LLM with conversation history and robust error handling.
@@ -871,6 +876,8 @@ class APICommunicationService:
                 call records ``continuation_of=<parent_turn_id>`` so a
                 truncated-and-resumed response can be stitched back to the
                 turn that started it.
+            may_be_empty: The model may have nothing left to write: an empty
+                answer is taken as one, not retried as a failure.
             **provider_kwargs: Provider-native request options forwarded to
                 the provider call, for example ``effort``.
 
@@ -980,7 +987,16 @@ class APICommunicationService:
                     self._call_provider(messages, tools, provider_streaming_callback)
                 )
 
-                content = await self.current_request_task
+                try:
+                    content = await self.current_request_task
+                except EmptyResponseError as empty:
+                    if not may_be_empty or empty.error_code != "empty_response":
+                        raise
+                    # The provider gave up before it cleared what the answer before left
+                    # here: that one's tool calls would run again.
+                    self.last_tool_calls, self.last_thinking_content = [], None
+                    self.last_token_usage, self.last_stop_reason = {}, "stop"
+                    content = ""
                 self._notify_operation_observer(
                     "provider_response",
                     provider=provider_name,

@@ -167,6 +167,16 @@ export function edge(f: FaceFrame) {
   f.ctx.lineWidth = Math.max(1, f.box.s * 0.012);
 }
 
+/** Strokes the current path in a light `color` over a wider dark edge, so that it reads on a light and on a dark page. */
+export function edged(f: FaceFrame, color: string, width: number) {
+  edge(f);
+  f.ctx.lineWidth = width * 2.2;
+  f.ctx.stroke();
+  f.ctx.strokeStyle = color;
+  f.ctx.lineWidth = width;
+  f.ctx.stroke();
+}
+
 /** A round speech or thought bubble at (x, y) of radius r (in box units), white with the shared firm edge, and an optional tail toward (tx, ty). */
 export function bubble(f: FaceFrame, x: number, y: number, r: number, alpha = 1, tail?: [number, number]) {
   const { ctx } = f;

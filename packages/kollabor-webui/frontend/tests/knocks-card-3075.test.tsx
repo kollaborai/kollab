@@ -75,10 +75,12 @@ describe("Knocks card in the session panel (#3075)", () => {
     expect(html).toContain('data-full-text="Can we put Friday 3 PM on the calendar?"');
   });
 
-  it("shows only what the backend does: no per-contact trust choices yet", () => {
+  it("offers the three trust choices, and still not Agent Decides or Let In Once", () => {
     const t = text(render({ name: "contact", key: "cd".repeat(32) }));
-    expect(t).toContain("May Message");
-    expect(t).not.toMatch(/Always Allow|Agent Decides|Ask Me|Let In Once/);
+    expect(t).toContain("Who Sees Their Messages First");
+    expect(t).toContain("Always Allow");
+    expect(t).toContain("Ask Me");
+    expect(t).not.toMatch(/Agent Decides|Let In Once/);
   });
 
   it("opens Expect A Knock with its own field", () => {
@@ -102,13 +104,13 @@ describe("knock counts for one folder (#3075)", () => {
     ],
   };
   it("counts the folder's own network only", () => {
-    expect(knockCounts(network, "/work")).toEqual({ ringing: 1, missed: 2 });
+    expect(knockCounts(network, "/work")).toEqual({ ringing: 1, missed: 2, waiting: 0 });
     expect(knockCounts(network, "/none")).toBeNull();
   });
   it("shows the row for a networked folder with nothing waiting", () => {
     // The hub leaves the knock summary out when nothing rings or was missed; the address and Knock are still needed.
     const quiet: AgentNetwork = { device: "mac", remote: [], networks: [{ id: "a", name: "a", devices: [], folder: "/work" }] };
-    expect(knockCounts(quiet, "/work")).toEqual({ ringing: 0, missed: 0 });
+    expect(knockCounts(quiet, "/work")).toEqual({ ringing: 0, missed: 0, waiting: 0 });
   });
 });
 

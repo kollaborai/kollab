@@ -6,9 +6,12 @@ are reachable, usable, or tested. A passing browser suite proves only the paths
 and mocked or live boundaries it actually exercises.
 The workflow inventory also records every candidate emitted by the TSX scanner
 as an explicit manual gap until maintainers verify it and map it to a workflow.
-The inventory test compares candidate file locations with the scanner output, so
-adding, removing or moving a static control requires reviewing that audit. This
-does not discover controls created only at runtime.
+The inventory test compares candidate keys with the scanner output. Keys count
+each tag within its named component (or the file for candidates outside named
+components), so edits to different components do not share a counter. Adding,
+removing or renaming a static control requires reviewing that audit; moving one
+within its component leaves the keys unchanged. This does not discover controls
+created only at runtime.
 After changing a `.tsx` file, run `npm run inventory:workflow` from
 `packages/kollabor-webui/frontend` to rewrite the candidate list, and review its
 diff as that audit.

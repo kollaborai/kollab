@@ -22,5 +22,5 @@ describe("waitForFunction predicates (#2893)", () => {
       ),
     );
     expect(offenders).toEqual([]);
-  }, 30_000); // parses every browser test that calls waitForFunction; seconds under a loaded full run
+  });
 });

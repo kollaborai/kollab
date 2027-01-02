@@ -375,6 +375,8 @@ class ExistingIssueGh:
                 self.comment_posts.append(fields)
                 self.comments.append({"body": fields["body"]})
             return json.dumps({"id": len(self.comment_posts), **fields})
+        if path == "repos/owner/repo/issues/12/labels" and "--method" in args:
+            return json.dumps([])
         if path == "repos/owner/repo/issues/12" and "--method" in args:
             fields = dict(args[i + 1].split("=", 1) for i, value in enumerate(args[:-1]) if value == "-f")
             self.patches.append(fields)

@@ -66,7 +66,7 @@ describe("model picker marks (#2766)", () => {
     expect(railMark("Codex")?.getAttribute("src")).toBe(marks.codex);
     expect(rowMark("Codex")?.getAttribute("src")).toBe(marks.codex);
     expect(chipMark()?.getAttribute("src")).toBe(marks.codex);
-  }, 15_000);
+  });
 
   it("shows the Claude mark for a Profile named Claude Code", async () => {
     await open({ profile: "Claude Code", model: "sonnet", effort: "" });

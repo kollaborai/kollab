@@ -274,7 +274,8 @@ class EventDrivenRenderLoop:
                     trigger = RenderTrigger.TIMER
 
                 if trigger:
-                    # Execute render
+                    # Taken before drawing: a request that comes meanwhile stays for the next turn.
+                    self.force_render = False
                     try:
                         should_continue = await self.render_callback(
                             delta_time, trigger
@@ -298,14 +299,12 @@ class EventDrivenRenderLoop:
                         # Update last_render_time to NOW (after render completes)
                         # This ensures time_since_render is accurate for next iteration
                         last_render_time = _get_loop().time()
-                        self.force_render = False
                     except Exception as e:
                         logger.error(
                             f"{self.name} render callback failed: {e}", exc_info=True
                         )
                         # Don't exit on render errors, just log and continue
                         last_render_time = _get_loop().time()
-                        self.force_render = False
 
                 # Update frame time for delta calculation
                 last_frame_time = current_time

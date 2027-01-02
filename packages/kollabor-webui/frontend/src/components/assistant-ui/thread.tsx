@@ -30,6 +30,7 @@ import {
   ReasoningText,
   ReasoningTrigger,
 } from "@/components/assistant-ui/reasoning";
+import { OpenPanelContext, ProviderUnavailableNotice } from "@/components/assistant-ui/provider-unavailable";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import {
   ToolGroupContent,
@@ -37,7 +38,6 @@ import {
   ToolGroupTrigger,
 } from "@/components/assistant-ui/tool-group";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
-import { MENU_CARDS, MenuHoverCard } from "@/components/shell/MenuHoverCard";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { resolveMediaSegment, splitMediaSegments } from "@/components/media/media-tokens";
 import {
@@ -50,6 +50,7 @@ import { agentStatus, roleNameFromBundles } from "@/components/panels/panel-mode
 import { Button } from "@/components/ui/button";
 import { MetaballLoader } from "@/components/ui/metaball-loader";
 import { cn } from "@/lib/utils";
+import { beforeProviderUnavailable } from "@/provider-readiness";
 import {
   loadComposerAttachments,
   loadComposerDraft,
@@ -66,18 +67,17 @@ import {
 } from "@/composer-restore";
 import { useShallow } from "zustand/shallow";
 import type { ThreadUserMessagePart } from "@assistant-ui/core";
-import {
-  useVoiceMode,
-  type VoiceActivity,
-  type VoiceMode,
-} from "@/voice-mode";
-import { useRoomVoiceMode, useVoiceRoomLive, VoiceRoomBar } from "@/voice/voice-room";
+import { terminalMicrophone, useVoiceMode } from "@/voice-mode";
+import type { Microphone } from "@/voice/microphone";
+import { BUTTON_ARRIVES, ROUND_BUTTON, VoiceButtons, VoiceNoticeLine } from "@/voice/voice-buttons";
+import { useMicrophone, useVoiceRoomLive, VoiceNotice } from "@/voice/voice-room";
 import { usePendingPermissionCancellation } from "@/permission-cancellation";
 import { isBiometricApprovalRequiredError } from "@/phonelink/biometric";
-import { PermissionResponseContext, type PermissionArgs } from "@/components/PermissionTool";
+import { PermissionResponseContext, permissionSummary, type PermissionArgs } from "@/components/PermissionTool";
 import { imageAttachmentAdapter, toInputAttachments } from "@/image-attachment";
 import { useChatStore, WEB_INPUT_PREFIX, type ConnectionState } from "@/chat-store";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { touchFirst } from "@/utils/touch-first";
 import { isGoalText, newGoalReplyId } from "@/utils/goal-cancel";
 import { threadBanner, useOlderBanner } from "@/history-banner";
 import { newInputId, type ChatRow, type InputRequest } from "@/chat-stream";
@@ -117,10 +117,11 @@ import {
   type ImageMessagePartProps,
   type ToolCallMessagePartComponent,
   useAui,
+  useAuiEvent,
   useAuiState,
   TextMessagePartProvider,
 } from "@assistant-ui/react";
-import { ArrowCircleDownFilled, ArrowUpFilled, TickCircleFilled, CopyFilled, ImportFilled, Microphone2Filled, MoreFilled, StopCircleFilled } from "@aliimam/icons";
+import { ArrowCircleDownFilled, ArrowUpFilled, TickCircleFilled, CopyFilled, ImportFilled, MoreFilled } from "@aliimam/icons";
 import {
   createContext,
   useContext,
@@ -226,8 +227,6 @@ export type ThreadProps = {
   queuePanel?: ReactNode | undefined;
   /** A notice drawn just above the queue, such as a ringing knock (#3037). */
   composerNotice?: ReactNode | undefined;
-  /** A harness session takes no Send Now: it steers a message into its running turn. */
-  harness?: boolean | undefined;
 };
 
 
@@ -348,9 +347,6 @@ export function resolveSessionSkills(
   };
 }
 
-/** Whether the session takes Send Now. A harness session does not. */
-const SendNowAllowedContext = createContext(true);
-
 /**
  * The new-chat layout (a centered composer and the welcome) shows for an empty chat whose stream
  * is open. While the stream connects the rows are not known yet, so the chat keeps the docked
@@ -379,14 +375,13 @@ export const Thread: FC<ThreadProps> = ({
   draftKey,
   queuePanel,
   composerNotice,
-  harness = false,
 }) => {
   const store = useChatStore();
   const isEmpty = !store.awaitingSnapshot && isNewChatView(store.rows, store.connection);
 
   return (
-    <SendNowAllowedContext.Provider value={!harness}>
-      <ThreadComponentsContext.Provider value={components}>
+    <ThreadComponentsContext.Provider value={components}>
+      <OpenPanelContext.Provider value={onOpenPanel}>
         <ThreadRoot
           isEmpty={isEmpty}
           agents={agents}
@@ -400,8 +395,8 @@ export const Thread: FC<ThreadProps> = ({
           queuePanel={queuePanel}
           composerNotice={composerNotice}
         />
-      </ThreadComponentsContext.Provider>
-    </SendNowAllowedContext.Provider>
+      </OpenPanelContext.Provider>
+    </ThreadComponentsContext.Provider>
   );
 };
 
@@ -666,10 +661,11 @@ const Composer: FC<{
   draftKey: ThreadProps["draftKey"];
 }> = ({ leading: ComposerLeading, agents, commands, commandCatalogStatus, onRetryCommands, onOpenPanel, onOpenWelcome, attachmentsEnabled, draftKey }) => {
   const aui = useAui();
-  // The mic starts the LiveKit room in this browser; /voice (the computer
-  // running the agent listens) stays a typed command, and its status line shows.
+  // The mic starts the LiveKit room in this browser. Where the page cannot reach
+  // that room, or /voice listens already, it is a switch for /voice instead: then
+  // the computer running the agent listens.
   const terminalVoice = useVoiceMode();
-  const voice = useRoomVoiceMode() ?? terminalVoice;
+  const roomMicrophone = useMicrophone();
   const placeholder = useContext(ComposerPlaceholderContext);
   const isMobile = useIsMobile();
   // Text typed into a chat that is about to be swapped out would be lost, or
@@ -686,14 +682,14 @@ const Composer: FC<{
   const permissionStop = usePendingPermissionCancellation();
   const respondToPermission = useContext(PermissionResponseContext);
   const store = useChatStore();
-  const sendNowAllowed = useContext(SendNowAllowedContext);
-  // The store always exposes sendNow; only a harness session turns Send Now off.
-  const sendsNowAvailable = typeof store.sendNow === "function" && sendNowAllowed;
+  const sendsNowAvailable = typeof store.sendNow === "function";
   // The submit under way came from Cmd/Ctrl+Enter: the message goes at once.
   const submitSendsNow = useRef(false);
   const composerEmpty = useAuiState((s) => s.composer.isEmpty);
-  const slotMode = composerSlotMode(composerEmpty, store.running, voiceAvailable ? voice : null, Boolean(permissionStop));
   const isRunning = store.running;
+  const microphone = !voiceAvailable ? null
+    : roomMicrophone && !(terminalVoice.on && roomMicrophone.look === "off") ? roomMicrophone
+    : terminalMicrophone(terminalVoice, isRunning);
   const composerText = useAuiState((s) => s.composer.text);
   const composerRevisionKey = useAuiState((s) =>
     composerRevisionSignature(s.composer.text, s.composer.attachments),
@@ -714,6 +710,15 @@ const Composer: FC<{
   const [busySubmitError, setBusySubmitError] = useState<string | null>(null);
   const [queuedForApproval, setQueuedForApproval] = useState(false);
   const pendingApprovalSeen = useRef(false);
+  const [visibleApproval, setVisibleApproval] = useState<string | null>(null);
+  useEffect(() => {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; visible: boolean }>).detail;
+      setVisibleApproval((current) => detail.visible ? detail.id : current === detail.id ? null : current);
+    };
+    window.addEventListener("permission-card-visibility", listener);
+    return () => window.removeEventListener("permission-card-visibility", listener);
+  }, []);
 
   useLayoutEffect(() => {
     let cancelled = false;
@@ -1272,7 +1277,7 @@ const Composer: FC<{
     openPanelFromComposer(event);
     if (event.defaultPrevented) return;
     event.preventDefault();
-    void sendThroughStore(submitSendsNow.current && sendNowAllowed);
+    void sendThroughStore(submitSendsNow.current && sendsNowAvailable);
   };
 
   const stopRun = () => {
@@ -1741,7 +1746,6 @@ const Composer: FC<{
         id={composerFormId}
         ref={composerFormRef}
         className="aui-composer-root group/composer relative flex min-w-0 flex-1 flex-col"
-        data-mode={slotMode}
         onSubmit={handleComposerSubmit}
       >
         <ComposerPalette
@@ -1770,17 +1774,12 @@ const Composer: FC<{
           emptyMessage="No online agents"
           emptyHint="Try @broadcast to reach every agent in this project."
         />
-        {voiceAvailable && terminalVoice.error ? (
-          <p role="alert" className="text-destructive px-2 text-xs">
-            {terminalVoice.error}
-          </p>
-        ) : null}
         {busySubmitError ? (
           <p role="alert" className="text-destructive px-2 text-xs">
             {busySubmitError}
           </p>
         ) : null}
-        {pendingApproval.length === 1 ? (
+        {pendingApproval.length === 1 && (queuedForApproval || visibleApproval !== pendingApproval[0].id) ? (
           <section
             data-slot="pending-approval-dock"
             aria-label="Pending approval"
@@ -1788,7 +1787,7 @@ const Composer: FC<{
           >
             <div className="min-w-[11rem] flex-1 text-xs">
               <p className="font-medium text-foreground">
-                Permission required: {pendingApproval[0].args.tool_name || "tool"}
+                Permission required: {permissionSummary(pendingApproval[0].args)}
               </p>
               {queuedForApproval ? (
                 <p role="status" aria-live="polite" className="text-muted-foreground">
@@ -1832,14 +1831,15 @@ const Composer: FC<{
               {orphanTokenNotice}
             </p>
           ) : null}
-          voice={voiceAvailable ? <>
-            {terminalVoice.on ? <VoiceStatus activity={terminalVoice.activity} /> : null}
-            <VoiceRoomBar />
-          </> : null}
+          voice={!voiceAvailable ? null : terminalVoice.error ? (
+            <VoiceNoticeLine line={terminalVoice.error} button="Try Again" onPress={terminalVoice.toggle} />
+          ) : <VoiceNotice typed={composerText} />}
         >
           <ComposerSlot
-            voice={voiceAvailable ? voice : null}
+            empty={composerEmpty}
+            microphone={microphone}
             running={isRunning}
+            switching={terminalVoice.pending}
             permissionStop={permissionStop}
             onBeforeSend={sendFromComposer}
             onSteer={submitBusyMessage}
@@ -1869,6 +1869,13 @@ export function ComposerDock({
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
   const composerText = useAuiState((s) => s.composer.text);
+  // Why a picture was not added, such as a photo that is too large for the phone (#2167).
+  const [refusal, setRefusal] = useState<string | null>(null);
+  useAuiEvent("composer.attachmentAddError", ({ reason, message }) => {
+    if (reason === "adapter-error") setRefusal(message);
+  });
+  useAuiEvent("composer.attachmentAdd", () => setRefusal(null));
+  useAuiEvent("composer.send", () => setRefusal(null));
   return (
     <div data-slot="aui_composer-dock" className="flex min-w-0 items-end gap-2 sm:gap-3">
       {leading}
@@ -1881,21 +1888,26 @@ export function ComposerDock({
           className="flex w-full min-w-0 flex-1 flex-col gap-2 rounded-(--composer-radius) bg-(--composer-bg) focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),var(--composer-bg))] p-(--composer-padding) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] transition-[background-color,box-shadow] focus-within:shadow-[0_6px_24px_-8px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.05)] data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))] dark:shadow-none"
         >
           {notice}
+          {refusal ? <p role="alert" className="text-destructive px-1 text-xs leading-4">{refusal}</p> : null}
           <ComposerAttachments draftRestoreSnapshot={draftRestoreSnapshot} />
           {voice}
           <div
-            className="aui-composer-row flex items-end gap-1.5"
+            className="aui-composer-row flex flex-wrap items-end gap-1.5"
             onKeyDown={onKeyDown}
           >
             {attachmentsEnabled ? <ComposerAddAttachment /> : null}
             <ComposerPrimitive.Input
               placeholder={placeholder}
               disabled={disabled}
-              className="aui-composer-input caret-primary placeholder:truncate placeholder:text-muted-foreground/80 max-h-32 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-6 pointer-coarse:min-h-11 pointer-coarse:py-2.5 outline-none pointer-fine:text-sm"
+              className={cn(
+                "aui-composer-input caret-primary placeholder:truncate placeholder:text-muted-foreground/80 max-h-32 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-6 pointer-coarse:min-h-11 pointer-coarse:py-2.5 outline-none pointer-fine:text-sm",
+                // Three buttons leave a phone no room to type: then they go under the text.
+                composerText ? "basis-28" : "mask-r-from-[calc(100%-1.25rem)]",
+              )}
               rows={1}
               // The box sizes itself to its placeholder too: an empty one stays one line, the placeholder clipped.
               maxRows={composerText ? undefined : 1}
-              autoFocus
+              autoFocus={!touchFirst()}
               enterKeyHint="send"
               aria-label={label}
               addAttachmentOnPaste={attachmentsEnabled}
@@ -1943,75 +1955,22 @@ function prettyCommandName(name: string): string {
     .join(" ") || name;
 }
 
-type ComposerSlotMode = "mic" | "send" | "listening" | "stop";
-
 // The keys that send a message into the running turn at once (#1102).
 const SEND_NOW_KEYS = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
   ? "⌘+Enter" : "Ctrl+Enter";
 
-// One trailing button slot that morphs: stop while a run is going, send once
-// there is something to send, otherwise the voice mic (a mic, or the
-// pulsing listening button while the voice room is up) where the session offers it.
-// `running` is the chat store's: the turn runs (#1451).
-export const composerSlotMode = (
-  composerEmpty: boolean,
-  running: boolean,
-  voice: VoiceMode | null,
-  awaitingPermission = false,
-): ComposerSlotMode => {
-  // A room starting or stopping (or a /voice command run); hold the mic still through it
-  // rather than flashing stop.
-  if (voice?.pending) return voice.on ? "listening" : "mic";
-  if (!composerEmpty || !voice) return "send";
-  if (running || awaitingPermission) return "stop";
-  return voice.on ? "listening" : "mic";
-};
-
-// The slot's buttons stack in one box. Each is hidden (scaled down, faded,
-// visibility off so it leaves the tab order) until the composer root's
-// data-mode names it; visibility flips at the end of the fade-out.
-const SLOT_BUTTON =
-  "absolute inset-0 size-9 pointer-coarse:size-11 rounded-full p-1 scale-50 opacity-0 invisible transition-all duration-200 ease-out motion-reduce:transition-none";
-// The mic opens a feature, so it gets a hover card (MenuHoverCard) instead of a tooltip; this is the look
-// TooltipIconButton gives the other slot buttons.
-const MIC_BUTTON = "aui-button-icon p-1 active:scale-90";
-const SLOT_SHOWS_MIC =
-  "group-data-[mode=mic]/composer:scale-100 group-data-[mode=mic]/composer:opacity-100 group-data-[mode=mic]/composer:visible";
-const SLOT_SHOWS_SEND =
-  "group-data-[mode=send]/composer:scale-100 group-data-[mode=send]/composer:opacity-100 group-data-[mode=send]/composer:visible";
-const SLOT_SHOWS_LISTENING =
-  "group-data-[mode=listening]/composer:scale-100 group-data-[mode=listening]/composer:opacity-100 group-data-[mode=listening]/composer:visible";
-
-// Mic loudness (0..1) at which each meter bar lights.
-const VOICE_METER = [0.1, 0.3, 0.55, 0.8];
-
-/** Voice mode at a glance: the mic level, what voice is doing, the last line. */
-const VoiceStatus: FC<{ activity: VoiceActivity | null }> = ({ activity }) => {
-  const level = activity?.level ?? 0;
-  const line = activity?.heard ? `Heard “${activity.heard}”` : "";
-  return (
-    <div
-      data-slot="aui_voice-status"
-      className="flex min-w-0 items-center gap-2 px-1 text-xs text-muted-foreground"
-    >
-      <span className="flex h-3 shrink-0 items-end gap-0.5" aria-hidden>
-        {VOICE_METER.map((at, index) => (
-          <span
-            key={at}
-            className={cn(
-              "w-0.5 rounded-sm bg-current transition-opacity duration-150",
-              level >= at ? "opacity-100" : "opacity-25",
-            )}
-            style={{ height: `${(index + 1) * 25}%` }}
-          />
-        ))}
-      </span>
-      <span className="shrink-0 font-medium text-foreground capitalize">
-        {activity?.stage ?? (activity ? "Connecting…" : "Voice ready")}
-      </span>
-      {line ? <span className="min-w-0 truncate">{line}</span> : null}
-    </div>
-  );
+/**
+ * The buttons at the end of the message box, in this order: stop, send, turn voice off, microphone. Send takes the
+ * microphone's place while there is something to send; once voice is on the microphone stays where it is (#3627).
+ */
+export const composerButtons = (empty: boolean, working: boolean, microphone: Microphone | null) => {
+  const voiceOn = microphone !== null && microphone.look !== "off" && microphone.look !== "setup";
+  return {
+    stop: working,
+    send: !empty || !microphone,
+    off: voiceOn && microphone.turnOff !== null,
+    mic: voiceOn || (microphone !== null && empty),
+  };
 };
 
 export function ComposerSend({ onBeforeSend, disabled, label = "Send message" }: {
@@ -2026,7 +1985,7 @@ export function ComposerSend({ onBeforeSend, disabled, label = "Send message" }:
         side="top"
         type="button"
         variant="default"
-        className={cn(SLOT_BUTTON, SLOT_SHOWS_SEND)}
+        className={cn(ROUND_BUTTON, BUTTON_ARRIVES)}
         aria-label={label}
       >
         <ArrowUpFilled className="size-5" />
@@ -2047,68 +2006,42 @@ export function ComposerStop({ onStop, disabled, room = false }: {
       type="button"
       variant="default"
       disabled={disabled}
-      className={cn(SLOT_BUTTON, "scale-100 opacity-100 visible", !room && "!left-auto !right-1")}
+      className={cn(ROUND_BUTTON, BUTTON_ARRIVES)}
       aria-label={room ? "Stop room replies" : "Stop generating"}
       onClick={() => onStop()}
     >
-      <StopCircleFilled className="size-3.5 fill-current" />
+      <span className="size-3 rounded-[3px] bg-current" aria-hidden="true" />
     </TooltipIconButton>
   );
 }
 
 const ComposerSlot: FC<{
-  voice: VoiceMode | null;
+  empty: boolean;
+  microphone: Microphone | null;
   running: boolean;
+  /** A /voice command from the microphone runs as a turn: it is over in a moment, so it gets no stop button. */
+  switching: boolean;
   permissionStop: { cancel: () => Promise<void>; cancelling: boolean; error: string | null } | null;
   onBeforeSend: (event: { preventDefault: () => void }) => void;
   onSteer: (event: { preventDefault: () => void }) => void;
   onStop: () => void;
   sendsNow: boolean;
-}> = ({ voice, running, permissionStop, onBeforeSend, onSteer, onStop, sendsNow }) => {
+}> = ({ empty, microphone, running, switching, permissionStop, onBeforeSend, onSteer, onStop, sendsNow }) => {
+  const shows = composerButtons(empty, (running && !switching) || permissionStop !== null, microphone);
   return (
-    <div
-      className={cn(
-        "aui-composer-slot relative h-9 shrink-0 pointer-coarse:h-11",
-        running || permissionStop ? "w-20 pointer-coarse:w-24" : "w-9 pointer-coarse:w-11",
-      )}
-    >
-      {voice && (
-        <>
-          <MenuHoverCard card={MENU_CARDS.voiceStart} side="top">
-            <Button
-              type="button"
-              size="icon"
-              variant="default"
-              disabled={voice.pending}
-              onClick={voice.toggle}
-              className={cn(MIC_BUTTON, SLOT_BUTTON, SLOT_SHOWS_MIC)}
-              aria-label="Start voice mode"
-            >
-              <Microphone2Filled className="size-5" />
-            </Button>
-          </MenuHoverCard>
-          <MenuHoverCard card={MENU_CARDS.voiceStop} side="top">
-            <Button
-              type="button"
-              size="icon"
-              variant="destructive"
-              disabled={voice.pending}
-              onClick={voice.toggle}
-              className={cn(MIC_BUTTON, SLOT_BUTTON, SLOT_SHOWS_LISTENING)}
-              aria-label="Stop listening"
-            >
-              <Microphone2Filled className="size-5 animate-pulse motion-reduce:animate-none" aria-hidden="true" />
-            </Button>
-          </MenuHoverCard>
-        </>
-      )}
-      {running ? (
+    <div className="aui-composer-slot relative ml-auto flex shrink-0 items-center gap-1.5">
+      {!shows.stop ? null : running ? (
+        <ComposerStop onStop={onStop} />
+      ) : permissionStop ? (
+        <ComposerStop disabled={permissionStop.cancelling} onStop={() => { void permissionStop.cancel(); }} />
+      ) : null}
+      {!shows.send ? null : running ? (
         <TooltipIconButton
           tooltip={sendsNow ? `Queue Message (${SEND_NOW_KEYS} Sends Now)` : "Queue Message"}
           side="top"
           type="button"
           variant="default"
-          className={cn(SLOT_BUTTON, SLOT_SHOWS_SEND, "pointer-events-auto")}
+          className={cn(ROUND_BUTTON, BUTTON_ARRIVES)}
           aria-label="Send message while generating"
           onClick={onSteer}
         >
@@ -2117,15 +2050,11 @@ const ComposerSlot: FC<{
       ) : (
         <ComposerSend onBeforeSend={onBeforeSend} />
       )}
-      {running ? (
-        <ComposerStop onStop={onStop} />
-      ) : permissionStop ? (
-        <ComposerStop disabled={permissionStop.cancelling} onStop={() => { void permissionStop.cancel(); }} />
-      ) : null}
+      {microphone && shows.mic ? <VoiceButtons microphone={microphone} /> : null}
       {permissionStop?.error ? (
         <span
           role="alert"
-          className="absolute right-0 bottom-full mb-1 max-w-64 rounded-md bg-background px-2 py-1 text-left text-xs text-destructive shadow-md"
+          className="absolute right-0 bottom-full mb-1 w-max max-w-64 rounded-md bg-background px-2 py-1 text-left text-xs text-destructive shadow-md"
         >
           {permissionStop.error}
         </span>
@@ -2189,7 +2118,7 @@ const AssistantMessage: FC = () => {
       >
         {isEmptyReply && rowStatus !== "running" && rowStatus !== "streaming" ? (
           <p data-slot="aui_empty-reply-notice" role="status" className="text-muted-foreground">
-            The model sent an empty reply.
+            {rowStatus === "cancelled" ? "Stopped before the agent answered." : "The model sent an empty reply."}
           </p>
         ) : null}
         <MessagePrimitive.GroupedParts
@@ -2252,11 +2181,21 @@ const AssistantMessage: FC = () => {
                   );
                 }
                 const preview = chatStreamContentPreviewFromMetadata(part.providerMetadata, "text");
-                const renderText = (text: string) => (
+                const plainText = (text: string) => (
                   <TextMessagePartProvider text={text}>
                     <PluginTaggedText text={text} />
                   </TextMessagePartProvider>
                 );
+                const withNotice = (text: string) => {
+                  const before = rowStatus === "failed" ? beforeProviderUnavailable(text) : null;
+                  return before === null ? null : (
+                    <>
+                      {before ? plainText(before) : null}
+                      <ProviderUnavailableNotice />
+                    </>
+                  );
+                };
+                const renderText = (text: string) => withNotice(text) ?? plainText(text);
                 return preview && rowStatus === "streaming" ? (
                   <ChatStreamStreamingContent
                     marker={preview}
@@ -2268,7 +2207,7 @@ const AssistantMessage: FC = () => {
                   <ChatStreamContentPreview key={chatStreamContentIdentity(preview)} marker={preview}>
                     {renderText}
                   </ChatStreamContentPreview>
-                ) : <PluginTaggedText text={part.text} />;
+                ) : withNotice(part.text) ?? <PluginTaggedText text={part.text} />;
               }
               case "reasoning": {
                 const preview = chatStreamContentPreviewFromMetadata(part.providerMetadata, "reasoning");

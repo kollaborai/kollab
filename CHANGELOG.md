@@ -7,6 +7,354 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2027-01-02
+
+### Added
+- Open provider settings directly from the session model picker. (#3901)
+- Read-only terminal calls can run approved command sequences joined with && (#3869).
+- Add a private, verified Node.js runtime installer for future adapter setup (#3788).
+- A server can hear you and speak in place of a Mac: one of your own with a graphics card, your company's, or an online
+  service. In Settings → Voice → Runs On press Your Own Server or Online Service, type its address and press Test. Kollab has
+  it speak a sentence and hear it again, and uses it only when that works. It connects with the API that most speech servers
+  have, with LiveKit, or with a small WebSocket protocol that is described in the new guide (#3685).
+- A spend limit now also stops a chat with Claude Code. Codex does not say what it costs, so its chats show No price known (#3559).
+- Kollab can tell a paired phone when an agent finishes or needs approval; the phone app shows it in a later version (#3534).
+- Editors can use Kollab ACP v2 for session replay, approval modes, permissions, attachment, cancellation, and close. (#3431)
+- Knocks gets a Recent list of messages from contacts from the last day, newest first, each with what became of it: waiting for you, waiting for its agent, delivered, refused, declined or ended (#3074).
+- Let In Once: a ringing knock can let its device message one of your agents for one hour, without saving it as a contact. End Now ends that hour early (#3073).
+- Knocks: choose who sees a contact's messages first. Always Allow lets it message any of your agents, Allow Some Agents only the ones you allow, and Ask Me holds each message on the Knocks card and the knock screen until you accept or decline it. Also `/connect trust <device> open|agents|ask` (#3071).
+- The first press of the microphone opens one page that sets voice up: it downloads by itself while you listen to the
+  seven voices, pick one and read what the microphone shows. Close it and keep working. A ring at the top right of every
+  screen fills up with the download, and its card pauses it, says what stopped it, and starts your first talk when voice
+  is ready. The setup now belongs to the computer: it goes on when you switch chats, reload the page or restart Kollab
+  (#2976).
+- Add a user guide for installing and managing plugins, permissions, secrets and agent runs (#2356).
+- Voice in the web UI now works on computers that cannot run it, for example a small Linux computer. One of your Macs with an
+  Apple chip hears you and speaks, and the agent answers wherever it lives. Kollab picks that computer by itself, or you
+  pick it once for all of your computers in Settings → Voice → Runs On. The computer in front of you then downloads 0.1 GB
+  instead of 5 GB (#904).
+
+### Changed
+- Settings → Voice is one page with a row for each thing, in place of a form with 21 fields, and every change is saved at
+  once. Press a name to hear that voice and pick it. Pick another microphone for the computer or phone in front of you,
+  and test it. Choose Casual, Neutral or Professional and hear an example. Runs On shows the voice models on your computer
+  and brings another one when you ask, and voice goes on with the one you have until it is there. The page needs no open
+  chat, and `/voice config` in the terminal uses the same names (#3638).
+- Only My Voice, which was called Speaker Gate, learns your voice with the device in front of you, so it also works from a
+  phone. What it leaves out is no longer lost: the last ten lines go along with the next thing you say, marked as
+  somebody else's. It leaves you out less often, because it now asks for a match of 35 percent, not 45 (#3638).
+- An agent thinks as long in a voice talk as it does in its chat. It did not think at all before, which made it faster
+  and less careful. Low and Off are under Settings → Voice → How It Talks → More (#3638).
+- In the web UI's voice mode you talk to the agent itself. It hears you while it works, answers with what it knows and
+  goes on, and says out loud only what is worth hearing; the rest stays in the chat. What you ask while it works shows
+  in the queue box until it takes it. Talk over it and it stops talking, not working. Say "stop" to end the work and
+  "bye" to end voice. At its spend limit it says that it paused. The old Quick Model setting is gone; the Voice column
+  in Settings → Providers → Profiles picks the profile for voice turns. Words spoken over the agent's greeting reach it,
+  including during LiveKit's first three seconds (#3506).
+- The voice lesson in Learn begins with the microphone in the message box in place of commands, and explains how to mute it
+  and go on, and how that differs from ending the talk (#2333).
+- The Connect Learn topic now shows an updated network poster that matches the current interface (#2305).
+- Without a connection, the phone app says whether the phone has no internet, the relay does not answer, or the computer is offline. When kollabor.ai does not answer, it links to the new status page, https://kollaborai.github.io/status/ (#2173)
+- In the phone app, the agent who did something last is at the top of its project (#2169)
+
+### Removed
+- The Web UI no longer serves its obsolete checked-in interface when the current frontend bundle is unavailable (#3884).
+
+### Fixed
+- Reject oversized project cleanup retention values with an argument error instead of crashing (#3961).
+- Reject empty attach targets instead of starting a regular session (#3949)
+- Reject non-string OpenAI API keys during configuration validation (#3945).
+- Asking whether voice is ready takes milliseconds again, and voice starts a few seconds sooner. Kollab read all 4.5 GB of voice models each time. So Settings > Voice opened slowly, the first setup kept a CPU core busy, and a busy Mac could be called off when another computer wanted to use its voice (#3932).
+- Keep Add Provider open when adapter availability is temporarily empty (#3931).
+- Respect the symlink setting when reading or writing files through internal links (#3917)
+- Keep discovered OpenRouter model prices available for session spend limits (#3903).
+- Show successful and failed tool counts separately in collapsed chat groups. (#3900)
+- Reduce worker startup context by omitting repeated agent skill catalogs (#3899)
+- Reject profile output token limits below 1 during whole-profile validation (#3897)
+- Use This Computer's Network now works from any chat in the folder (#3888).
+- Improve ACP executable lookup for desktop launches and avoid repeatedly forcing discovery during first-provider setup. (#3885)
+- Empty file read pages no longer show a reversed line range. (#3879)
+- Keep the provider connection description visible when installation details appear on a phone. (#3876)
+- Reject boolean temperature and token limits in OpenAI profile validation (#3820).
+- Reject zero line numbers in file read requests. (#3797)
+- Prevent concurrent installs of the same ACP adapter from running npm twice. (#3787)
+- Isolate local Hub sockets by user account so multiple users can run agents on the same computer. (#3779)
+- Install a private Node.js runtime automatically when an ACP adapter needs it (#3777)
+- Show installation guidance when a built-in ACP adapter is missing during a model switch (#3775).
+- Prevent leftover hover card timers from updating unmounted sidebar components. (#3774)
+- Report missing explicit system prompt paths instead of loading an unrelated file with the same name (#3756)
+- Explain unanswered web requests and let people retry starting a session. (#3747)
+- After you raise an agent's spend limit, the web UI shows again that the agent works: Stop is there until it is done,
+  and what it writes comes last in the chat, below a message that you sent in the pause (#3744).
+- Preserve Windows path separators around dot components in slash command arguments (#3714)
+- Pick another model for a chat while voice is on, and it answers the next thing you say. Before, the old one kept
+  answering until you turned voice off and on (#3701).
+- While you drag an agent to another place in the list, no small white dot stands beside it anymore (#3695).
+- Allow a replacement coordinator to issue working device join codes for an existing network (#3683).
+- Reject boolean values for numeric dropdown settings and numbers for boolean choices (#3658)
+- Preserve the reason a voice room stream stopped while audio is still being sent (#3646).
+- Keep valid providers and MCP servers available when a saved setting has the wrong type (#3611).
+- Keep the MCP status line accurate after tool failures and server reconnections (#3610).
+- Keep session-only provider switches from changing the saved active provider (#3609)
+- Support SOCKS proxies for hosted provider connections. (#3608)
+- Remove deleted providers and their saved keys from the current project as well as personal settings. (#3603)
+- Read and write crystallized memories as UTF-8 regardless of the system locale (#3601)
+- Remove chat-specific tool grants when starting a new chat. (#3600)
+- Keep agent instructions current and intact when reopening a conversation (#3599).
+- Log ACP permission card decisions without exposing their contents (#3596)
+- The microphone button and the slash commands come back by themselves after the connection dropped while a chat opened (#3532)
+- On a Mac, a paused child program no longer freezes the agent or the engine. Its time limit and Stop end it as usual (#3509).
+- Prevent new profiles from replacing project profiles saved by another window. (#3492)
+- Preserve other session profiles and model choices when activating a refreshed profile (#3491)
+- On a computer that cannot run voice, the microphone and Settings → Voice say so and show which of your other computers can,
+  in place of a setup that never came (#3393).
+- Fixed Code Editor background workers being blocked by the web UI security policy. (#3313)
+- Refuse mascot models with invalid rotation keyframes or buffer view strides. (#2727)
+- Avoid downloading bundled Claude Code and Codex CLIs when current installations are available, and offer recovery if they go missing or become outdated (#2707)
+- Show when a saved ChatGPT sign-in has been refused so you can sign in again (#2652).
+- Show phone browser download progress and recover from lost app replies (#1977)
+- Fix live ACP harness tool cards to show their status and edit diffs. (#1862)
+- When you close an agent that runs on another of your computers, the two computers go on answering each other at once.
+  They could wait five seconds for each other when both ends closed at the same time (#904).
+- A computer that wakes up shows its agents to your other computers within a second or two. It counted as off for up to
+  15 seconds after it was back (#904).
+
+### Security
+- Refuse editor file reads inside Git metadata directories, including through symlinks (#3916).
+- A VibeVoice voice file of your own can no longer run code when it is loaded. Kollab reads only what a voice is made of
+  and refuses everything else (#3638).
+
+## [0.36.0] - 2026-12-27
+
+### Added
+- The paperclip in the phone app has **Take Photo** on phones whose picker comes without a camera (#3533)
+- Kollab now speaks ACP protocol v2 with adapters that support it, falls back to v1 for those that do not, and shows the negotiated version when a session is ready and in the Harness Models panel (#3429).
+- Web UI: a file an agent names in chat is now a link when it exists in the agent's folder. Clicking it opens the file
+  in the Code Editor, at the line when the message gives one (`src/app.ts:42`) (#3304).
+- Set a spend limit for an agent and see its chat cost in Session Controls (#2168)
+- Edit waiting text messages from the web and phone chat without losing an existing draft (#2166).
+- Kollab can ship built-in plugins with their own web screens. The build packages their web files, they can be
+  turned off like any other plugin, and another plugin cannot take a built-in plugin's name (#1673).
+- The relay can pass sealed notifications on to push services (#3535).
+- The Help menu has Support and Privacy Policy, and the phone app's first screen links to the privacy policy. Both open in
+  your browser. (#3380)
+- Before its first pairing, the phone app says that your computer sends messages to the AI provider set up there, and asks
+  you to agree. (#3380)
+- Settings > Providers > Add Provider: a copy icon sits next to the ChatGPT sign-in code, so it no longer has to be
+  selected or retyped by hand (#3298).
+- Settings > Voice has buttons to record, redo, cancel and delete a voiceprint, with the text to read and a bar that counts the 30 seconds. Voice that is off is turned on for the recording only. The text is longer, so one reading is enough, and nothing read before the speaker model is ready or right after the recording reaches the agent (#3165)
+- Share your ChatGPT login with a device on your network: press `s` on its join request, run `/connect share <device>`, or use Settings > Network > Access. One device keeps the login fresh for all of them (#3085).
+- An agent's session panel has a Knocks row under Context. Its card copies this computer's knock address without showing it, knocks a pasted address, and lists Expect A Knock, the Knock List with which agents each device may message, and missed and blocked knocks. A ringing knock walks you through Accept, Decline or Block, then which agents may be messaged, and the notice above the composer now says View and opens it. Long knock messages are cut at three lines with the whole text on hover. (#3075)
+- The web UI's Apps page has a Plugins section: each installed plugin with what it does, where it works and an on/off switch, plus Add Plugin and a link to Settings for the built-in plugins (#3070)
+
+### Changed
+- The microphone in the message box is now the whole voice screen of the web UI: white is off, a ring shows the start and
+  the first download, green listens and glows with your voice, and grey with a line through it is muted. A press mutes,
+  the X beside it turns voice off, and the agent's face shows when it thinks and talks. The strip with status words and
+  timings above the message box is gone. When something goes wrong, one line says so with the button that fixes it, such
+  as Start Again, Use It Here or Allow Microphone (#3627).
+- Photos from the phone app are made smaller before they are sent, so a large photo arrives in seconds. A picture that is still too
+  large is refused with a clear message, and the text stays (#2167)
+- Voice sets itself up much faster, and speaks with VibeVoice from the start on a Mac with Apple silicon. Everything it
+  needs is downloaded at the same time and counted together, only for the engines you use: Whisper Base and Kokoro are
+  no longer downloaded for everybody. A connection that drops goes on by itself, a slow one is never cut off, models
+  you already have from Hugging Face are used, and voice says when the disk has too little space before it starts.
+  VibeVoice takes half the memory it did, and starts without the internet (#3004).
+- Refreshed the overview media for seven Learn topics (#2305).
+- Voice in the web UI waits longer while you think. A pause now ends your turn after 0.7 to 4 seconds instead of 0.5 to
+  3, and voice learns from how you talk where in that range to wait. A sentence with a pause in it stays one message,
+  also when the computer is busy (#3501).
+- Voice says files, folders, links, commits, versions, percentages and issue numbers the way people talk: "I fixed a
+  file and pushed a commit" instead of the path and the id. Emoji and struck-out text are no longer read out, and the
+  lines of a list have a pause between them (#3500).
+- The Claude Code adapter pin moves from `claude-agent-acp` 0.89.0 to 0.119.2, which can
+  serve ACP protocol v2. An installed 0.89.0 keeps working until 0.119.2 is installed (#3430).
+- The pictures in the app stores show a team of agents at work. `scripts/store_shots/run.py` takes them all again after
+  a change to the phone app (#3347).
+- The store docs hold the answers given to Apple about privacy, age rating, price, countries and devices, and the relay
+  guide says that phone connections are never written to an access log (#3342).
+- The empty chat screen offers **Start Session** and **Guided Setup**. Gem Studio opens from **Agent Settings** > **Appearance** (#3043).
+- Reduce encrypted relay message overhead by reusing peer key agreement and avoiding redundant JSON parsing (#2062).
+
+### Fixed
+- On a phone or tablet, an agent's chat opens also when your finger rests a little longer on the agent in the list.
+  Before, such a tap did nothing (#3693).
+- VibeVoice no longer reads out a piece of an audiobook in place of the answer. When it leaves its sentence, it notices in
+  less than a second, says "Sorry," and starts the sentence again (#3702).
+- A file opened at a line from the chat no longer stays at line 1 now and then, which happened mostly on a phone-sized
+  screen (#3697).
+- A file opened at a line, from the chat or from the search in the Code Editor, shows that line again when the
+  editor was already used. It opened at line 1 (#3690).
+- With the computer offline, the question before you unpair a phone now stays until you answer it. Before, it closed by itself after a few seconds (#3684).
+- In the phone app, the switches under **Settings > Security** turn off only after Face ID, Touch ID or the passcode.
+  While approvals ask for Face ID, so does a change to an approval mode that asks less often, such as Trust All (#3667).
+- Android no longer restores phone pairing data from backups or phone transfers; pair again after reinstalling or moving to a new phone (#3654).
+- On a phone or tablet, the keyboard stays closed when a chat, the model list or the folder list opens. It comes up when
+  you touch the text field (#3653).
+- Voice that you turn off and right back on stays on. The new talk was handed the one that was just ending, and ended with
+  it a moment later (#3642).
+- When the phone app locks, the lock now also covers the agent list, the settings and any other page that was open (#3630).
+- On a touch screen, the button that removes a picture no longer covers the picture above the message box (#3533)
+- In the web UI, a provider or a ChatGPT sign-in that was saved while the agent could not switch to it no longer ends in
+  an error. The form starts over and says what is still open, so nobody adds the same provider twice (#3490).
+- The model chosen while signing in with ChatGPT is saved with the sign-in. Before, the default one took its place. When a
+  project's own settings or the environment name another model for it, the form says which one runs. When only the model
+  cannot be saved, the sign-in still counts, and the form or `/login` says so (#3490).
+- A background agent with nothing to do uses much less of the processor: it no longer draws a screen nobody sees or looks for a keyboard it does not have (#3364).
+- Keep ChatGPT sign-in waiting through temporary connection failures and allow expired sign-ins to restart. (#3325)
+- Arrow keys on tabs and on Gem Studio's activity row no longer get lost when you press them quickly or the computer is
+  busy (#2709).
+- Tabs in the web UI are plain words with a highlighted line under the active one, in place of a gray capsule with a
+  raised pill (#2423).
+- A new chat starts without the cost and the size of the chat before it (#2168)
+- In the background, the web UI takes the list of agents that your computer already has when it is less than 5 seconds
+  old. Before, every open page asked for two new lists every 3 seconds, or every 15 on a phone. What you do yourself,
+  such as opening New Session or starting an agent, still gets a new list at once (#2161).
+- A message sent from the web UI while an ACP agent works now reaches it during the job. If the agent refuses the message, the job is stopped and the message starts next. Slash commands still wait for the job to end (#1653).
+- Chats with an ACP agent such as Claude Code or Codex now have Send Now. It passes the message into the running job, or stops the job and starts the message next when the agent takes no messages mid-job (#1102).
+- A chat started with New Chat is still there after its agent restarts, and an agent you open again shows its
+  latest messages (#3592)
+- App Review phones now wait for the sample chat before connecting after a clean start (#3581).
+- The web UI starts on a computer that uses a proxy. Kollab's calls to its own servers on this computer do not
+  go through the proxy (#3575).
+- Make long dialogs scroll on small screens so MCP server forms remain reachable. (#3549)
+- Show when a stopped chat turn ended before the agent answered. (#3526)
+- Trust All now stops permission prompts from Claude Code and Codex (ACP) agents, and changing Approval Mode during a conversation reaches the agent, so leaving Trust All makes it ask again. In the default approval mode a Claude Code session that starts in the adapter's own
+  `auto` mode is set back to asking (#3514).
+- Voice in the web UI no longer goes deaf when the computer is busy for a few seconds. A busy minute loses nothing,
+  and after a longer one the room takes voice back by itself (#3504).
+- iPhones with a Home button say **Touch ID** in **Settings** > **Security** and in the message after a refused command, where they said Fingerprint (#3494).
+- The iPhone app needs iOS 17 or newer. On older versions it could be installed, but then showed an empty screen or "Load failed" (#3486).
+- In **Settings** > **Providers**, a Profile's row on a phone or tablet names its provider beside the model, as on a computer (#3483).
+- The phone app's lock screen comes back after a visit to another app instead of an empty screen, and closing the
+  locked app no longer skips Face ID (#3480).
+- On a phone, **Git** opens with its list of changes, and one tap on a file or on a commit shows its diff with the list
+  out of the way. The buttons that stage and unstage a file show all the time on a touch screen. A match from the Code
+  Editor's search also opens without the list over it (#3478).
+- Accept provider responses with missing or null token usage (#3452).
+- Azure OpenAI answers again: requests go to the deployment and carry the API version, and the server address from Add Provider or `AZURE_OPENAI_ENDPOINT` is used (#3451).
+- A profile made from environment variables can use Azure OpenAI: Kollab now reads the endpoint, API version and deployment from them (#3446).
+- On a phone's **Git** and **Code Editor** pages, the ends of the empty editor's text no longer show beside the open file list (#3425, #3427).
+- Typed text shows again in a focused field on Android phones whose web view was never updated. There the field was
+  filled with the color of its own text (#3417).
+- In the phone app's demo, the message box stays visible above the keyboard (#3414).
+- The phone app now directs users to update an old computer with Update Now and retry. (#3413)
+- The keyboard no longer covers the message box of the phone app on older phones (#3411).
+- The phone app no longer opens on an empty screen when the phone is busy, and a demo that cannot start says so (#3407).
+- Tapping a web link no longer freezes the phone app on some phones (#3404).
+- The back button of the phone app closes what is open, such as the sidebar, Settings or the terminal, before it leaves
+  the app. The app no longer crashes when it is opened again right after that (#3401).
+- Windows paths given to a slash command keep their backslashes when they start with `\\?\`, and when a path in double quotes starts with two backslashes or ends with one (#3399).
+- The phone app's demo no longer locks itself, and a computer paired after the demo opens straight into the chat
+  (#3396).
+- **What's New** in the iPhone app shows no entries about other phone platforms, and the app is a little smaller (#3394).
+- With an iPhone on its side, the agent list, the **Session** panel and wide windows such as **Settings**, **Apps** and
+  **Learn** keep clear of the camera cutout. Before, it covered the first agent's picture, the corner of a row or the
+  button that closes a window (#3390).
+- Apps says in plain words which program an app needs ("Docker is not installed on this computer.") instead of
+  "Needs docker on PATH". **Add** on an MCP server installs Node.js or uv first when the computer has Homebrew,
+  **Get Docker** and **Get Node.js** open the download page, and pressing a greyed-out **Add** opens the row with
+  the reason, also on a phone (#3386).
+- Adding a skill in Apps on a computer without internet says that the computer could not reach GitHub. It showed a Python
+  error. (#3383)
+- **Unpair This Phone** erases everything that the app saved on the phone. Unsent messages, folder names and room names
+  used to stay. (#3380)
+- Web links open in the phone's browser when you tap them in the phone app. They did nothing. (#3379)
+- On a paired phone, the Gallery, pictures in a chat, and the Agent Types, Providers, Voice and Network > Devices
+  settings load. They showed "This action is available only on the computer." (#3375)
+- **Connect** in **MCP Servers** shows that it is working, and says in the server's row why a server did not start. Before, nothing changed on the screen, and the panel behind it called the server connected. A server that you edited starts with its new command, where a running agent used to keep the old one (#3374).
+- A new phone opens the computer's agent when it was started in the terminal, instead of the setup guide (#3369).
+- Keep relay rooms available when a device disconnects during a roster update (#3366)
+- Agent Settings > Plugins says where plugins are chosen, and MCP Servers shows only the chat's servers. In the phone
+  demo, the Terminal opens on an iPhone, Git lists the sample change, the sample agent's Agent Type, Tools, Skills and
+  Gallery pages open, and App Settings pages that need a computer say so instead of showing an error (#3362).
+- The phone app opens on its start screen again after **Unpair This Phone**, and when a scanned code was never approved (#3361).
+- Include persona prompts and team briefs when ACP agents start a fresh session (#3358)
+- Leaving an open diff in the Code Editor no longer causes an error in the background (#3356).
+- Clarify web approval requests and show the approval dock only when needed (#3355)
+- Kollab starts without a "Failed to instantiate plugin BasePlugin" error in its log (#3354).
+- The web UI no longer says "Ready" when no AI provider can answer. Home offers Add Provider instead, and a message that fails for that reason says so in plain words with a button to Providers, not a command to type. Once a provider is added or fixed, the message sent again is answered in that same chat (#3353).
+- Adding your first provider in the web UI now creates a Profile for it and sets it as Default, so the next session can answer. A new install already listed a built-in `local` provider, which hid this step (#3352).
+- The first launch of Kollab in a terminal opens Add Provider by itself when no AI provider is set up, right after the Connect notice. Before, the setup screen never appeared, and the first message failed until you typed `/setup`. Setup also no longer says a provider is ready when the running agent did not switch to it, and it refuses a server address that cannot work before it saves anything (#3351).
+- The iPhone app's camera prompt now says that the camera also takes the photos you attach to a chat, not only that it
+  scans the pairing QR code (#3338).
+- Linked phones now show the computer’s pinned agents, primary agent, custom rows and chat rooms. Display settings and folded folders stay on each device (#3335).
+- The store phone app now has the parts that were missing from it: the Face ID or fingerprint lock and its
+  Security settings, Unpair This Phone, voice through the phone's own microphone, and the pictures in Learn.
+  A phone without a passcode is never locked out, and the voice bar fits a phone screen (#3334).
+- An agent that a new version of Kollab removed no longer stays in the agent list as an empty folder (#3331).
+- A phone that is still pairing reconnects by itself when the connection drops, for as long as its pairing link is valid. It used to stay on the offline screen until you tapped Try Again.
+- **Settings** > **Prompts** no longer shows a terminal command under every role (#3327).
+- A reply that is only a tool call no longer says "The model sent an empty reply." beside the tool card (#3326).
+- Route task completion reports and review decisions to remote agents and report notification failures (#3323)
+- A finished task can be sent back again. The report no longer asks for an approval that was already given, `<task_reject>` works until the reviewer approves, and a role's tool list no longer blocks the tags the hub itself asks agents to write (#3320)
+- The iPhone keyboard no longer covers the message box in the phone app, no longer pushes the header off the screen, and no longer shows a white strip. The app opens dark instead of white.
+- Keep knock action results visible on phone screens and distinguish refusals from confirmations (#3318).
+- Speaker Gate now filters browser and phone voice conversations and reports omitted speech. (#3317)
+- The uninstaller on a Mac finishes when there is nothing to remove or no data folder to find, instead of stopping with an unbound variable error (#3316).
+- Folders and agents whose name contains two dots, such as `release..backup`, are no longer refused (#3311).
+- Agents with a limited set of tools now see the reply tool when a room invites them to speak (#3310).
+- The store version of the phone app pairs with a computer again. Its security policy blocked the encryption library, so
+  every pairing ended in an error. The box for a pasted link no longer makes the iPhone zoom in (#3309).
+- A failed tool call in the chat shows its reason. Before, the red line said only "Tool call failed" over an empty
+  **Error** box, and a call waiting for your OK looked like a failure (#3305).
+- The computer that app store reviewers pair with now works: its link lasts for the whole review, every
+  phone gets a clean start, and its terminal cannot reach anything but Kollab's own connection service (#3303).
+- Each mascot beside the room input now shows what its own agent is doing (#3301).
+- Settings > Prompts lists only the sections a role really sends, so each one opens and **Used by** counts the right
+  roles. Unticking **Engineering** can no longer empty a role's prompt, project agents show their shared sections, and
+  long role names keep their own row (#3300).
+- Settings > Plugins in the store version of the phone app lists the computer's plugins instead of "Loading plugins…"
+  forever. The app still loads no plugin code (#3297).
+- The phone app's demo answers a message with what the demo is and how to run real agents, instead of two send
+  errors. Its terminal says it is a sample, a screen the demo leaves out says so in plain words, and the demo banner no
+  longer covers the bottom of the sidebar (#3292).
+- iPhone builds say their encryption needs no export documents, so App Store Connect accepts the upload (#3290).
+- OpenRouter models no longer take the lower context and output limits of their `:tee`, `:batch` or `:free` variant. Max Output Tokens accepts the real limit of models such as Kimi K3, Qwen 3.7 Plus, Gemini 4 Argon and DeepSeek V4.1 Flash, and long chats with them are compacted later (#3281).
+- Voice starts on a new computer without a terminal. Kollab downloads the two programs voice needs,
+  `livekit-server` and `uv`, checks them, and keeps them in its own folder. Before, the microphone showed an error
+  about a missing voice server that no button could fix (#3268).
+- The README Quick Start table lists Ollama and LM Studio, with the environment variables to run a local model (#3238).
+- Links on the PyPI project pages for kollab and kollabor-webui open the docs on GitHub instead of returning a 404 page (#3237).
+- A base URL that only mentions localhost, such as `me@localhost` or plain text, is refused with a message instead of being saved and failing later. Plain http needs an address on this computer; `http://[::1]` and names that end in `.localhost` count as one (#3217).
+- **Agent Settings** > **Agent Type** shows the chosen type and its buttons at once on a phone or tablet. The list of types is one line there, where it used to fill the screen (#3142).
+- The code editor on an iPhone or iPad no longer shows a grey keyboard picture over the text. A tap on the text opens the keyboard (#3122).
+- Refuse force deletion when a branch moves after confirmation, and show its recovery command (#3100).
+- Hovering the open Context card in the session panel no longer opens the Context explainer on top of it. (#3075)
+- The web UI's knock messages, network trust help and resume notice no longer tell you to type `/connect` commands. A knock you placed shows its countdown with Stop Knocking or Stop Redialing, and an accepted contact in the sidebar opens Knocks to choose its agents. (#3075)
+- Delete on a missed knock in the session panel asks first, because it cannot be undone. (#3075)
+- An agent's persona prompt and team brief now stay in its system prompt on every call, including after it leaves the hub or its history is compacted (#3063).
+- Open Agent Settings on Session and choose its model with the shared model picker (#3049)
+- Voice first start shows the live setup step (installing the runtime, downloading a model, warming it), labels fallback model downloads, shows a "Cancel" control that ends the setup with its installer and downloads unless another chat waits for it, and notes that a first start can take several minutes (#2975).
+- Add Provider waits for the saved harness catalog to include the models found by Check Connection before creating the first Default Profile (#2749).
+- Gem Studio says where to change the look of an agent in another folder or on another computer: its menu in the sidebar, then **Agent Settings** > **Appearance** (#2420).
+- The zigzag of a gem's squealing microphone has a dark edge, so it also shows on a white page (#2419).
+- The sound rings of a gem's megaphone have a dark edge, so they also show on a white page (#2418).
+- Save a plain gem portrait during short idle visits so it is available as a fallback. (#2416)
+- The wall that a gem pushes against in Wall Push is invisible now, as it was meant to be (#2415).
+- Make the raised hand on a stuck gem easier to recognize. (#2414)
+- Make the black Top Hat's silhouette visible on dark backgrounds (#2411)
+- In a gem's Super Mode, the laptop that was there first stays solid while the second one fades in and out, also when the gem turns (#2389).
+- Open computer-local chat links from the phone on the paired computer or copy them, and open other HTTP links in the phone browser (#2172).
+- The iPhone app no longer shows a bar with arrows and a checkmark above the keyboard. It covered the last line of the terminal. Tap outside a text field to close the keyboard.
+- Reduce conversation rendering work during streaming in the web UI (#2104).
+- Reduce mobile audio processing overhead during PhoneLink voice calls (#2095)
+- Reduce idle macOS web terminal process scanning overhead while preserving job cleanup (#2089)
+- Attached RPCs stay responsive during slow handlers and display backpressure, with turn requests kept in order (#2087).
+- Remote Web UI clients use the native WebSocket proxy for terminals, hub feeds and plugin sockets (#2073).
+- Speed up PhoneLink portal loading with compressed, revision-cached assets and hardened headers (#2069).
+- Reduce relay work when forwarding messages and updating linked-device presence (#2067).
+- Reduce relay message and admission overhead at high occupancy while preserving expiry and capacity limits (#2063).
+- Turning the email bridge off, or closing an agent that uses it, no longer hangs for up to 25 seconds on a Mac (#1514).
+- Existing global agent copies now receive bundled updates when unchanged, while user edits are preserved and replaced or removed seed files are backed up (#1303).
+- Two project folders with similar paths, such as `a_b/c` and `a/b_c`, no longer share chats and settings on macOS and Linux; existing projects keep their data (#1201).
+- Branching a live conversation now saves the original session and opens a separate branch without truncating its history (#1033).
+- Keep interrupted voice replies and their conversation threading in the original session when a session resets (#851).
+- Keep delivered ACP steering accepted if recording its history fails. (#583)
+
+### Security
+- Protect temporary TLS identity keys and check peer session encryption and key exchange (#2065).
+
 ## [0.35.0] - 2026-12-23
 
 ### Added
