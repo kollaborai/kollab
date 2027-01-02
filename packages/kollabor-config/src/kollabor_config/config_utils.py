@@ -297,7 +297,16 @@ def _windows_project_state_dir(
 
     own = root / "projects" / _own_project_state_name(project)
     if identity is None and _is_windows_state_dir(own):
-        return own.resolve()
+        recorded = _read_project_owner(own)
+        owner = _project_owner(project, None)
+        if recorded == owner:
+            return own.resolve()
+        if recorded is None:
+            raise ProjectStateLocationError(
+                f"Cannot establish ownership of existing project state: {own}. Inspect it, then select it "
+                f"with {selection_prefix}_PROJECT and {selection_prefix}_DIR"
+            )
+        raise ProjectStateLocationError(f"Project state belongs to another project: {own}")
     legacy_paths = [legacy_raw]
     cross_drive = not legacy_raw.is_absolute()
     if cross_drive:
