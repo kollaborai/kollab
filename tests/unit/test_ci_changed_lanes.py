@@ -88,6 +88,7 @@ def test_github_actions_directory_turns_on_both_lanes():
         "scripts/readme_shots/ui_stack.py",
         ".github/workflows/ci.yml",
         "tests/integration/test_issue_3160_ui_stack_e2e.py",
+        "tests/unit/test_issue_3200_ui_stack_files.py",
     ],
 )
 def test_ui_stack_paths_turn_on_the_stack_check(path):

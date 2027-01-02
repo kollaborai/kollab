@@ -704,6 +704,10 @@ jobs:
           uv run --with-requirements scripts/readme_shots/requirements.txt
           python -m playwright install --with-deps chromium
 
+      # The other test jobs have no bubblewrap and skip these.
+      - name: Check which files the stack can read
+        run: uv run python -m pytest tests/unit/test_issue_3200_ui_stack_files.py -q -rs -p no:cacheprovider
+
       - name: Boot the stack and check it in Chromium
         env:
           KOLLAB_UI_STACK_E2E: "1"
