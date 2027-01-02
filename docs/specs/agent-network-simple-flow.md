@@ -610,6 +610,11 @@ apart from the numbers, and it is only reachable through this setting.
 Switching to manual trust revokes any message still queued from open or agents trust, so nothing leaves without a human grant.
 Each device's trust is its own: a request from a manual device still runs as a task (status, cancel and a result back) on a device set to open. The other way round, a message from an open device is an ordinary hub turn on a manual one: it gets in only from a device and agent the human allowed (`/connect allow <device> <agent>`), and the agent answers on that message's thread, as on open trust, until the message expires or `/connect deny`. Nothing else leaves the manual device without a human grant.
 
+Idle agent relay loops check for work at least once per second, while active or
+queued work keeps the shorter processing interval. Local message delivery and
+outbound sends wake the loop immediately; existing relay job schedules remain in
+place.
+
 ### Story 8: the sealed config follows Marco
 
 On the Mac, Marco switches his loadout with `/llm` to `anthropic/claude-opus-5-5`.

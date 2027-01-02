@@ -3,6 +3,8 @@
 Wheel builds compile the checked-in frontend source into an isolated temporary
 directory and force-include those assets. A missing toolchain or failed build is
 an error; an older checkout dist must never substitute for the selected app.
+An editable install builds nothing: it loads the package from ``src``, and the
+server then serves ``frontend/dist`` and builds that itself (#3999).
 
 Set ``KOLLAB_FRONTEND_DIST`` to package an explicit prebuilt frontend without
 running npm or changing the checkout's dist directory. An invalid explicit
@@ -55,7 +57,8 @@ class CustomBuildHook(BuildHookInterface):
             raise ValueError("Frontend assets must not be symlinks")
 
     def initialize(self, version: str, build_data: dict[str, Any]) -> None:
-        del version
+        if version == "editable":
+            return
         package_root = Path(self.root)
         frontend = package_root / "frontend"
         # The Vite changelog module normally reads the monorepo's canonical

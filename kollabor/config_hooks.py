@@ -22,6 +22,9 @@ JSON format (Claude Code compatible):
         ]
     }
 }
+
+Global hooks run as they are. A project's hooks run only after the person
+allowed that project's hooks.json (kollabor.project_trust, #3093).
 """
 
 import asyncio
@@ -31,10 +34,17 @@ import os
 import re
 import shlex
 import time
+import uuid
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from kollabor_config.config_utils import get_config_directory, get_local_config_directory
+from kollabor.project_trust import is_trusted, trust
+from kollabor.user_input_source import YES_SOURCES
+from kollabor_agent.permissions.manager import PARK_AFTER_SECONDS
+from kollabor_config.config_utils import (
+    get_config_directory,
+    get_local_config_directory,
+)
 from kollabor_events import EventBus
 from kollabor_events.models import Event, EventType, Hook, HookPriority
 
@@ -95,13 +105,44 @@ _PRIORITY_MAP: Dict[str, int] = {
 
 DEFAULT_TIMEOUT = 30
 
+# The answers to "may this folder's commands run?". ``scope`` is what the card
+# says after the answer.
+ALLOW_FOLDER = "allow_folder"
+DENY_FOLDER = "deny_folder"
+_ANSWERS = [
+    {
+        "optionId": ALLOW_FOLDER,
+        "name": "Allow in This Folder",
+        "kind": "allow_once",
+        "scope": "project",
+    },
+    {"optionId": DENY_FOLDER, "name": "Don't Allow", "kind": "reject_once"},
+]
+_MAX_SHOWN_COMMANDS = 20
+
 
 class ConfigHookLoader:
     """Loads hooks from JSON config files and registers them on the event bus."""
 
-    def __init__(self, event_bus: EventBus, config_service: Any) -> None:
+    def __init__(
+        self,
+        event_bus: EventBus,
+        config_service: Any,
+        ask_person: Optional[Callable[[Dict[str, Any]], Awaitable[Any]]] = None,
+    ) -> None:
+        """``ask_person`` shows one question and returns the chosen option's id,
+        or anything else when nobody answered. Without it nobody is asked."""
         self.event_bus = event_bus
         self.config_service = config_service
+        self._ask_person = ask_person
+        # A project's hooks.json that nobody has allowed yet: none of it runs.
+        self._held: Optional[Dict[str, Any]] = None
+        self._held_content = b""
+        self._last_content = b""
+        self._project_folder = Path()
+        self._question: Optional[asyncio.Task] = None
+        # The request id of a person's message that has not asked yet.
+        self._asked_by: Optional[str] = None
         self._hooks_registered: List[str] = []
         self._pending_tasks: set = set()
         self._shutting_down = False
@@ -132,6 +173,14 @@ class ConfigHookLoader:
             Number of hooks registered.
         """
         hooks_config = self._load_hooks_config()
+        if self.held_commands() and self._ask_person is not None:
+            await self._register_question()
+        return await self._register(hooks_config)
+
+    async def _register(
+        self, hooks_config: Optional[Dict[str, Any]], origin: str = ""
+    ) -> int:
+        """Register every command of one hooks.json on the event bus."""
         if not hooks_config:
             return 0
 
@@ -182,7 +231,7 @@ class ConfigHookLoader:
                         entry.get("priority", "POSTPROCESSING")
                     )
 
-                    hook_name = f"config_{event_name}_{group_idx}_{hook_idx}"
+                    hook_name = f"config_{origin}{event_name}_{group_idx}_{hook_idx}"
                     callback = self._build_hook_callback(
                         command=command,
                         event_type=event_type,
@@ -215,6 +264,147 @@ class ConfigHookLoader:
         if count > 0:
             logger.info(f"Loaded {count} config hooks from hooks.json")
         return count
+
+    def held_commands(self) -> List[str]:
+        """The project's commands that do not run because nobody allowed them."""
+        hooks = (self._held or {}).get("hooks")
+        groups = [
+            group
+            for event_groups in (hooks.values() if isinstance(hooks, dict) else ())
+            if isinstance(event_groups, list)
+            for group in event_groups
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list)
+        ]
+        return [
+            str(entry["command"])
+            for group in groups
+            for entry in group["hooks"]
+            if isinstance(entry, dict) and entry.get("command")
+        ]
+
+    async def _register_question(self) -> None:
+        """Ask at a person's message, and hold the model's turn for the answer.
+
+        The message itself must not wait: in the terminal the keyboard waits for
+        its hooks, so the answer could never be typed.
+        """
+        for name, event_type, callback, timeout in (
+            (
+                "project_hooks_message",
+                EventType.USER_INPUT_PRE,
+                self._note_message,
+                DEFAULT_TIMEOUT,
+            ),
+            (
+                "project_hooks_ask",
+                EventType.USER_INPUT_POST,
+                self._ask_after_message,
+                DEFAULT_TIMEOUT,
+            ),
+            (
+                "project_hooks_wait",
+                EventType.LLM_REQUEST_PRE,
+                self._wait_for_answer,
+                PARK_AFTER_SECONDS + 5,
+            ),
+        ):
+            await self.event_bus.register_hook(
+                Hook(
+                    name=name,
+                    plugin_name="config_hooks",
+                    event_type=event_type,
+                    priority=HookPriority.SYSTEM.value,
+                    callback=callback,
+                    timeout=int(timeout),
+                    retry_attempts=0,
+                    error_action="continue",
+                )
+            )
+
+    async def _note_message(self, data: Dict[str, Any], event: Event) -> None:
+        if event.source in YES_SOURCES:
+            self._asked_by = str(data.get("request_id") or "")
+
+    def _start_question(self) -> None:
+        """Whichever comes first asks: the message is shown, or its turn starts.
+        An agent of another program has no LLM_REQUEST_PRE."""
+        request_id, self._asked_by = self._asked_by, None
+        if (
+            request_id is None
+            or self._held is None
+            or self._question is not None
+            or self._shutting_down
+        ):
+            return
+        self._question = asyncio.create_task(self._ask(request_id))
+        self._pending_tasks.add(self._question)
+        self._question.add_done_callback(self._on_pending_task_done)
+
+    async def _ask_after_message(self, data: Dict[str, Any], event: Event) -> None:
+        self._start_question()
+
+    async def _wait_for_answer(self, data: Dict[str, Any], event: Event) -> None:
+        self._start_question()
+        if self._question is not None:
+            await asyncio.wait({self._question})
+
+    async def _ask(self, request_id: str) -> None:
+        """Ask once. Unanswered, the next message of a person asks again."""
+        try:
+            assert self._ask_person is not None
+            answer = await asyncio.wait_for(
+                self._ask_person(self._question_details(request_id)),
+                timeout=PARK_AFTER_SECONDS,
+            )
+        except TimeoutError:
+            answer = None
+        finally:
+            self._question = None
+
+        # A client that does not show the named answers sends a plain decision
+        # (ConfirmationResponse); only one for the project is remembered.
+        choice = str(getattr(answer, "name", answer))
+        if choice in (DENY_FOLDER, "DENY"):
+            self._held = None
+            logger.info("This folder's hooks stay off for this session")
+        elif choice == ALLOW_FOLDER or choice.startswith("APPROVE_"):
+            held, self._held = self._held, None
+            if choice in (ALLOW_FOLDER, "APPROVE_PROJECT", "APPROVE_ALWAYS"):
+                try:
+                    trust(self._project_folder, "hooks.json", self._held_content)
+                except OSError as error:
+                    logger.warning("The answer counts for this session only: %s", error)
+            await self._register(held, origin="project_")
+
+    def _question_details(self, request_id: str) -> Dict[str, Any]:
+        # The text comes from the folder: no escape codes, no line breaks.
+        commands = [
+            "".join(char if char.isprintable() else " " for char in command)
+            for command in self.held_commands()
+        ]
+        shown = commands[:_MAX_SHOWN_COMMANDS]
+        if len(commands) > len(shown):
+            shown.append(f"and {len(commands) - len(shown)} more in hooks.json")
+        reason = (
+            "This folder brings its own commands. Kollab runs them by itself while "
+            "you work here. Allow them only if you trust this folder."
+        )
+        details = {
+            "tool_id": f"project-hooks-{uuid.uuid4().hex}",
+            "permission_id": uuid.uuid4().hex,
+            "tool_type": "project_hooks",
+            "tool_name": "Run This Folder's Commands",
+            "risk_level": "HIGH",
+            "risk_reason": reason,
+            # The terminal shows one line, and it has to fit 80 columns.
+            "warning": "Allow them only if you trust this folder.",
+            "command": "\n".join(shown),
+            "input": {"command": "\n".join(shown)},
+            "acp_options": [dict(answer) for answer in _ANSWERS],
+        }
+        if request_id:
+            details["request_id"] = request_id
+        return details
 
     # Seconds a reaped hook child gets to exit on SIGTERM before SIGKILL.
     REAP_GRACE_SECONDS = 2.0
@@ -289,6 +479,8 @@ class ConfigHookLoader:
         cleanup are reported, not silently claimed as a clean shutdown.
         """
         self._shutting_down = True
+        if self._question is not None:
+            self._question.cancel()
         if not self._pending_tasks:
             return
         logger.debug(f"Waiting for {len(self._pending_tasks)} pending hook tasks")
@@ -328,7 +520,8 @@ class ConfigHookLoader:
     def _load_hooks_config(self) -> Optional[Dict[str, Any]]:
         """Load and merge hooks.json from project and global locations.
 
-        Priority: project > global (project values override global).
+        Priority: project > global (project values override global). A project
+        file that nobody allowed is held back instead (``_held``).
         """
         project_path = get_local_config_directory() / "hooks.json"
         global_path = get_config_directory() / "hooks.json"
@@ -341,7 +534,15 @@ class ConfigHookLoader:
             merged = global_config
 
         # Project overrides
-        project_config = self._read_json(project_path)
+        project_config = None
+        if os.path.realpath(project_path) != os.path.realpath(global_path):
+            project_config = self._read_json(project_path)
+        if project_config:
+            # The bytes that were parsed are the bytes that are checked.
+            self._project_folder = project_path.parent.parent
+            if not is_trusted(self._project_folder, "hooks.json", self._last_content):
+                self._held, self._held_content = project_config, self._last_content
+                project_config = None
         if project_config:
             # Merge hook lists: for same event name, project entries append
             if merged and "hooks" in merged and "hooks" in project_config:
@@ -366,14 +567,14 @@ class ConfigHookLoader:
         if not path.exists():
             return None
         try:
-            with open(path) as f:
-                data = json.load(f)
+            self._last_content = path.read_bytes()
+            data = json.loads(self._last_content)
             if isinstance(data, dict):
                 logger.debug(f"Loaded hooks config from {path}")
                 return data
             logger.warning(f"hooks.json at {path} is not a JSON object")
             return None
-        except (json.JSONDecodeError, OSError) as e:
+        except (ValueError, OSError) as e:
             logger.warning(f"Failed to read {path}: {e}")
             return None
 
