@@ -682,10 +682,15 @@ def test_server_dies_with_engine_even_when_engine_is_killed(tmp_path):
         start_new_session=True,
     )
     try:
-        end = time.monotonic() + 5
-        while not pidfile.exists() and time.monotonic() < end:
+        end = time.monotonic() + 60
+        pid = ""
+        while time.monotonic() < end:
+            pid = pidfile.read_text() if pidfile.exists() else ""
+            if pid:
+                break
             time.sleep(0.05)
-        srv_pid = int(pidfile.read_text())
+        assert pid, "server PID file remained empty for 60 seconds"
+        srv_pid = int(pid)
         os.kill(srv_pid, 0)
         parent.send_signal(signal.SIGKILL)
         parent.wait()

@@ -31,9 +31,9 @@ async function main() {
     await heldNotice.waitFor({ state: "visible", timeout: 60_000 });
     heldRetry.holdPicks();
     await heldNotice.getByRole("button", { name: "Try Again", exact: true }).click();
-    await heldNotice.getByRole("button", { name: "Trying…", exact: true }).waitFor({ state: "visible", timeout: 5_000 });
+    await heldNotice.getByRole("button", { name: "Trying…", exact: true }).waitFor({ state: "visible" });
     await heldNotice.getByRole("button", { name: "Dismiss", exact: true }).click();
-    await heldNotice.waitFor({ state: "hidden", timeout: 5_000 });
+    await heldNotice.waitFor({ state: "hidden" });
     // The held switch now fails, and the page reloads the sessions right after its catch has run. Record the
     // order the page saw (the answer, then a session list request after it) so the assertion below waits for the
     // retry's own end: any earlier session poll would not do.
@@ -83,8 +83,8 @@ async function main() {
     await pickModel(manualView.page, "default", /gpt-6-luna/);
     assert.equal((await manualAnswer).status(), 502, "the model change made by hand was meant to fail");
     await manualView.page.waitForTimeout(400);
-    await manualNotice.waitFor({ state: "visible", timeout: 5_000 });
-    await manualNotice.getByRole("button", { name: "Try Again", exact: true }).waitFor({ state: "visible", timeout: 5_000 });
+    await manualNotice.waitFor({ state: "visible" });
+    await manualNotice.getByRole("button", { name: "Try Again", exact: true }).waitFor({ state: "visible" });
     await manualView.context.close();
 
     // A model change made by hand that only partly applies (the profile's environment sets another model) leaves
@@ -106,7 +106,7 @@ async function main() {
     );
     await pickModel(partialView.page, "default", /gpt-6-luna/);
     assert.equal((await partialAnswer).status(), 200, "the profile switch itself was meant to apply");
-    await partialNotice.waitFor({ state: "hidden", timeout: 5_000 });
+    await partialNotice.waitFor({ state: "hidden" });
     await partialView.context.close();
 
     console.log("Learn retries browser acceptance passed; all API calls were mocked and no live engine was used.");

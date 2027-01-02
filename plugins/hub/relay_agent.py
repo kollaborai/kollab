@@ -300,6 +300,7 @@ class RelayAgentBridge:
         self._local_pending = collections.deque(maxlen=64)
         self._cache = {}
         self._directory_warning_times = collections.OrderedDict()
+        self._wake = asyncio.Event()
         self._loop_task = None
         self._resume_task = None
         self._arrivals_task = None
@@ -1524,6 +1525,9 @@ class RelayAgentBridge:
 
     async def close(self):
         self._closed = True
+        wake = getattr(self, "_wake", None)
+        if wake is not None:
+            wake.set()
         # Cancel queued starts before yielding to the owned cleanup task, so a
         # start already in the event loop's ready queue cannot install its
         # handler after shutdown has been requested.
@@ -1656,6 +1660,8 @@ class RelayAgentBridge:
     async def _run(self):
         next_election = 0.0
         while not self._closed:
+            self._wake.clear()
+            round_failed = False
             try:
                 if time.monotonic() >= next_election:
                     await self._ensure_owner()
@@ -1695,7 +1701,40 @@ class RelayAgentBridge:
             except Exception:
                 # No content, state paths, tokens, or remote exception text.
                 logger.warning("relay agent processing temporarily unavailable")
-            await asyncio.sleep(0.2)
+                round_failed = True
+            if self._closed:
+                break
+            try:
+                llm = self.llm
+                busy = (
+                    self.active is not None
+                    or self._local_pending
+                    or (llm is not None and (llm.is_processing or getattr(llm, "cancel_processing", False)))
+                    or self._pending_remote_cancellation is not None
+                    or (self.store is not None and self.store.queued(self.identity.agent_id))
+                )
+            except Exception:
+                logger.warning("relay agent processing temporarily unavailable")
+                busy = True
+            now = time.monotonic()
+            deadlines = [next_election, getattr(self, "_next_event_wake", 0.0)]
+            if self.commands:
+                deadlines.extend((self._next_busy_directory, self._next_outbox, self._next_knock_tick))
+                if self._directory_task is None or self._directory_task.done():
+                    deadlines.append(self._next_directory)
+                if self._arrivals_task is None or self._arrivals_task.done():
+                    deadlines.append(self._next_arrivals)
+            if self.peer_mesh:
+                deadlines.append(self._next_peer_refresh)
+            delay = min(
+                [0.2 if busy else 1.0]
+                + [max(0.0, deadline - now) for deadline in deadlines
+                   if deadline > 0 and (deadline > now or not round_failed)]
+            )
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=delay)
+            except asyncio.TimeoutError:
+                pass
 
     async def _announce_arrivals(self):
         """Tell the human in the main pane about a new join request or knock."""
@@ -2397,6 +2436,7 @@ class RelayAgentBridge:
             )
         else:
             self.store.queue_outbound(state.room, payload)
+        self._wake.set()
         if kind == "progress":
             return {"id": payload["id"], "state": "queued", "duplicate": False}
         return await self._flush_outbound(payload["id"])
@@ -2988,6 +3028,7 @@ class RelayAgentBridge:
             }
 
     async def _rpc_deliver(self, params):
+        self._wake.set()
         if not isinstance(params, dict) or not params.keys() >= {"id"}:
             raise RelayError("invalid local delivery")
         self._state()

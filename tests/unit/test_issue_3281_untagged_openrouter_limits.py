@@ -38,7 +38,7 @@ SHIPPED_LIMITS = {
     "deepseek/deepseek-v4.1-flash-1214:tee": (1048576, 65536),
     "~deepseek/deepseek-flash-latest": (1048576, 384000),
     "~deepseek/deepseek-flash-latest:tee": (1048576, 65536),
-    "thinkingmachines/inkling-2-small": (1048576, 943718),
+    "thinkingmachines/inkling-2-small": (1048576, 40960),
     "thinkingmachines/inkling-2-small:tee": (524288, 471859),
     "moonshotai/kimi-k3": (1048576, 943718),
     "moonshotai/kimi-k3:batch": (1048576, 16384),
@@ -49,7 +49,7 @@ SHIPPED_LIMITS = {
     "qwen/qwen3.7-plus:batch": (262144, 131072),
     "nvidia/nemotron-3-ultra-550b-a55b": (262144, 235929),
     "nvidia/nemotron-3-ultra-550b-a55b:free": (1000000, 65536),
-    "qwen/qwen3.6-27b": (262144, 32768),
+    "qwen/qwen3.6-27b": (262144, 81920),
     "qwen/qwen3.6-27b:tee": (262144, 65536),
 }
 
@@ -325,7 +325,7 @@ def test_compaction_starts_with_a_malformed_own_file(tmp_path, monkeypatch, own)
         compaction, "resolve_global_path", lambda *parts: tmp_path.joinpath(*parts)
     )
 
-    assert compaction._load_model_registry()["models"][INKLING]["max_output"] == 943718
+    assert compaction._load_model_registry()["models"][INKLING]["max_output"] == 40960
 
 
 @pytest.mark.parametrize("spell", [str.lower, str.upper])
@@ -344,7 +344,7 @@ def test_a_reader_of_one_exact_id_gets_a_persons_own_entry(tmp_path, monkeypatch
 def test_a_reader_of_one_exact_id_gets_the_bundled_entry_without_an_own_one(monkeypatch):
     monkeypatch.setattr(model_registry, "_REGISTRY", None)
 
-    assert model_registry_info(INKLING)["max_output"] == 943718
+    assert model_registry_info(INKLING)["max_output"] == 40960
     assert model_registry_info(INKLING_TEE)["max_output"] == 471859
 
 

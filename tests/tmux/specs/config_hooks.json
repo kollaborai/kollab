@@ -1,30 +1,118 @@
 {
   "name": "config-hooks",
-  "description": "Verify config hooks system loads without errors during startup. The hooks file is written into the spec's own project folder (the runner's throwaway one), where the app runs, never into the repo folder the developer's live agents use.",
+  "description": "A project's hooks.json runs nothing until the person allowed it (#3093). The first message shows one question with the command, also with approval_mode trust_all, and the model's turn waits for the answer. Allowed, the hook runs for the tool call of that same turn, and the next start asks nothing. Local fake model (tests/tmux/lib/fake_llm.py, \"quotecall\"); the hooks file is in the runner's throwaway project folder.",
   "config": {
-    "command": "bash -c 'R=$PWD; cd \"$KOLLAB_PROJECT_ROOT\" && mkdir -p .kollab && echo \"{\\\"hooks\\\":{\\\"UserPromptSubmit\\\":[{\\\"hooks\\\":[{\\\"type\\\":\\\"command\\\",\\\"command\\\":\\\"echo ok\\\"}]}]}}\" > .kollab/hooks.json && python \"$R/main.py\"'",
-    "app_init_sleep": 5,
+    "command": "bash -c 'R=$PWD; cd \"$KOLLAB_PROJECT_ROOT\" && exec python \"$R/main.py\" --no-daemon'",
+    "app_init_sleep": 3,
     "show_captures": false,
-    "term_width": 120,
-    "term_height": 30
+    "key_delay": 0.3,
+    "term_width": 140,
+    "term_height": 36
   },
   "steps": [
-    { "action": "start_app" },
-    { "action": "capture" },
-
-    { "action": "section", "title": "Test 1: App starts normally with hooks.json" },
-    { "action": "assert_contains", "pattern": "Ready!|kollabor|>", "description": "App started with config hooks loaded" },
-
-    { "action": "section", "title": "Test 2: The hooks file in the project folder is the one loaded" },
+    {
+      "action": "section",
+      "title": "A project folder with its own hook"
+    },
     {
       "action": "shell",
-      "command": "grep -rh 'config hooks from hooks.json' \"$HOME\"/.kollab/projects/*/logs/kollab.log | head -1",
-      "description": "Log says the config hooks came from hooks.json",
-      "assert_contains": "Loaded 1 config hooks from hooks.json"
+      "description": "fake model, trust_all, one project hook",
+      "command": "R=$PWD; PY=$(command -v python); C=\"$HOME/.kollab-dev/.kollab\"; W=\"$KOLLAB_PROJECT_ROOT\"; mkdir -p \"$W/.kollab-dev\"; (\"$PY\" \"$R/tests/tmux/lib/fake_llm.py\" \"$HOME/fake.port\" >/dev/null 2>&1 &); for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -s \"$HOME/fake.port\" ] && break; sleep 0.3; done; printf '{\"application\":{\"setup_completed\":true},\"kollabor\":{\"permissions\":{\"approval_mode\":\"trust_all\"},\"llm\":{\"active_profile\":\"fake\",\"profiles\":{\"fake\":{\"provider\":\"custom\",\"model\":\"fake-echo\",\"base_url\":\"http://127.0.0.1:%s/v1\",\"api_key\":\"not-a-real-key\"}}}}}' \"$(cat \"$HOME/fake.port\")\" > \"$C/config.json\"; printf '{\"hooks\":{\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"touch project-hook-ran\"}]}]}}' > \"$W/.kollab-dev/hooks.json\"; echo \"fake model on port $(cat \"$HOME/fake.port\")\"",
+      "assert_contains": "fake model on port [0-9]+"
     },
-
-    { "action": "section", "title": "Test 3: No crash or error visible" },
-    { "action": "capture" },
-    { "action": "assert_not_contains", "pattern": "Traceback|Error.*config_hooks|ImportError", "description": "No config hook errors in output" }
+    {
+      "action": "start_app"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "[0-9]+ msg \\| [0-9]+ tok",
+      "timeout": 60,
+      "description": "status bar up"
+    },
+    {
+      "action": "assert_not_contains",
+      "pattern": "Run This Folder",
+      "description": "nothing is asked before the first message"
+    },
+    {
+      "action": "section",
+      "title": "The first message asks"
+    },
+    {
+      "action": "type",
+      "text": "please quotecall"
+    },
+    {
+      "action": "enter"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "Run This Folder's Commands",
+      "timeout": 40,
+      "description": "the question is on screen"
+    },
+    {
+      "action": "capture"
+    },
+    {
+      "action": "assert_contains",
+      "pattern": "touch project-hook-ran",
+      "description": "it shows the command"
+    },
+    {
+      "action": "assert_contains",
+      "pattern": "Allow in This Folder",
+      "description": "it offers to allow"
+    },
+    {
+      "action": "assert_contains",
+      "pattern": "Don't Allow",
+      "description": "it offers to refuse"
+    },
+    {
+      "action": "assert_not_contains",
+      "pattern": "outer-call-ran",
+      "description": "the model's turn waits"
+    },
+    {
+      "action": "shell",
+      "description": "the hook has not run",
+      "command": "ls \"$KOLLAB_PROJECT_ROOT/project-hook-ran\" 2>/dev/null || echo nothing-ran",
+      "assert_contains": "nothing-ran"
+    },
+    {
+      "action": "section",
+      "title": "Allowed, it runs in this turn"
+    },
+    {
+      "action": "type",
+      "text": "1"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "outer-call-ran",
+      "timeout": 40,
+      "description": "the turn went on and called its tool"
+    },
+    {
+      "action": "shell",
+      "description": "the hook ran for that tool call",
+      "command": "ls \"$KOLLAB_PROJECT_ROOT/project-hook-ran\" 2>/dev/null || echo nothing-ran",
+      "assert_contains": "/project-hook-ran"
+    },
+    {
+      "action": "shell",
+      "description": "the answer is kept outside the project",
+      "command": "cat \"$HOME/.kollab-dev/.kollab/trusted_folders.json\"",
+      "assert_contains": "hooks.json"
+    },
+    {
+      "action": "capture"
+    },
+    {
+      "action": "assert_not_contains",
+      "pattern": "Traceback|Run This Folder",
+      "description": "the question is gone"
+    }
   ]
 }

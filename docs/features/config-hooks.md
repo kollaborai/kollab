@@ -36,7 +36,9 @@ Create `.kollab/hooks.json` in your project root:
 }
 ```
 
-Restart Kollab. Now every time a `file_create` or `file_edit` tool call is about to
+Restart Kollab and send a message. Kollab asks once whether this folder's
+commands may run ([Allowing a Project's Hooks](#allowing-a-projects-hooks)).
+After you allow them, every time a `file_create` or `file_edit` tool call is about to
 execute, your script runs. It receives event data on stdin as JSON and
 can block, modify, or just observe the event.
 
@@ -51,6 +53,35 @@ Hooks are loaded from two locations and merged (project wins on conflict):
 
 When both files define hooks for the same event, project hooks are
 appended after global hooks.
+
+## Allowing a Project's Hooks
+
+A project folder can come from someone else, and its `hooks.json` starts
+programs on your computer. So none of a project's hooks run until you allow
+them. Your global hooks are your own and never ask.
+
+- **When Kollab asks:** at your first message in the folder. The question
+  lists the commands. The model starts after you answer, so the hooks already
+  count for that first turn. Hooks for the message itself
+  (`UserPromptSubmit`) and for the start (`SessionStart`) run from the next
+  message and the next start on.
+- **Allow in This Folder:** the hooks run now and every time you work in this
+  folder. When `hooks.json` changes, Kollab asks again.
+- **Don't Allow:** the hooks stay off for this session. The next start asks
+  again.
+- **No answer for about five minutes:** the model goes on without the hooks, and
+  your next message asks again.
+- **Trust All** (`/permissions trust`) does not answer this question. It is
+  about what the agent may do, not about who wrote the folder.
+- **Pipe mode** cannot ask. Hooks that are not allowed yet do not run, and
+  one line on stderr says so.
+
+Kollab checks `hooks.json` itself, not the scripts it starts. A script that
+changes later runs without a new question, so allow a folder only if you
+trust the people who can change it.
+
+The answers are in `~/.kollab/trusted_folders.json`, outside the project.
+Remove a folder's entry to be asked again.
 
 ## JSON Format
 
@@ -179,6 +210,10 @@ Your command communicates back via exit code and stdout JSON.
 | `0` | Success - parse stdout for response |
 | `2` | Block the event - stderr becomes the reason |
 | Other | Log warning, continue normally |
+
+When a `PreToolUse` hook blocks a tool, its stderr reason is returned in the
+tool result, even if the permission check approved the call earlier. If stderr
+is empty, the reason is `Blocked by config hook`.
 
 ### Response JSON (exit 0)
 
@@ -324,7 +359,8 @@ for pattern in blocked:
 The system is implemented in `kollabor/config_hooks.py` as a single
 class (`ConfigHookLoader`) that:
 
-1. Reads and merges hooks.json from project + global locations
+1. Reads and merges hooks.json from project + global locations; a project
+   file that nobody has allowed is held back (`kollabor/project_trust.py`)
 2. Resolves event names through the alias maps
 3. Creates async callbacks that spawn subprocesses
 4. Registers Hook objects on the existing event bus

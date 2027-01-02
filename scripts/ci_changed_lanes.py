@@ -30,6 +30,7 @@ UI_STACK_FILES = SHARED_FILES | {
     "kollabor_cli_main.py",
     "scripts/ci_changed_lanes.py",
     "tests/integration/test_issue_3160_ui_stack_e2e.py",
+    "tests/unit/test_issue_3200_ui_stack_files.py",
 }
 
 

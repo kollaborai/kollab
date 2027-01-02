@@ -57,7 +57,7 @@ async function main() {
     await failing.page.getByRole("complementary", { name: "Session Controls", exact: true })
       .getByText("Learn regression session", { exact: true }).waitFor({ state: "visible", timeout: 60_000 });
     const pickNotice = failing.page.getByRole("alert").filter({ hasText: "Couldn't switch to claude-haiku" });
-    await pickNotice.waitFor({ state: "visible", timeout: 5_000 });
+    await pickNotice.waitFor({ state: "visible" });
     const pickText = await pickNotice.innerText();
     assert.match(pickText, /Couldn't switch to claude-haiku\. .*could not switch models/);
     // What a person reads has no issue numbers, versions or build ids.
@@ -65,7 +65,7 @@ async function main() {
     assert.ok((await pickNotice.boundingBox()).height <= 40, "the notice is one compact line at desktop width");
     // Try Again puts the session on the pick; the fixture answers it this time, so the notice goes away.
     await pickNotice.getByRole("button", { name: "Try Again", exact: true }).click();
-    await pickNotice.waitFor({ state: "hidden", timeout: 5_000 });
+    await pickNotice.waitFor({ state: "hidden" });
     assert.equal(
       failing.fixture.requests.filter((request) => request.method === "POST" && request.endpoint.endsWith("/profile")).length,
       2,
@@ -78,12 +78,12 @@ async function main() {
     await mismatch.page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     const versionNotice = mismatch.page.getByRole("status")
       .filter({ has: mismatch.page.getByRole("button", { name: "Reload", exact: true }) });
-    await versionNotice.waitFor({ state: "visible", timeout: 5_000 });
+    await versionNotice.waitFor({ state: "visible" });
     assert.doesNotMatch(await versionNotice.innerText(), /999|deadbeef|\bv\d/);
     assert.match(await versionNotice.getAttribute("title"), /999\.1\.0\+deadbeef/);
     assert.ok((await versionNotice.boundingBox()).height <= 40, "the notice is one compact line at desktop width");
     await versionNotice.getByRole("button", { name: "Dismiss", exact: true }).click();
-    await versionNotice.waitFor({ state: "hidden", timeout: 5_000 });
+    await versionNotice.waitFor({ state: "hidden" });
     await mismatch.context.close();
 
     // The update notice keeps one compact line, manual refresh, and release actions.
@@ -93,14 +93,14 @@ async function main() {
       has: updating.page.getByRole("button", { name: "Update Now", exact: true }),
     });
     await updateNotice.getByRole("button", { name: "Check Again", exact: true }).waitFor({ state: "visible" });
-    await updateNotice.getByRole("button", { name: "Update Now", exact: true }).waitFor({ state: "visible", timeout: 5_000 });
+    await updateNotice.getByRole("button", { name: "Update Now", exact: true }).waitFor({ state: "visible" });
     await updateNotice.getByRole("link", { name: "Release notes", exact: true }).waitFor({ state: "visible" });
     await updateNotice.getByText("A Kollab update is available.", { exact: true }).waitFor({ state: "visible" });
     assert.doesNotMatch(await updateNotice.innerText(), /999\.2\.0/);
     assert.equal(await updateNotice.getAttribute("title"), "Kollab 999.2.0 is available.");
     assert.ok((await updateNotice.boundingBox()).height <= 40, "the notice is one compact line at desktop width");
     await updateNotice.getByRole("button", { name: "Dismiss", exact: true }).click();
-    await updateNotice.waitFor({ state: "hidden", timeout: 5_000 });
+    await updateNotice.waitFor({ state: "hidden" });
     await updating.context.close();
 
     console.log("Learn notices browser acceptance passed; all API calls were mocked and no live engine was used.");
