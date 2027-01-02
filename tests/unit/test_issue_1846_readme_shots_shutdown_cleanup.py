@@ -34,7 +34,7 @@ def test_hub_stop_timeout_still_terminates_runner_processes(monkeypatch, tmp_pat
     (work / "browsers" / "chromium-123").mkdir(parents=True)
     dependency_worktree = tmp_path / "dependency-worktree"
     (dependency_worktree / "packages/kollabor-webui/frontend/node_modules").mkdir(parents=True)
-    processes = []
+    processes, start_limits = [], []
 
     class FakeProcess:
         def __init__(self, *args, **kwargs):
@@ -54,7 +54,8 @@ def test_hub_stop_timeout_still_terminates_runner_processes(monkeypatch, tmp_pat
         if "--hub" in argv:
             raise subprocess.TimeoutExpired(argv, 15)
         if "--as" in argv:
-            (Path(kwargs["env"]["HOME"]) / ".kollab/engine.token").write_text("token")
+            (Path(kwargs["env"]["HOME"]) / ".kollab-dev/.kollab/engine.token").write_text("token")
+            start_limits.append(kwargs["timeout"])
         return SimpleNamespace(returncode=0, stderr="")
 
     monkeypatch.setattr(sys, "argv", ["run.py", "--out", str(tmp_path / "out"), "--work", str(work)])
@@ -83,8 +84,9 @@ def test_hub_stop_timeout_still_terminates_runner_processes(monkeypatch, tmp_pat
 
     monkeypatch.setattr(RUNNER, "terminate_owned", track_cleanup)
 
-    with pytest.raises(subprocess.TimeoutExpired):
+    with pytest.raises(RuntimeError, match="capture setup failed"):  # the first error, not the clean-up's (#4001)
         RUNNER.main()
 
+    assert start_limits == [180] * 4
     assert cleanup_calls == [processes]
     assert processes and all(process.ended for process in processes)
