@@ -54,6 +54,25 @@ describe("remote adapter installation", () => {
     expect(request.mock.calls.at(-1)?.[0]).toBe("/sessions/other/agent-settings/adapter_install");
   });
 
+  it("stops at the deadline when a state poll stays pending", async () => {
+    vi.useFakeTimers();
+    const api = new EngineApi();
+    const request = vi.spyOn(api, "request")
+      .mockResolvedValueOnce(Response.json({ state: "installing", message: "" }))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}));
+    const settled = vi.fn();
+    void api.remoteDeviceSettings("other").installAcpAdapter("codex-cli").then(settled);
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(request).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(598000);
+
+    expect(settled).toHaveBeenCalledWith({
+      success: false,
+      message: "The install is taking longer than expected. Press Install to check again.",
+    });
+  });
+
   it("passes errors through and returns idle messages", async () => {
     const api = new EngineApi();
     const error = new Error("Disconnected");
