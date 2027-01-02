@@ -1,6 +1,7 @@
 """Read-only Hub state check before discarding an isolated tmux test HOME."""
 
 import hashlib
+import os
 import stat
 import sys
 from pathlib import Path
@@ -60,7 +61,9 @@ def cleanup_test_hub(
             return False
 
     if private:
-        if socket_root != home / "hs":
+        if socket_root.parent != Path(os.path.realpath("/tmp")) or not socket_root.name.startswith(
+            ("kollab-tmux-hs-", "kollab-tmux-hs.")
+        ):
             return False
         exists = _directory_exists(socket_root)
         if exists is None:

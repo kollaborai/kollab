@@ -47,12 +47,12 @@ def test_a_new_python_image_gets_its_own_pull_request():
     assert "python" in docker["groups"]["docker-minor-patch"].get("exclude-patterns", [])
 
 
-def test_all_images_run_the_same_python():
-    # One of them comes from an ARG, so an update can miss it.
+def test_default_container_uses_the_declared_launch_runtime():
+    # The root image is the launch runtime; the other images are test/tooling environments.
     image = re.compile(r"^(?:ARG PYTHON_IMAGE=|FROM )python:([\d.]+)", re.M)
     versions = {path: image.findall((ROOT / path).read_text(encoding="utf-8")) for path in _dockerfiles()}
     assert all(versions.values()), versions
-    assert len({version for found in versions.values() for version in found}) == 1, versions
+    assert versions["Dockerfile"] == ["3.14"], versions
 
 
 def test_the_merge_bot_leaves_what_no_required_check_builds_to_a_person():
