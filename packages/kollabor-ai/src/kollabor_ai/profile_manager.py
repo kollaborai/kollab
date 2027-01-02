@@ -1272,6 +1272,11 @@ class LLMProfile:
         else:
             command, pass_env = (), ()
 
+        timeout = data.get("timeout", 0)
+        if timeout is not None and (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)):
+            logger.warning("Profile %r: invalid timeout; using provider default", name)
+            timeout = 0
+
         return cls(
             name=name,
             provider=provider,
@@ -1287,7 +1292,7 @@ class LLMProfile:
             model=data.get("model", ""),
             temperature=data.get("temperature", 0.7),
             max_tokens=data.get("max_tokens"),
-            timeout=data.get("timeout", 0),
+            timeout=timeout,
             description=data.get("description", ""),
             extra_headers=data.get("extra_headers", {}),
             hidden_models=(
@@ -1525,16 +1530,14 @@ class ProfileManager:
         self._profiles[profile.name] = profile
 
     def saved_profile_names(self) -> set[str]:
-        """Names of the profiles in the shared config file right now.
-
-        Read from the file, so a profile another window saved since this
-        manager loaded is among them. The manager's own state stays as it is.
-        """
-        data = self._read_profile_runtime_config(
-            self._profile_runtime_config_paths()[0]
-        )
-        profiles = self._profile_runtime_llm_config(data or {}).get("profiles")
-        return set(profiles) if isinstance(profiles, dict) else set()
+        """Names currently saved in the shared and project configs."""
+        names: set[str] = set()
+        for path in self._profile_runtime_config_paths():
+            data = self._read_profile_runtime_config(path)
+            profiles = self._profile_runtime_llm_config(data or {}).get("profiles")
+            if isinstance(profiles, dict):
+                names.update(profiles)
+        return names
 
     def _profile_runtime_config_paths(self) -> tuple[Path, Optional[Path]]:
         """Return the shared and selected workspace config paths."""
@@ -2226,6 +2229,12 @@ class ProfileManager:
 
         if not isinstance(merged_profiles, dict):
             merged_profiles = {}
+        if active is not None and not isinstance(active, str):
+            logger.warning("Invalid active_profile; using the default profile")
+            active = None
+        if default is not None and not isinstance(default, str):
+            logger.warning("Invalid default_profile; using the default profile")
+            default = "default"
         return self._add_provisioned_profiles(merged_profiles), active, default
 
     @staticmethod
@@ -2658,7 +2667,7 @@ class ProfileManager:
 
         Args:
             profile: Profile to save
-            new: Refuse a name that is already in the global config. Another
+            new: Refuse a name that is already in either config. Another
                 window may have saved a profile under it since this one read
                 the file.
 
@@ -2808,29 +2817,27 @@ class ProfileManager:
             ) -> bool:
                 config_path.parent.mkdir(parents=True, exist_ok=True)
 
-                lock_path = config_path.with_name(f"{config_path.name}.lock")
-                with locked_file(lock_path, private=True):
-                    if config_path.exists():
-                        config_data = json.loads(config_path.read_text(encoding="utf-8"))
-                    else:
-                        config_data = {}
+                if config_path.exists():
+                    config_data = json.loads(config_path.read_text(encoding="utf-8"))
+                else:
+                    config_data = {}
 
-                    if "kollabor" not in config_data:
-                        config_data["kollabor"] = {}
-                    if "llm" not in config_data["kollabor"]:
-                        config_data["kollabor"]["llm"] = {}
-                    if "profiles" not in config_data["kollabor"]["llm"]:
-                        config_data["kollabor"]["llm"]["profiles"] = {}
+                if "kollabor" not in config_data:
+                    config_data["kollabor"] = {}
+                if "llm" not in config_data["kollabor"]:
+                    config_data["kollabor"]["llm"] = {}
+                if "profiles" not in config_data["kollabor"]["llm"]:
+                    config_data["kollabor"]["llm"]["profiles"] = {}
 
-                    saved_profiles = config_data["kollabor"]["llm"]["profiles"]
-                    if new and location == "global" and profile.name in saved_profiles:
-                        raise ValueError(f"'{profile.name}' was saved in the meantime")
-                    saved_profiles[profile.name] = _build_profile_dict(secret_name)
+                saved_profiles = config_data["kollabor"]["llm"]["profiles"]
+                if new and profile.name in saved_profiles:
+                    raise ValueError(f"'{profile.name}' was saved in the meantime")
+                saved_profiles[profile.name] = _build_profile_dict(secret_name)
 
-                    write_text_atomic(
-                        config_path,
-                        json.dumps(config_data, indent=2, ensure_ascii=False),
-                    )
+                write_text_atomic(
+                    config_path,
+                    json.dumps(config_data, indent=2, ensure_ascii=False),
+                )
 
                 logger.info(
                     f"Saved profile '{profile.name}' to {location} config: {config_path}"
@@ -2838,29 +2845,34 @@ class ProfileManager:
                 return True
 
             global_path = get_global_config_path()
-            _write_profile_config(global_path, "global", profile.name)
-
-            # Also update local config if it already has LLM profiles
             local_path = next(
                 (path for path in get_local_config_path_candidates() if path.exists()),
                 get_local_config_path(),
             )
-            # Run from $HOME the "local" config is the global one: it was just
-            # written, and a second write would swap its reference for a scoped one.
-            if local_path.exists() and local_path.resolve() != global_path.resolve():
-                try:
+            use_local = local_path.exists() and local_path.resolve() != global_path.resolve()
+            # Hold both locks across the collision check and writes. Otherwise a
+            # project collision could leave a new shared profile behind.
+            with ExitStack() as locks:
+                paths = (global_path, local_path) if use_local else (global_path,)
+                for path in sorted(paths, key=lambda item: str(item.resolve())):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    locks.enter_context(locked_file(path.with_name(f"{path.name}.lock"), private=True))
+                if new and use_local:
                     local_data = json.loads(local_path.read_text(encoding="utf-8"))
-                    local_profiles = (
-                        local_data.get("kollabor", {}).get("llm", {}).get("profiles")
-                    )
-                    if local_profiles:
-                        _write_profile_config(
-                            local_path,
-                            "local",
-                            _project_secret_name(profile.name, local_path),
-                        )
-                except Exception as e:
-                    logger.debug(f"Skipping local config update: {e}")
+                    local_profiles = local_data.get("kollabor", {}).get("llm", {}).get("profiles", {})
+                    if profile.name in local_profiles:
+                        raise ValueError(f"'{profile.name}' was saved in the meantime")
+                _write_profile_config(global_path, "global", profile.name)
+                if use_local:
+                    try:
+                        local_data = json.loads(local_path.read_text(encoding="utf-8"))
+                        local_profiles = local_data.get("kollabor", {}).get("llm", {}).get("profiles")
+                        if local_profiles:
+                            _write_profile_config(
+                                local_path, "local", _project_secret_name(profile.name, local_path)
+                            )
+                    except Exception as e:
+                        logger.debug(f"Skipping local config update: {e}")
 
             profile.session_choice = {}
             return True
@@ -3199,7 +3211,7 @@ class ProfileManager:
 
         def active_profile_is_removed(llm: dict) -> bool:
             active_name = llm.get("active_profile")
-            if active_name not in removed:
+            if not isinstance(active_name, str) or active_name not in removed:
                 return False
             profiles = llm.get("profiles", {})
             active_profile = profiles.get(active_name) if isinstance(profiles, dict) else None
@@ -3590,7 +3602,11 @@ class ProfileManager:
                     and (profile.api_key or "").startswith(KEYRING_SENTINEL_PREFIX)
                     else None
                 )
-                if not self.save_profile_values_to_config(profile):
+                if new_name and new_name != original_name:
+                    saved = self.save_profile_values_to_config(profile, new=True)
+                else:
+                    saved = self.save_profile_values_to_config(profile)
+                if not saved:
                     if new_name and new_name != original_name:
                         self._profiles.pop(new_name, None)
                     profile.__dict__.clear()

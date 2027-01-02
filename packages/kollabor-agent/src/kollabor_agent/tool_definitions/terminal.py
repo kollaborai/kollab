@@ -105,7 +105,8 @@ terminal_read_tool = ToolDefinition(
     name="terminal-read",
     description=(
         "Run a read-only terminal command. Only commands accepted by the read-only "
-        "command policy are executed; writes and unsupported shell syntax are refused."
+        "command policy are executed; read-only commands may be joined with &&. "
+        "Writes and other shell syntax are refused."
     ),
     category="terminal",
     risk_level="low",

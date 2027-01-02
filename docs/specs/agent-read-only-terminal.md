@@ -27,7 +27,10 @@ output when allowed. A refused command returns a reason, such as
 - Tool name: `terminal-read`; the model-facing tool type is `terminal_read`.
 - Required input: non-empty `command` string. Optional input: `cwd`, which must
   resolve inside the project workspace.
-- The executor rejects compound shell syntax, unsupported escaping, background
+- The executor accepts up to 16 read-only commands joined by `&&`, validates every
+  member before execution, and stops at the first failing command. The whole
+  sequence shares the timeout and output budget. No shell is invoked.
+- The executor rejects other compound shell syntax, unsupported escaping, background
   requests, path-qualified executables, hard-blocked commands, Git operations
   that leave the project, recursive or symlink-following `ls`, and commands the
   existing read-only classifier does not accept.
@@ -46,8 +49,9 @@ output when allowed. A refused command returns a reason, such as
   file is created.
 - If the requested working directory resolves outside the project, then the
   tool refuses the command.
-- If a command uses compound shell operators or background execution, then the
-  tool refuses it before execution.
+- If commands joined by `&&` are all permitted, they run in order; failure stops
+  the sequence. If any member is refused, none run. Other shell operators and
+  background execution are refused before execution.
 - If `ls` requests recursive traversal or symlink dereferencing, then the tool
   refuses it before execution, including when no explicit path is supplied.
 - If a command is not recognized by the read-only classifier, then the tool
@@ -56,7 +60,7 @@ output when allowed. A refused command returns a reason, such as
 ## Failure modes
 - Empty or malformed command: refuse without executing.
 - Command exceeds the read-only policy size limit or is invalid UTF-8: refuse.
-- Unsupported shell syntax, escaping, or executable path: refuse.
+- Unsupported shell syntax, empty or more than 16 sequence members, escaping, or executable path: refuse.
 - Recursive or symlink-following `ls`: refuse.
 - Working directory escapes the project or cannot be resolved: refuse.
 - Hard-blocked, out-of-project Git, or unclassified command: refuse.
@@ -70,6 +74,8 @@ output when allowed. A refused command returns a reason, such as
   source, while preserving the existing unrestricted `terminal` grant.
 
 ## Test plan
+- `tests/unit/llm/test_issue_3869_terminal_read_sequences.py` covers sequence
+  validation, execution order, short-circuiting, syntax, and shared output limits.
 - `tests/unit/llm/test_tool_executor.py::TestToolExecutor.test_terminal_read_only_tool_allows_reads_and_refuses_writes`
   verifies allowed argv dispatch, refusal, and no file creation.
 - `tests/tmux/specs/agent_terminal_read.json` covers the agent-facing read and

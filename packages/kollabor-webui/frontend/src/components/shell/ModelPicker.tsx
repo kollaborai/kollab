@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
-import { ArrowDownFilled, SearchNormal1Filled, Star1Filled, TickCircleFilled } from "@aliimam/icons";
+import { ArrowDownFilled, SearchNormal1Filled, Setting2Filled, Star1Filled, TickCircleFilled } from "@aliimam/icons";
 import type { EngineApi, ModelChoice, Profile } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -82,7 +82,9 @@ export function ModelPicker({
   row,
   icon,
   wrapTrigger,
+  onManageProviders,
 }: {
+  onManageProviders?: () => void;
   id?: string;
   api: EngineApi;
   /** Shown until the engine's list arrives, or when it can't send one. */
@@ -302,16 +304,25 @@ export function ModelPicker({
       <PopoverContent
         align="start"
         collisionPadding={12}
-        className="bg-sidebar text-sidebar-foreground flex w-[26rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl p-0 shadow-2xl"
+        className="bg-sidebar text-sidebar-foreground flex max-h-[min(26rem,calc(100dvh-1.5rem))] w-[26rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl p-0 shadow-2xl"
       >
-        <nav aria-label="Model sources" className="bg-foreground/[0.03] flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto py-2">
-          {railButton(FAVORITES, "Favorites", <Star1Filled className="size-4" />)}
-          <span aria-hidden="true" className="h-1.5 shrink-0" />
-          {railProfiles.map(([profile, provider]) =>
-            railButton(profile, providerProfileLabel(profile), <ProfileMark profiles={profiles} profile={profile} provider={provider} className="size-5 text-[11px]" />),
-          )}
+        <nav aria-label="Model sources" className="bg-foreground/[0.03] flex w-12 shrink-0 flex-col items-center py-2">
+          <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
+            {railButton(FAVORITES, "Favorites", <Star1Filled className="size-4" />)}
+            <span aria-hidden="true" className="h-1.5 shrink-0" />
+            {railProfiles.map(([profile, provider]) =>
+              railButton(profile, providerProfileLabel(profile), <ProfileMark profiles={profiles} profile={profile} provider={provider} className="size-5 text-[11px]" />),
+            )}
+          </div>
+          {onManageProviders ? (
+            <button type="button" aria-label="Add or manage providers" title="Add or manage providers"
+              className="grid size-9 shrink-0 place-items-center rounded-lg outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => { toggle(false); onManageProviders(); }}>
+              <Setting2Filled className="size-4" aria-hidden="true" />
+            </button>
+          ) : null}
         </nav>
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <label className="bg-foreground/[0.05] m-2 flex h-9 pointer-coarse:h-11 shrink-0 items-center gap-2 rounded-lg px-2.5 focus-within:bg-[color-mix(in_oklab,var(--foreground)_var(--focus-shade-strength),transparent)]">
             <SearchNormal1Filled className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
             <input
@@ -357,7 +368,7 @@ export function ModelPicker({
               </Button>
             </p>
           ) : null}
-          <div ref={list} id={listId} role="listbox" aria-label="Models" className="max-h-80 min-h-24 overflow-y-auto px-1.5 pb-1.5">
+          <div ref={list} id={listId} role="listbox" aria-label="Models" className="max-h-80 min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5">
             {shownGroups.map(([profile, entries]) => (
               <div key={profile} role="group" aria-label={providerProfileLabel(profile)}>
                 {entries.map(({ choice, index }) => {

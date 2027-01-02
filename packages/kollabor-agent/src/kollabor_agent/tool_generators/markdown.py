@@ -122,7 +122,8 @@ def render_for_bundle(
     """
     if registry is None:
         registry = get_registry()
-    tools = registry.get_for_bundle(allowed_tools)
+    # The speak tool's note explains it while voice mode is on; it is no part of the prompt.
+    tools = [tool for tool in registry.get_for_bundle(allowed_tools) if tool.expose_native]
 
     # Group by category
     by_category: dict[str, list[ToolDefinition]] = {}

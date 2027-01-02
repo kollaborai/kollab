@@ -221,9 +221,6 @@ def test_completed_queue_turn_records_actual_profile_model_and_effort():
     )
     processor = object.__new__(QueueProcessor)
     processor._turn_lock = asyncio.Lock()
-    processor._after_turn = []
-    processor._open_voice_turn = None
-    processor._run_after_turn = AsyncMock()
     processor._stamp_turn = Mock()
     processor._execute_llm_turn_inner = AsyncMock(return_value="next-parent")
     processor.active_request_ids = ()
@@ -258,9 +255,6 @@ def test_failed_queue_turn_does_not_replace_the_last_completed_profile_record():
     )
     processor = object.__new__(QueueProcessor)
     processor._turn_lock = asyncio.Lock()
-    processor._after_turn = []
-    processor._open_voice_turn = None
-    processor._run_after_turn = AsyncMock()
     processor._stamp_turn = Mock()
 
     async def fail_turn(*_args):

@@ -1877,6 +1877,9 @@ class ContextCompactionPlugin(BasePlugin):
         if reason == "threshold" and self._acp_monotonic() < self._acp_compaction_retry_after:
             return "threshold compaction is waiting for its retry backoff"
         acp = self._acp_orchestrator()
+        if getattr(acp, "spend_paused", False):
+            llm = self.event_bus.get_service("llm_service")
+            return llm.spend_limit.pause_text
         lookup = getattr(acp, "advertised_command", None)
         command = lookup("compact") if callable(lookup) else None
         if not isinstance(command, str) or not command:

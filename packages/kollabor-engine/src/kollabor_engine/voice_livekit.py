@@ -3,7 +3,7 @@
 The server takes signaling and ICE over UDP on 127.0.0.1 on free ports, with a
 per-run key and secret that live only in this process and the server's
 environment. One worker process joins each room and calls back into the engine
-(/turns, /events); the engine never pushes to it. Stop is SIGTERM to the
+(/turns, /speech, /events); the engine never pushes to it. Stop is SIGTERM to the
 worker's process group; a worker that exits by itself ends its session
 (EngineRuntimeHost waits on wait_exited), and so does a room its user left
 (wait_abandoned asks the server who is in it).
@@ -14,8 +14,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import hashlib
-import hmac
 import json
 import logging
 import os
@@ -26,9 +24,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
+
+from kollabor_voice.livekit_token import sign
 
 from kollabor_config.proc_ctl import pid_alive
 
@@ -71,12 +71,8 @@ _SUPERVISE = (
 )
 
 
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
 def mint_livekit_jwt(
-    api_key: str,
+    key_name: str,
     api_secret: str,
     *,
     identity: str,
@@ -84,23 +80,10 @@ def mint_livekit_jwt(
     expires_at_s: int,
     now_s: int | None = None,
 ) -> str:
-    """HS256 LiveKit access token (iss=key, sub=identity, video grants)."""
+    """HS256 LiveKit access token (iss=the key's name, sub=identity, video grants)."""
     now = int(time.time()) if now_s is None else now_s
-    header = _b64(
-        json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode()
-    )
-    claims = {
-        "iss": api_key,
-        "sub": identity,
-        "nbf": now,
-        "exp": expires_at_s,
-        "video": video,
-    }
-    body = _b64(json.dumps(claims, separators=(",", ":")).encode())
-    signature = hmac.new(
-        api_secret.encode(), f"{header}.{body}".encode(), hashlib.sha256
-    ).digest()
-    return f"{header}.{body}.{_b64(signature)}"
+    claims = {"sub": identity, "nbf": now, "exp": expires_at_s, "video": video}
+    return sign(key_name, api_secret, claims)
 
 
 def room_name_for(binding: VoiceSessionBinding) -> str:
@@ -316,7 +299,8 @@ class LiveKitRuntime:
         self.port = 0
         self.rtc_udp_port = 0
         self.livekit_url = "ws://127.0.0.1:0"
-        self._api_key = "kv" + secrets.token_hex(8)
+        # The server's key pair: the name stands in every token, the secret only signs it.
+        self._key_name = "kv" + secrets.token_hex(8)
         self._api_secret = secrets.token_urlsafe(32)
         self._server: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
@@ -390,7 +374,7 @@ class LiveKitRuntime:
                 self.rtc_udp_port = _free_port(socket.SOCK_DGRAM)
                 self.livekit_url = f"ws://127.0.0.1:{self.port}"
                 env = dict(os.environ)
-                env["LIVEKIT_KEYS"] = f"{self._api_key}: {self._api_secret}"
+                env["LIVEKIT_KEYS"] = f"{self._key_name}: {self._api_secret}"
                 rtc_config = json.dumps(
                     {
                         "rtc": {
@@ -447,7 +431,7 @@ class LiveKitRuntime:
         if process is None or process.returncode is not None:
             return False
         token = mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity="engine-health",
             video={"roomList": True},
@@ -482,16 +466,25 @@ class LiveKitRuntime:
         that Kollab's code, so an idle one is replaced. An injected worker or
         KOLLAB_VOICE_PYTHON means voice is run by hand.
         """
+        await self.bring_server(progress)
+        if self._worker_argv or os.environ.get("KOLLAB_VOICE_PYTHON"):
+            return
+        await self.ensure_service(progress)
+
+    async def bring_server(self, progress: Callable[[str], None]) -> None:
+        """Get livekit-server, without which no room is possible here."""
         if self._binary() is None:
             progress("Installing voice support (first time only, a few minutes)")
             await self._install_server()
-        if self._worker_argv or os.environ.get("KOLLAB_VOICE_PYTHON"):
-            return
+
+    @staticmethod
+    async def ensure_service(progress: Callable[[str], None]) -> None:
+        """Start the voice service, which hears and speaks. Rooms on other computers use it too (#904)."""
         from kollabor_voice.bootstrap import prepared_runtime_python
         from kollabor_voice.client import VoiceClient
 
         client = VoiceClient()
-        await self._retire_stale_service(
+        await LiveKitRuntime._retire_stale_service(
             client, runtime_ready=prepared_runtime_python() is not None
         )
         try:
@@ -570,9 +563,9 @@ class LiveKitRuntime:
         # engine's interpreter has neither. KOLLAB_VOICE_PYTHON overrides.
         python = os.environ.get("KOLLAB_VOICE_PYTHON")
         if not python:
-            from kollabor_voice.bootstrap import prepared_runtime_python
+            from kollabor_voice.bootstrap import room_python
 
-            prepared = prepared_runtime_python()
+            prepared = room_python()
             if prepared is None:
                 raise RuntimeHostError(
                     "voice_runtime_not_ready",
@@ -615,7 +608,7 @@ class LiveKitRuntime:
         config = {
             "livekit_url": self.livekit_url,
             "worker_token": mint_livekit_jwt(
-                self._api_key,
+                self._key_name,
                 self._api_secret,
                 identity=f"worker-{binding.voice_session_id}",
                 video={
@@ -631,6 +624,8 @@ class LiveKitRuntime:
             "generation": binding.generation,
             "engine_url": self._engine_url(),
             "engine_token": self._engine_token(),
+            "computer": binding.computer.name if binding.computer else "",
+            "server": asdict(binding.computer.server) if binding.computer and binding.computer.server else None,
         }
         env = self._child_env(cmd_env)
         env.pop("KOLLAB_VOICE_WORKER_CONFIG", None)
@@ -669,7 +664,7 @@ class LiveKitRuntime:
         cmd, cmd_env = await self._bridge_command()
         room = room_name_for(binding)
         token = mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity=f"phone-{binding.voice_session_id}",
             video={
@@ -784,7 +779,7 @@ class LiveKitRuntime:
     async def _user_in_room(self, room: str) -> bool | None:
         """Whether a browser is in the room, from the server's RoomService; None if it cannot say."""
         token = mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity="engine",
             video={"room": room, "roomAdmin": True},
@@ -827,7 +822,7 @@ class LiveKitRuntime:
         self, binding: VoiceSessionBinding, *, room_name: str, expires_at_utc_ms: int
     ) -> str:
         return mint_livekit_jwt(
-            self._api_key,
+            self._key_name,
             self._api_secret,
             identity=f"{USER_PREFIX}{binding.owner_id}-{binding.voice_session_id[:8]}",
             video={

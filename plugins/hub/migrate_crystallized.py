@@ -127,7 +127,7 @@ def migrate_vault(vault_name: str, dry_run: bool = False) -> dict:
     if not crystal_path.exists():
         return {"vault": vault_name, "status": "no crystallized.md"}
 
-    raw_text = crystal_path.read_text()
+    raw_text = crystal_path.read_text(encoding="utf-8")
     if not raw_text.strip():
         return {"vault": vault_name, "status": "empty"}
 

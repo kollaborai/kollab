@@ -4,6 +4,7 @@ import httpx
 import pytest
 from kollabor_engine import server
 from kollabor_engine.routes import stream as stream_routes
+from kollabor_engine.session import EngineSession
 
 from kollabor.state.chat_stream import ChatStreamService
 from kollabor_events.data_models import ConversationMessage
@@ -203,6 +204,7 @@ def test_a_saved_text_part_without_text_does_not_stop_the_chat_from_loading(chat
 async def test_a_room_post_is_shared_when_the_turn_ends_on_its_tool_call(
     monkeypatch, clean, shared
 ):
+    monkeypatch.setattr(EngineSession, "phone_notifier", None)
     agents = {"jade": Agent(), "ruby": Agent()}
     for key, agent in agents.items():
         agent.daemon.identity = key.title()

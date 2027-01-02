@@ -1,0 +1,110 @@
+{
+  "name": "connect-contact-trust",
+  "description": "Per-contact trust in the terminal (issue #3071): /connect trust <device> <level> sets one contact and says what changed; a level that does not exist is refused; a message from an Ask Me contact waits on the knock screen with its device, agent, time left and text, and d declines it. The contact and its held message are seeded (a new contact key every run), because a spec has no second device or relay.",
+  "config": {
+    "command": "bash -lc 'R=$(pwd); H=\"${TMPDIR:-/tmp}/kollab-spec-contact-trust\"; cd \"$H/ws\"; HOME=\"$H\" PYTHONPATH=\"$R\" \"$R/.venv/bin/python\" \"$R/main.py\" --no-daemon'",
+    "app_init_sleep": 10,
+    "show_captures": false,
+    "term_width": 100,
+    "term_height": 34
+  },
+  "setup": [
+    {
+      "action": "shell",
+      "description": "throwaway HOME with a workspace on an offline network, one contact, and one message from it that waits",
+      "command": "R=$(pwd); H=\"${TMPDIR:-/tmp}/kollab-spec-contact-trust\"; mkdir -p \"$H/.kollab-dev/.kollab\" \"$H/ws\"; touch \"$H/.kollab-dev/.kollab/connect-guide-seen\"; printf '%s' '{\"application\":{\"setup_completed\":true},\"kollabor\":{\"llm\":{\"active_profile\":\"openai-test\",\"profiles\":{\"openai-test\":{\"provider\":\"openai\",\"model\":\"gpt-5.5\",\"base_url\":\"https://api.openai.com/v1\",\"api_key\":\"sk-test-dummy\",\"supports_tools\":true}}}},\"plugins\":{\"hub\":{\"enabled\":true}}}' > \"$H/.kollab-dev/.kollab/config.json\"; ln -sfn \"$R/plugins\" \"$H/ws/plugins\"; cd \"$H/ws\" && HOME=\"$H/.kollab-dev\" PYTHONPATH=\"$R\" \"$R/.venv/bin/python\" -c \"import secrets, time; from nacl.signing import SigningKey; from plugins.hub.project_scope import resolve_project_root as root; from plugins.hub.relay_conversations import ConversationStore, RelayAddress; from plugins.hub.relay_state import RelayStateStore as Store; s = Store(root(), None); st = s.state; me = s.key.verify_key.encode().hex(); ana = SigningKey.generate().verify_key.encode().hex(); st.origin = 'https://relay.invalid'; st.device_name = 'laptop-kollab'; st.network_name = 'laptop-kollab-net'; st.approvals = [ana]; st.links = [ana]; st.peer_devices = {ana: 'ana-laptop'}; st.peer_trust = {ana: 'agents'}; s.save(); c = ConversationStore(s.path, st.workspace_id, local_key=me); c.grant(st.room, ana, 'lapis'); mid = secrets.token_hex(16); c.admit(st.room, ana, {'id': mid, 'thread_id': mid, 'reply_to': '', 'from': str(RelayAddress(ana, 'e' * 32, 'ana-agent')), 'to': str(RelayAddress(me, st.workspace_id, 'local-agent')), 'from_identity': 'ops', 'from_coordinator': False, 'to_identity': 'lapis', 'to_coordinator': False, 'content': 'Can lapis run the smoke test on Friday?', 'kind': 'message', 'expires_at': int(time.time()) + 1800}, agent_name='lapis', hold=True)\""
+    }
+  ],
+  "steps": [
+    {
+      "action": "start_app"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "peers: none",
+      "timeout": 60
+    },
+    {
+      "action": "section",
+      "title": "/connect trust sets one contact"
+    },
+    {
+      "action": "slash_command",
+      "command": "connect",
+      "subcommand": "trust ana-laptop ask"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "New messages from ana-laptop wait for you first",
+      "timeout": 20
+    },
+    {
+      "action": "slash_command",
+      "command": "connect",
+      "subcommand": "trust ana-laptop sometimes"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "connect: .*(open|agents|ask)",
+      "timeout": 20
+    },
+    {
+      "action": "section",
+      "title": "a message that waits, on the knock screen"
+    },
+    {
+      "action": "slash_command",
+      "command": "connect",
+      "subcommand": "knocks"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "who may knock",
+      "timeout": 20
+    },
+    {
+      "action": "capture"
+    },
+    {
+      "action": "assert_contains",
+      "pattern": "ana-laptop +for lapis +[0-9]+:[0-9]{2}",
+      "description": "the row names the device, the agent and the time left"
+    },
+    {
+      "action": "assert_contains",
+      "pattern": "Can lapis run the smoke test on Friday\\?",
+      "description": "the message's text shows before the owner answers"
+    },
+    {
+      "action": "assert_contains",
+      "pattern": "\\[a\\]ccept \\[d\\]ecline",
+      "description": "its two keys show"
+    },
+    {
+      "action": "assert_not_contains",
+      "pattern": "relay:",
+      "description": "no relay: address shows"
+    },
+    {
+      "action": "section",
+      "title": "d declines it"
+    },
+    {
+      "action": "send_keys",
+      "keys": "d"
+    },
+    {
+      "action": "wait_for",
+      "pattern": "declined the message from ana-laptop",
+      "timeout": 20
+    },
+    {
+      "action": "capture"
+    },
+    {
+      "action": "assert_not_contains",
+      "pattern": "smoke test on Friday",
+      "description": "a declined message leaves the screen"
+    }
+  ]
+}

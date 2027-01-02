@@ -319,7 +319,7 @@ async def test_the_knocks_panel_lists_every_kind_with_only_its_own_actions():
     assert ringing["label"] == "other-box" and ringing["group"] == "Ringing"
     assert "hi, it is me" in ringing["detail"] and "4:31 left" in ringing["detail"]
     assert [row["actions"] for row in rows.values()] == [
-        ["accept", "reject", "block"],
+        ["accept", "reject", "block"],  # Let In Once needs the agent it names (#3073)
         ["stop"],
         ["knock_back", "block", "delete"],
         ["unblock"],

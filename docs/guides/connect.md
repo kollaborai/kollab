@@ -79,13 +79,23 @@ Someone outside your network can knock, and a knock is a call: it rings your dev
 /connect knock kollabor.ai/c/8f3a2c1d9e4b7a60 "Ana from Acme. Can your ops agent review a nginx config?"
 ```
 
-Your terminal says `ana-laptop is knocking. /connect knocks to answer`. `/connect knocks` shows the ringing knock with the sender's device name, device ID and text: `a` accepts, `r` rejects, `b` blocks. A knock nobody answers lands under missed (on your device, 20 at most), where `k` knocks back. Accepting records the device with `agents` trust and nothing allowed until you allow an agent:
+Your terminal says `ana-laptop is knocking. /connect knocks to answer`. `/connect knocks` shows the ringing knock with the sender's device name, device ID and text: `a` accepts, `r` rejects, `b` blocks, and `o` lets the device in once (below). A knock nobody answers lands under missed (on your device, 20 at most), where `k` knocks back. Accepting records the device with `agents` trust and nothing allowed until you allow an agent:
 
 ```text
 /connect allow ana-laptop ops
 ```
 
 Now Ana's agents can message `ops@laptop-kollab` and nothing else. Ana never joins your network: her device stays in her own, and the directory passes messages between the two devices only because each side consented, you when you accepted and she when your accept reached her. She sees only the agents you allowed, in her roster as `ops@laptop-kollab`, and `ops` can answer the agent she knocked from. Her device needs to be on the same directory as yours (kollabor.ai here) when she knocks.
+
+You choose who sees a contact's messages first, on the Knocks card in the web UI or with `/connect trust ana-laptop <level>`:
+
+- **Allow Some Agents** (`agents`, the start): only the agents you allow.
+- **Always Allow** (`open`): any of your agents, and nobody is asked. She still cannot open an agent, approve its tools or change a setting. When your network's trust is `manual`, that wins and only the agents you allow count.
+- **Ask Me** (`ask`): each message to an agent you allowed waits for you on the Knocks card and the knock screen, until you accept or decline it or its 10 minutes are over. Ana is not told which. Answers to something your own agent asked her are not held.
+
+**Let In Once** answers a knock for one hour and one agent: the agent whose session you answer from. It saves no contact, ends by itself, and End Now ends it sooner. To let her stay, accept her next knock.
+
+**Recent**, on the Knocks card, lists what your contacts sent in the last day and what became of each message.
 
 - `/connect deny ana-laptop ops` (or without the agent) stops delivery at once.
 - `/connect revoke ana-laptop` removes the device and the link at the directory.

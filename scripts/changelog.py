@@ -2,7 +2,7 @@
 """Changelog entries as one file per PR, folded into both changelog copies at release time (#855).
 
 A PR adds ``changes/<issue>.<section>.md`` instead of editing ``CHANGELOG.md``. ``<section>`` is one of
-added, changed, deprecated, removed, fixed, security, and the file holds the entry as Markdown bullets.
+added, changed, deprecated, removed, fixed, security, and the file holds one Markdown bullet entry.
 Two PRs never write the same file, so their entries cannot conflict. See ``changes/README.md``.
 
     python scripts/changelog.py check [--diff-base REV] [--branch NAME]
@@ -53,6 +53,19 @@ def problems(root: Path) -> list[str]:
             found.append(f"{where}: the file is empty")
         elif not lines[0].startswith("- "):
             found.append(f"{where}: an entry starts with a '- ' bullet")
+        elif (count := sum(line.startswith("- ") for line in lines)) > 1:
+            issue, section, extension = path.name.rsplit(".", 2)
+            suffix = re.match(r"^(.*)-(\d+)$", issue)
+            number = int(suffix.group(2)) + 1 if suffix else 2
+            issue = suffix.group(1) if suffix else issue
+            next_name = f"{issue}-{number}.{section}.{extension}"
+            while (path.parent / next_name).exists():
+                number += 1
+                next_name = f"{issue}-{number}.{section}.{extension}"
+            found.append(
+                f"{where}: holds {count} entries; give each a file of its own, "
+                f"the second one changes/{next_name}"
+            )
         elif any(not line.startswith(("- ", "  ")) for line in lines):
             found.append(f"{where}: every line is a '- ' bullet or a continuation indented by two spaces")
     return found

@@ -100,10 +100,8 @@ def _processor(state: _State) -> QueueProcessor:
     processor.turn_completed = False
     processor.last_turn_error = None
     processor._last_tool_error_sig = None
-    processor._open_voice_turn = None
     processor.active_origin_context = None
     processor.active_request_ids = ()
-    processor._after_turn = []
     processor._turn_token = None
     processor._queue_handoffs = {}
     processor._drained_batch_messages = ()
