@@ -18,7 +18,10 @@ fixtures.respond = async (route) => {
   }
   return respond(route);
 };
-const { server, baseUrl } = await openVite();
+const { server, baseUrl } = await openVite({
+  configLoader: "runner",
+  optimizeDeps: { entries: ["index.html"] },
+});
 const browser = await launchAcceptanceBrowser();
 try {
   for (const width of [1280, 390]) {
